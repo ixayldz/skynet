@@ -1,0 +1,6 @@
+data: {"candidates":[{"content":{"parts":[{"text":"thinking about it","thought":true}],"role":"model"},"index":0}],"usageMetadata":{"promptTokenCount":200,"totalTokenCount":200}}
+
+data: {"candidates":[{"content":{"parts":[{"text":"focus e4\ntype \"Merhaba dü"}],"role":"model"},"index":0}]}
+
+data: {"candidates":[{"content":{"parts":[{"text":"nya\"\ndone \"ok\""}],"role":"model"},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":200,"candidatesTokenCount":15,"thoughtsTokenCount":5,"cachedContentTokenCount":128,"totalTokenCount":220}}
+

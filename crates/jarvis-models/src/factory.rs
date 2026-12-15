@@ -7,6 +7,7 @@ use jarvis_core::model::{ModelAdapter, ModelError, ModelId};
 use crate::anthropic::AnthropicMessages;
 use crate::catalog::{AdapterKind, Catalog, Vendor};
 use crate::fake::FakeAdapter;
+use crate::gemini::Gemini;
 use crate::openai_compat::OpenAiCompatible;
 use crate::provider::ProviderString;
 use crate::registry::Registry;
@@ -100,7 +101,13 @@ pub fn create_adapter(
             &provider.model,
             key.unwrap_or_default(),
         )?)),
-        AdapterKind::Gemini => Err(not_yet("Gemini", "T1.9")),
+        AdapterKind::Gemini => Ok(Arc::new(Gemini::new(
+            ModelId(id),
+            caps,
+            &base_url,
+            &provider.model,
+            key.unwrap_or_default(),
+        )?)),
         AdapterKind::OpenaiResponses => Err(not_yet("OpenAI Responses", "T1.10")),
     }
 }
@@ -154,7 +161,7 @@ mod tests {
             Some(ModelError::Auth)
         );
         assert!(
-            matches!(make("gemini:x", Some("k")), Err(ModelError::Other(m)) if m.contains("T1.9"))
+            matches!(make("openai:x", Some("k")), Err(ModelError::Other(m)) if m.contains("T1.10"))
         );
     }
 

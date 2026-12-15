@@ -3,7 +3,7 @@
 The coding agent updates this file after **every** task. Legend: `[ ]` todo · `[~]` in progress ·
 `[x]` done · `[m]` needs manual check (steps written below) · `[!]` blocked (reason below).
 
-**Current phase:** 1 · **Next task:** T1.9
+**Current phase:** 1 · **Next task:** T1.10
 
 ## Environment
 - Rust: rustc 1.100.1, cargo 1.100.1, rustup 1.29.3, toolchain stable-x86_64-pc-windows-msvc
@@ -34,7 +34,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [x] T1.6 ModelAdapter trait + FakeAdapter + registry
 - [x] T1.7 OpenAI-compatible adapter
 - [m] T1.8 Anthropic adapter
-- [ ] T1.9 Gemini adapter
+- [m] T1.9 Gemini adapter
 - [ ] T1.10 OpenAI Responses adapter
 - [x] T1.11 Task state machine + planner loop
 - [ ] T1.12 Decider (model-based)
@@ -126,8 +126,11 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 
 - T1.8 — `jarvis-models::AnthropicMessages`: `POST {base}/messages`, `x-api-key` + `anthropic-version: 2026-10-21` (checked against the current API docs on 2026-12-16): `temperature`/`top_p`/`top_k` are never sent (400 on this version), `tool_choice` is `auto` (forced choice is rejected on current models) and the `act` tool sets `eager_input_streaming: true` so `input_json_delta` arrives as the model writes; `output_config.effort = "low"` for fast short turns (left out for Haiku 4.5 / Sonnet 4.5 and older, which reject it); thinking cannot be turned off on all current models, thinking/redacted blocks in the stream are ignored and are not replayed (history keeps plain text action lines). System blocks as text blocks; consecutive same-role messages merged; `cache_control: ephemeral` on the system block and message blocks named by `cache_hints` (block positions tracked through the merge); images as base64 `image` blocks; tool calls/results mapped. `MessagesParser`: `message_start` usage (input + cache read/creation, cached = `cache_read_input_tokens`), text deltas → `LineSplitter`, `tool_use` + `input_json_delta` → `ActExtractor` (`act`) → `ActLine` and `ToolCallDone`, `message_delta` stop reason/output tokens, `stop_reason: refusal` → error, in-stream `error` events (`overloaded_error`, `rate_limit_error`, auth) mapped, `ping` ignored. The SSE/timeout/retry/cancellation plumbing moved from the OpenAI adapter into a shared `transport` module (`SseParser`, `send_with_retry`, `turn_stream`) that both adapters use. Factory builds it for `anthropic:*` (key required). Tests: 3 mock-server tests with recorded fixtures (text with thinking block + cache usage, tool deltas, overloaded stream error, 401) + parser/refusal/body unit tests. Not verified live (no Anthropic key here); not done: server-side refusal `fallbacks`, `GET /v1/models` with `x-api-key` for the live model list (the shared `list_models` sends Bearer auth).
 
+- T1.9 — `jarvis-models::Gemini`: `POST {base}/models/{model}:streamGenerateContent?alt=sse` with `x-goog-api-key` (reference checked 2026-12-16; `models/` prefix stripped from ids); `systemInstruction.parts`, `contents` with roles `user`/`model` (same-role messages merged), `inlineData` images, `generationConfig` (`maxOutputTokens`, `temperature`, `stopSequences`), `act` as a `functionDeclarations` entry with `toolConfig.functionCallingConfig.mode = AUTO`. `GeminiParser`: each SSE event is a whole response chunk; non-thought text parts → `LineSplitter`, `thought: true` parts skipped, `functionCall` `act` arrives with complete `args.lines` → `ActLine`s + `ToolCallDone`, `finishReason` (STOP → EndTurn or ToolUse after a call, MAX_TOKENS, safety reasons and `promptFeedback.blockReason` → "declined" error), `usageMetadata` (prompt, candidates + thoughts, cached), in-stream `error` objects mapped; no end marker, so `finish` runs when the stream closes. History is replayed as text, so `thoughtSignature` never has to be sent back (a replayed function call without it ends with `MISSING_THOUGHT_SIGNATURE`). Tests: 3 mock-server tests (text with thought part + usage, function call, blocked prompt + 403) and a body unit test. Not verified live (no Gemini key); Gemini's model list (`GET /models`, `models[].name`) is not wired to `jarvis models` yet.
+
 ## Manual checks pending
 <!-- For [m] tasks: exact steps a human should perform and the expected result. -->
+- **T1.9 Gemini adapter (live)**: same steps as T1.8 with `jarvis keys set gemini` and `--planner gemini:<model id from Google AI Studio>`.
 - **T1.8 Anthropic adapter (live)**
   1. `jarvis keys set anthropic` (or `ANTHROPIC_API_KEY`).
   2. Start the fixture, then `.\target\release\jarvis.exe run "Arama kutusuna kedi yaz ve Search'e bas" --planner anthropic:claude-sonnet-5-5 --hwnd <fixture> --mode background --no-wait`.
