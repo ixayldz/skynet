@@ -1,0 +1,161 @@
+# 05 — Windows Platform Layer
+
+Crates: `jarvis-capture`, `jarvis-uia`, `jarvis-input`, `jarvis-guard`. All use the `windows` crate (microsoft/windows-rs).
+Enable only the features you need in each crate's `Cargo.toml`. Typical features:
+
+| Crate | `windows` features |
+|---|---|
+| capture | `Graphics_Capture`, `Graphics_DirectX`, `Graphics_DirectX_Direct3D11`, `Win32_Graphics_Direct3D`, `Win32_Graphics_Direct3D11`, `Win32_Graphics_Dxgi`, `Win32_Graphics_Dxgi_Common`, `Win32_System_WinRT_Direct3D11`, `Win32_System_WinRT_Graphics_Capture`, `Win32_UI_WindowsAndMessaging`, `Win32_Graphics_Gdi`, `Foundation` |
+| uia | `Win32_UI_Accessibility`, `Win32_System_Com`, `Win32_System_Ole`, `Win32_System_Variant`, `Win32_UI_WindowsAndMessaging`, `Win32_Foundation` |
+| input | `Win32_UI_Input_KeyboardAndMouse`, `Win32_UI_WindowsAndMessaging`, `Win32_UI_HiDpi`, `Win32_UI_Shell`, `Win32_Foundation` |
+| guard | `Win32_UI_WindowsAndMessaging`, `Win32_UI_Input_KeyboardAndMouse`, `Win32_System_Threading`, `Win32_Foundation` |
+
+> Feature names change between `windows` crate versions. If a build fails on a missing type, search the crate docs
+> (microsoft.github.io/windows-docs-rs) for the type and enable the feature it lists.
+
+## 0. Process setup (in `jarvis-runtime` at startup)
+- DPI: call `SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)` before creating any window
+  (also declare it in the app manifest). All coordinates internally are **physical pixels**.
+- Single instance: named mutex `Global\Jarvis-<user-sid>`; second launch signals the first and exits.
+- Check OS build ≥ 19041 (`RtlGetVersion`); otherwise exit with a clear message.
+
+## 1. Screen capture (`jarvis-capture`)
+
+### API
+- Windows.Graphics.Capture (WGC):
+  - Create a `GraphicsCaptureItem` for a monitor (`IGraphicsCaptureItemInterop::CreateForMonitor(HMONITOR)`) or a
+    window (`CreateForWindow(HWND)`).
+  - D3D11 device: `D3D11CreateDevice(..., D3D11_CREATE_DEVICE_BGRA_SUPPORT, ...)`, wrap as `IDirect3DDevice` via
+    `CreateDirect3D11DeviceFromDXGIDevice`.
+  - `Direct3D11CaptureFramePool::CreateFreeThreaded(device, B8G8R8A8UIntNormalized, 2, size)`.
+  - `session = pool.CreateCaptureSession(item)`; `session.SetIsCursorCaptureEnabled(false)`;
+    `session.SetIsBorderRequired(false)` when available (Win11; ignore failure on Win10).
+  - `pool.FrameArrived` handler → `TryGetNextFrame()` → texture.
+- Fallback (P2): DXGI Desktop Duplication (`IDXGIOutputDuplication`) which also gives dirty rects.
+
+### Pipeline per frame (target < 15 ms at 1080p)
+1. Copy the frame texture to a staging texture **at reduced size**: first downscale on GPU (a simple
+   `ID3D11DeviceContext` copy into a smaller render target with a pixel shader, or `GenerateMips` on a mip-enabled
+   texture and copy mip level 1/2). Phase 0 may do CPU downscale with `fast_image_resize`; GPU path in Phase 4.
+2. Map staging texture, copy BGRA rows (respect `RowPitch`).
+3. Masking (Private mode): fill everything outside the allowed window rects with black.
+4. Encode JPEG quality 70–80 (`turbojpeg` if available, else `image` crate's JPEG encoder; measure both).
+5. Publish `Frame { id, captured_at, width, height, scale_x, scale_y, origin_x, origin_y, jpeg: Bytes, dirty: bool }`
+   on a `watch` channel.
+
+### Change detection
+- Keep a 64×36 grayscale thumbnail of each frame; `changed = mean_abs_diff > threshold` (default 2.0/255).
+  This feeds the settle detector. Skip encoding when unchanged and nobody requested a new frame.
+- Frame rate: capture on change only; cap at 30 fps while acting, 2 fps idle, 0 when no session.
+
+### Exclusion
+- Every Jarvis window (overlay, panel) calls `SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)` (Win10 2004+).
+
+## 2. UI Automation client (`jarvis-uia`)
+
+### Thread
+- Dedicated thread: `CoInitializeEx(None, COINIT_MULTITHREADED)`; create
+  `IUIAutomation` via `CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)` (fallback `CUIAutomation`).
+- The thread processes `UiaRequest` messages from an `mpsc` channel and answers on `oneshot` channels.
+  Requests: `Snapshot { hwnd | foreground, opts }`, `Act { key, action }`, `Resolve { key }`, `FindByName {...}`.
+
+### Snapshot with caching (NFR-4: < 30 ms for 300 nodes)
+- Build one `IUIAutomationCacheRequest` at startup:
+  - `TreeScope_Subtree`, `AutomationElementMode_None` is **not** used (we need live elements for actions) — use
+    `AutomationElementMode_Full`.
+  - Properties: `UIA_RuntimeIdPropertyId, UIA_NamePropertyId, UIA_ControlTypePropertyId,
+    UIA_LocalizedControlTypePropertyId, UIA_BoundingRectanglePropertyId, UIA_IsOffscreenPropertyId,
+    UIA_IsEnabledPropertyId, UIA_HasKeyboardFocusPropertyId, UIA_IsKeyboardFocusablePropertyId,
+    UIA_IsPasswordPropertyId, UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId, UIA_ValueValuePropertyId,
+    UIA_IsInvokePatternAvailablePropertyId, UIA_IsValuePatternAvailablePropertyId,
+    UIA_IsTogglePatternAvailablePropertyId, UIA_IsExpandCollapsePatternAvailablePropertyId,
+    UIA_IsSelectionItemPatternAvailablePropertyId, UIA_IsScrollPatternAvailablePropertyId,
+    UIA_ToggleToggleStatePropertyId, UIA_ExpandCollapseExpandCollapseStatePropertyId`.
+  - Tree filter: `ControlViewCondition`.
+- Root: `ElementFromHandleBuildCache(hwnd, cacheRequest)` for the foreground window (`GetForegroundWindow`).
+- Walk cached children with `GetCachedChildren()` — **no live calls during the walk**.
+- Stop at max depth/max nodes (`03-ACTION-IR.md` §5). Skip offscreen subtrees.
+- **Password rule:** if `IsPassword` is true, never read `ValueValue`; store `value = Hidden`.
+- Output: `UiTree { nodes: Vec<UiNode>, focus: Option<usize>, window_title, process_name, pid, hwnd }`.
+  Keep the `IUIAutomationElement` pointers in a thread-local map keyed by `ElementKey` for later actions
+  (cleared on next snapshot except elements still referenced).
+
+### Element actions (Background mode)
+| IR | UIA call | Fallback |
+|---|---|---|
+| `invoke` | `IUIAutomationInvokePattern::Invoke` | `LegacyIAccessible.DoDefaultAction`; then (Drive only) click bbox center |
+| `set` | `IUIAutomationValuePattern::SetValue` | focus + select all (`ctrl+a`) + Unicode type (Drive only) |
+| `focus` | `SetFocus()` | — |
+| `toggle` | `TogglePattern::Toggle` | invoke |
+| `expand`/`collapse` | `ExpandCollapsePattern` | invoke |
+| `select` | `SelectionItemPattern::Select` | invoke |
+| `scroll eN` | `ScrollPattern::Scroll(horizontal, vertical)` with `ScrollAmount_SmallIncrement` repeated | wheel at bbox center (Drive) |
+
+Before each action: **re-resolve** the element (`Resolve`) — check it still exists (`CurrentRuntimeId` equal), is
+enabled, and its bbox moved less than 30 px; else return `ActionOutcome::Stale` (FR-23).
+
+### Events (for settle detection and diffs)
+- Register on the UIA thread: `AddFocusChangedEventHandler`, `AddStructureChangedEventHandler` (subtree of target
+  window), `AddPropertyChangedEventHandler` for `Name`, `ValueValue`, `ToggleState`, `ExpandCollapseState`,
+  `AddAutomationEventHandler(UIA_Window_WindowOpenedEventId, root)`.
+- Handlers only push a small `UiChange { kind, at: Instant }` to a `broadcast` channel. **Never** call UIA inside a
+  handler.
+- Unregister all handlers on shutdown (`RemoveAllEventHandlers`).
+
+### Browsers / Electron
+- Chromium exposes UIA when it detects an accessibility client; the first snapshot may be thin. If a Chromium window
+  (`Chrome_WidgetWin_1` class) returns < 10 nodes, re-snapshot after 300 ms once.
+
+## 3. Input (`jarvis-input`)
+
+### Keyboard
+- Text: `SendInput` with `KEYEVENTF_UNICODE` per UTF-16 code unit (key down + key up), surrogate pairs sent as two
+  units. Newline `\n` → `VK_RETURN`, `\t` → `VK_TAB`. Batch up to 64 INPUTs per `SendInput` call.
+- Chords: virtual-key codes, modifiers down in order, key down/up, modifiers up in reverse order.
+  Use `KEYEVENTF_EXTENDEDKEY` for arrows, Insert/Delete/Home/End/PageUp/PageDown, right Ctrl/Alt.
+- Every injected INPUT sets `dwExtraInfo = JARVIS_SIGNATURE` (a constant, e.g. `0x4A41_5256`) so the hook can tell
+  ours from the user's (§4).
+- Track held keys/buttons in a set; `release_all()` sends key-up/button-up for every held item.
+
+### Mouse
+- Map frame pixel → physical screen pixel: `sx = origin_x + x * scale_x`, `sy = origin_y + y * scale_y`
+  (values from the `Frame`).
+- Absolute move: `MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`, normalized to
+  `0..=65535` across the virtual screen (`SM_XVIRTUALSCREEN`, `SM_CXVIRTUALSCREEN`, …).
+  `nx = ((sx - vx) * 65535) / (vw - 1)`.
+- Click: move, down, up (count times, with 30 ms between for double-click). Wheel: `MOUSEEVENTF_WHEEL`, `mouseData`
+  = notches × `WHEEL_DELTA` (120); horizontal `MOUSEEVENTF_HWHEEL`.
+- Drag: down at `from`, move in 8 steps to `to` over 120 ms, up.
+
+### Background-mode pixel input
+- Pixel actions in Background mode use `PostMessageW` to the window under the point (`WindowFromPoint` →
+  child via `ChildWindowFromPointEx`): `WM_LBUTTONDOWN/UP` with client coords. Works for classic Win32 apps; many
+  modern apps ignore it. If the target is not a classic Win32 control, return `Refused("needs Drive mode")` and let the
+  planner use an element action instead.
+
+### Open
+- `ShellExecuteExW` with `SEE_MASK_NOASYNC`; for apps by name use the Start menu index: resolve via
+  `shell:AppsFolder` AUMIDs (P1) or fall back to `ShellExecute("<name>")`. In Background mode pass `SW_SHOWNOACTIVATE`.
+
+### UIPI limitation
+- A normal-integrity process cannot inject into elevated windows. Detect target integrity
+  (`OpenProcessToken` + `GetTokenInformation(TokenIntegrityLevel)`); if higher, return
+  `Refused("target runs as administrator")`. `uiAccess=true` signing is Phase 5 (T5.4).
+
+## 4. Guard: hooks, kill switch, user input (`jarvis-guard`)
+
+- Dedicated thread with `SetWindowsHookExW(WH_KEYBOARD_LL, …)` and `WH_MOUSE_LL`, then a `GetMessageW` loop.
+  Raise thread priority (`SetThreadPriority(THREAD_PRIORITY_TIME_CRITICAL)`).
+- Callbacks must return fast (< 1 ms; Windows removes slow hooks after `LowLevelHooksTimeout`). Only: read the struct,
+  update atomics, `try_send` to a channel, `CallNextHookEx`.
+- **Injected vs user:** an event is *ours* if `flags & LLKHF_INJECTED` (keyboard) / `LLMHF_INJECTED` (mouse) **and**
+  `dwExtraInfo == JARVIS_SIGNATURE`. Injected events from other tools (e.g. assistive software) count as user input.
+- **Kill switch:** two user `VK_ESCAPE` key-downs within 1000 ms → set `KILL` atomic + `watch` → executor stops before
+  its next OS event, `release_all()`, model streams cancelled, overlay shows "Stopped". Swallow the second Esc
+  (return 1) so the app under it does not get it. NFR-6: < 50 ms.
+- **User input detection (Drive/Dry-run):** any user key-down, button-down, or mouse move > tolerance (default 8 px,
+  "assistive" profile 40 px) → `UserInput` event → current command stops.
+- **Push-to-talk:** hotkey hold detection (default Ctrl+Space): on down → `PttDown`, on release → `PttUp`. Swallow the
+  Space while Ctrl is held so apps do not see it.
+- If either hook fails to install: `GuardStatus::Degraded`; live modes (Background/Drive) must refuse to start.
+- Watchdog: a timer checks the hook thread heartbeat every 2 s; if stale, re-install hooks; if that fails → kill.

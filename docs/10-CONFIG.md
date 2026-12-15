@@ -1,0 +1,100 @@
+# 10 — Configuration, Paths, CLI
+
+## 1. Paths
+| What | Path |
+|---|---|
+| Config | `%APPDATA%\Jarvis\jarvis.toml` |
+| Policy | `%APPDATA%\Jarvis\policy.toml` |
+| Logs (tracing) | `%LOCALAPPDATA%\Jarvis\logs\jarvis.log` (daily rotation, 7 days) |
+| Runs (JSONL timings) | `%LOCALAPPDATA%\Jarvis\runs\<session>.jsonl` |
+| Audit | `%LOCALAPPDATA%\Jarvis\audit\YYYY-MM-DD.jsonl` |
+| Recipes | `%LOCALAPPDATA%\Jarvis\recipes\*.toml` |
+| Model caps cache | `%LOCALAPPDATA%\Jarvis\caps.json` |
+| Local models | `%LOCALAPPDATA%\Jarvis\models\` |
+Use the `directories` crate (`ProjectDirs::from("", "", "Jarvis")`) — do not hardcode. `JARVIS_HOME` env var overrides
+all paths (used by tests).
+
+## 2. `jarvis.toml` (all keys optional; defaults shown)
+```toml
+language = "auto"                 # auto | tr | en (UI + STT hint + reply language)
+mode = "background"               # app default; CLI default is always dry-run
+
+[models]
+planner = "anthropic:claude-sonnet-5-5"
+decider = "heuristic"             # heuristic | <provider string> | local:<onnx model>
+stt = "openai-compatible:whisper-1@https://api.openai.com/v1"
+tts = "windows"                   # windows | <provider string>
+fallback_planner = ""             # used on Auth/Overloaded errors of the planner
+
+[models.overrides."ollama:*"]     # merge into capability registry
+tool_mode = "line_grammar"
+
+[perception]
+private_mode = false
+private_app = ""                  # process name, e.g. "OUTLOOK.EXE"
+max_elements = 400
+max_depth = 12
+image_policy = "auto"             # auto | always | never
+image_max_edge = 1280
+jpeg_quality = 75
+
+[brain]
+max_turns = 15
+max_actions = 120
+turn_timeout_s = 120
+task_timeout_s = 600
+speculative_start = true
+
+[settle]
+min_ms = 30
+quiet_ms = 120
+max_ms = 3000
+
+[safety]
+confirmations = true
+confirm_timeout_s = 10
+risk_threshold = 0.7
+pointer_tolerance = "normal"      # normal (8 px) | assistive (40 px)
+allow_drive_mode = false
+
+[hotkeys]
+push_to_talk = "ctrl+space"
+kill = "esc esc"                  # fixed, shown for documentation; not changeable
+
+[audio]
+input_device = "default"
+tts_enabled = true
+
+[mcp]
+http_enabled = false
+http_addr = "127.0.0.1:8766"      # token comes from Credential Manager entry "Jarvis/mcp"
+
+[logging]
+level = "info"
+```
+Every key can be overridden by env var `JARVIS_<SECTION>_<KEY>` (e.g. `JARVIS_MODELS_PLANNER`).
+Use `figment` (TOML + env) or `config` crate; validate on load and print **all** errors in plain language.
+
+## 3. Secrets
+`keyring` entries: service `Jarvis`, usernames `openai`, `anthropic`, `gemini`, `openrouter`, `openai-compatible`,
+`mcp`. Env vars win: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`,
+`OPENAI_COMPATIBLE_API_KEY`.
+
+## 4. CLI (`apps/jarvis-cli`, binary `jarvis`, `clap` derive)
+| Command | Purpose | Phase |
+|---|---|---|
+| `jarvis doctor [--model <p>]` | OS build, DPI, hooks, UIA, capture, mic, keys present (names only), model probe; prints fixes in plain words | 0/1 |
+| `jarvis uia dump [--hwnd H] [--json]` | print the observation text of the foreground window (after 3 s countdown) | 0 |
+| `jarvis capture [--out f.jpg] [--window]` | capture one frame, print timings | 0 |
+| `jarvis input type "<text>"` / `jarvis input keys <chord>` / `jarvis input click X Y` | raw input test (3 s countdown) | 0 |
+| `jarvis act "<line>" [--mode m]` | snapshot foreground window, run one IR line through gate + executor | 0/1 |
+| `jarvis guard test` | shows hook events live; Esc×2 prints KILL | 0 |
+| `jarvis run "<task>" [--mode dry-run\|background\|drive\|guide] [--planner p] [--decider d] [--voice]` | run a task | 1/2 |
+| `jarvis keys set <provider>` / `jarvis keys list` | store key in Credential Manager (hidden prompt) / list names | 1 |
+| `jarvis replay <runs.jsonl>` | latency table | 1 |
+| `jarvis eval [--suite s] [--planner p] [--repeat n]` | run eval tasks, write report | 1/5 |
+| `jarvis mcp [--http]` | MCP server | 5 |
+| `jarvis recipes list\|show\|rm` | manage recipes | 4 |
+
+All live commands that inject input show a 3 s countdown and print "Esc twice to stop".
+Exit codes: 0 ok, 1 task failed, 2 usage/config error, 3 environment problem (doctor would fail), 130 stopped by user.

@@ -1,0 +1,239 @@
+# ROADMAP — Phases and Tasks
+
+Work strictly in order unless a task says it can run in parallel. Each task: **Read** (docs to load), **Do**,
+**Done when** (acceptance criteria). FR/NFR ids refer to `01-PRD.md`.
+After every task: `cargo fmt`, `cargo clippy -D warnings`, `cargo test` pass, `STATUS.md` updated, one commit.
+
+---
+
+## Phase 0 — Foundation (platform works, no model yet)
+
+### T0.0 Environment check (human)
+- **Do:** Install Rust via rustup (MSVC toolchain), Visual Studio Build Tools "Desktop development with C++",
+  Git. Verify `cargo --version`, `rustc --version`.
+- **Done when:** both commands print versions. (The human does this; the agent verifies and records versions in STATUS.)
+
+### T0.1 Workspace scaffold + CI
+- **Read:** `02-ARCHITECTURE.md` §2, `12-CODING-STANDARDS.md`.
+- **Do:** Root `Cargo.toml` workspace with all crates from §2 as empty libs (lib.rs with a doc comment) and
+  `apps/jarvis-cli` binary (`jarvis --version`). `[workspace.dependencies]` with the dependency list from
+  `12-CODING-STANDARDS.md` §3 (only those needed now). `rust-toolchain.toml` (stable), `rustfmt.toml`, `.gitignore`,
+  `clippy.toml`. GitHub Actions `.github/workflows/ci.yml` on `windows-latest`: fmt check, clippy, test.
+  `git init` and first commit.
+- **Done when:** `cargo build` and `cargo test` succeed; `jarvis --version` prints `jarvis 0.1.0`.
+
+### T0.2 Core types
+- **Read:** `03-ACTION-IR.md` §1–2, `02-ARCHITECTURE.md` §3.
+- **Do:** In `jarvis-core`: `ir.rs` (Action, Target, MouseButton, WaitCond, Key, ElRef, ObsId, Point, Rect,
+  ActionEnvelope, ActionSource), `obs.rs` (Observation, UiNode, UiTree, Frame), `error.rs` (`thiserror`),
+  `redact.rs` (+ tests), `clock.rs` (session clock), `traits.rs` (Perceiver, Actuator, Overlay, ModelAdapter stub),
+  `fakes` module behind feature `fakes`. All types `Debug, Clone, PartialEq, Serialize, Deserialize` where sensible.
+- **Done when:** unit tests for redact (OpenAI/Anthropic/Google-like keys scrubbed) and serde round-trips pass.
+
+### T0.3 Config + paths + logging
+- **Read:** `10-CONFIG.md` §1–3.
+- **Do:** `jarvis-core::config` (struct with defaults, TOML + env loading, validation with all errors listed),
+  `paths` (directories crate, `JARVIS_HOME` override), `tracing` setup with file + stderr layers.
+- **Done when:** tests: defaults load with no file; env override works; invalid value gives a readable error.
+
+### T0.4 UIA snapshot
+- **Read:** `05-WINDOWS-PLATFORM.md` §0, §2 (Thread, Snapshot), `03-ACTION-IR.md` §5.
+- **Do:** `jarvis-uia`: UIA thread, cache request, snapshot of foreground window into `UiTree`, password rule,
+  pruning rules. `jarvis-core::obs::render_observation(tree, opts) -> String` (pure, tested with a hand-built tree).
+  CLI `jarvis uia dump` (3 s countdown, then prints).
+- **Done when:** unit tests for rendering (indentation, truncation, password `<hidden>`, collapse of single-child
+  panes) pass; manual: `jarvis uia dump` over Notepad prints the edit control with `[set,focus]`; snapshot of
+  Notepad < 30 ms (print timing).
+
+### T0.5 Input injection
+- **Read:** `05-WINDOWS-PLATFORM.md` §3 (Keyboard, Mouse).
+- **Do:** `jarvis-input`: Unicode typing, chords, mouse move/click/scroll/drag with coordinate mapping (pure mapping
+  function unit-tested for multi-monitor and negative origins), held-key tracking, `release_all`, `JARVIS_SIGNATURE`.
+  CLI `jarvis input type|keys|click`.
+- **Done when:** mapping tests pass; manual: `jarvis input type "Merhaba ğüşiöç İ\nikinci satır"` writes exactly that
+  into Notepad with a Turkish and an English keyboard layout.
+
+### T0.6 Guard: hooks + kill switch
+- **Read:** `05-WINDOWS-PLATFORM.md` §4.
+- **Do:** `jarvis-guard`: hook thread, injected-vs-user classification (pure function, unit-tested), Esc×2 detector
+  (pure state machine with injected clock, unit-tested), user-input events with tolerance, PTT key events, watchdog,
+  `GuardStatus`. CLI `jarvis guard test`.
+- **Done when:** unit tests pass; manual: `jarvis guard test` shows user events, ignores events injected by
+  `jarvis input`, prints KILL on Esc×2 within 1 s and not on two presses 1.5 s apart.
+
+### T0.7 UIA element actions
+- **Read:** `05-WINDOWS-PLATFORM.md` §2 (Element actions).
+- **Do:** invoke/set/focus/toggle/expand/collapse/select/scroll with fallbacks and re-resolve (stale check).
+  CLI `jarvis act "<line>"` — for now parse only element ops with a tiny temporary parser OR wait for T1.1
+  (prefer: implement T1.1 first if convenient; note it in STATUS).
+- **Done when:** manual: in Notepad `jarvis act "set e4 \"deneme\""` replaces the text without moving the mouse;
+  Calculator: `invoke` on the "Seven"/"Yedi" button works.
+
+### T0.8 Screen capture
+- **Read:** `05-WINDOWS-PLATFORM.md` §1.
+- **Do:** `jarvis-capture`: WGC monitor + window capture, CPU downscale, JPEG encode, change detection thumbnail,
+  `watch` publication, `WDA_EXCLUDEFROMCAPTURE` helper. CLI `jarvis capture`.
+- **Done when:** `jarvis capture --out shot.jpg` writes a correct image; printed timing < 25 ms at 1080p (Phase 4
+  will bring it < 15 ms); change-detection unit test on synthetic images passes.
+
+### T0.9 Doctor
+- **Read:** `10-CONFIG.md` §4.
+- **Do:** `jarvis doctor`: OS build, DPI awareness, hooks installable, UIA available, capture works, config valid,
+  keys present (names only). Plain-language fixes.
+- **Done when:** on a healthy machine all checks are green; with a broken config it explains the problem.
+
+### T0.10 Fixture app
+- **Read:** `11-TESTING-EVAL.md` §2.
+- **Do:** `apps/fixture-app` with `eframe/egui` (AccessKit enabled): search field, Search button, result label,
+  checkbox, dropdown, list with 20 items, a "Delete" button, a "Send" button, a password field.
+- **Done when:** `jarvis uia dump` over the fixture app shows all controls with names; the password field shows
+  `<hidden>`.
+
+**Phase 0 exit:** text typed and buttons invoked in Notepad/Calculator/fixture app via CLI; Esc×2 works; doctor green.
+
+---
+
+## Phase 1 — Brain (text tasks with any model)
+
+### T1.1 Line grammar parser + splitter
+- **Read:** `03-ACTION-IR.md` §3.
+- **Do:** `jarvis-ir`: `LineSplitter`, noise stripping, parser, serializer, `ParseError`. Property test round-trip
+  (`proptest`). Fuzz-ish test: random chunk boundaries over a sample stream produce identical lines.
+- **Done when:** all grammar examples parse; round-trip property holds; UTF-8 split inside `ğ` handled.
+
+### T1.2 Incremental JSON `act` tool extractor
+- **Read:** `03-ACTION-IR.md` §4.
+- **Do:** streaming extractor that emits each completed string in `lines` array from argument deltas.
+- **Done when:** tests with deltas split at every byte position produce the same lines.
+
+### T1.3 Safety gate
+- **Read:** `06-SAFETY.md` (all).
+- **Do:** `jarvis-safety`: `GatedAction` seal, evaluation order, hard rules, TOML rules + matcher, verdicts, audit log
+  writer, default `policy.toml` creation. Risk hook as an async trait (heuristic impl returns `None`).
+- **Done when:** all tests listed in `06-SAFETY.md` §8 that do not need the brain pass.
+
+### T1.4 Executor + modes
+- **Read:** `02-ARCHITECTURE.md` §6, `05-WINDOWS-PLATFORM.md` §3 (Background-mode pixel input, Open, UIPI).
+- **Do:** `jarvis-runtime::executor`: takes `GatedAction`, checks kill flag before every OS event, dispatches by mode,
+  returns `ActionOutcome { Ok | Stale | Refused(reason) | Error(msg) | Simulated }`, `open` support, integrity check.
+- **Done when:** unit tests with fake Actuator for mode routing; manual: Background `set`/`invoke` on fixture app work
+  while another window is in front.
+
+### T1.5 Settle detector
+- **Read:** `07-BRAIN.md` §6.
+- **Do:** pure settle logic over a stream of change events with injected clock (tested), wired to UIA events + capture
+  change flag in runtime.
+- **Done when:** tests for quiet/min/max behaviour pass; manual: after `invoke` on fixture Search, settle reports
+  < 200 ms.
+
+### T1.6 ModelAdapter trait + FakeAdapter + registry
+- **Read:** `04-MODEL-ADAPTERS.md` §1–3, §4.5, §5.
+- **Do:** trait, canonical types, provider string parser, capability registry with globs and overrides, FakeAdapter.
+- **Done when:** tests: provider string parsing (all table rows), registry matching, fake streams in random chunks.
+
+### T1.7 OpenAI-compatible adapter
+- **Read:** `04-MODEL-ADAPTERS.md` §4.1, §5, §6. **Check current official docs.**
+- **Do:** SSE client, tool mode + grammar mode, images, usage, retries, cancellation, error mapping, key redaction.
+- **Done when:** tests against a local mock server (recorded SSE fixtures in `tests/fixtures/`); manual: works with
+  Ollama (if installed) and OpenRouter.
+
+### T1.8 Anthropic adapter
+- **Read:** `04-MODEL-ADAPTERS.md` §4.2, §5, §6. **Check current official docs.**
+- **Done when:** fixture tests for text + `input_json_delta` streams; cache_control placed per §6; manual smoke test.
+
+### T1.9 Gemini adapter
+- **Read:** `04-MODEL-ADAPTERS.md` §4.4. **Check current official docs.**
+- **Done when:** fixture tests; manual smoke test.
+
+### T1.10 OpenAI Responses adapter
+- **Read:** `04-MODEL-ADAPTERS.md` §4.3. **Check current official docs.**
+- **Done when:** fixture tests; manual smoke test.
+
+### T1.11 Task state machine + planner loop
+- **Read:** `07-BRAIN.md` §3–5, §7, §10.
+- **Do:** pure state machine with effects; prompt builder (static prefix + observation); turn loop in runtime;
+  loop guard; `ask` handling; verification with HeuristicDecider; limits.
+- **Done when:** brain tests with FakeAdapter + fake Perceiver/Actuator cover: happy path, parse errors, stale element
+  → replan, confirm cancel → replan, loop guard, ask, max turns, kill mid-stream.
+
+### T1.12 Decider (model-based)
+- **Read:** `04-MODEL-ADAPTERS.md` §7.
+- **Do:** `ModelDecider` with strict JSON answers; risk score hooked into the gate (parallel); `IsGoalMet`.
+- **Done when:** tests with FakeAdapter JSON answers; malformed JSON → falls back to heuristic.
+
+### T1.13 `jarvis run` + keys + replay
+- **Read:** `10-CONFIG.md` §3–4, `11-TESTING-EVAL.md` §4.
+- **Do:** CLI run (dry-run default, live needs confirmation prompt), `keys set/list` via keyring, runs JSONL with six
+  clocks, `replay` table. Terminal confirmations (y/N with timeout) until the overlay exists.
+- **Done when:** manual: `jarvis run "Not Defteri'ni aç ve 'merhaba' yaz" --mode background` works with two different
+  vendors.
+
+### T1.14 Minimal overlay (target highlight + toast)
+- **Read:** `09-UI.md` §1.
+- **Do:** overlay window(s), `Target`, `Toast`, `Clear` only. Excluded from capture.
+- **Done when:** highlight appears on the element before each action; it is not visible in `jarvis capture` output.
+
+### T1.15 Mini eval suite
+- **Read:** `11-TESTING-EVAL.md` §3.
+- **Do:** `jarvis-eval` runner + 10 tasks on fixture app/Notepad/Calculator with automatic checks.
+- **Done when:** `jarvis eval --suite basic --planner <p>` prints success rate and latency table.
+
+**Phase 1 exit:** 8/10 basic eval tasks pass with at least two vendors.
+
+---
+
+## Phase 2 — Voice
+
+### T2.1 Mic capture (cpal, 16 kHz mono, ring buffer) — **Read:** `08-AUDIO.md` §1.
+### T2.2 Silero VAD via `ort` — **Read:** `08-AUDIO.md` §2. Done when: unit test on WAV fixtures (speech/silence).
+### T2.3 STT trait + OpenAI-compatible STT — **Read:** `08-AUDIO.md` §3. Done when: fixture WAV (TR + EN) transcribed via mock server test + manual.
+### T2.4 Push-to-talk wiring — **Read:** `08-AUDIO.md` §5, `05-WINDOWS-PLATFORM.md` §4. Done when: hold Ctrl+Space, speak, release → task runs; Space is not typed into the app.
+### T2.5 Windows TTS + `say` — **Read:** `08-AUDIO.md` §4. Done when: `say` speaks Turkish and English; cancel < 50 ms.
+### T2.6 Barge-in — Done when: PTT down during TTS stops speech < 150 ms (FR-4).
+### T2.7 Speculative start + warm — **Read:** `07-BRAIN.md` §8. Done when: runs JSONL shows observation ready before final transcript; measured voice-end → first action reported by `replay`.
+### T2.8 Local Whisper STT (P1) — `whisper-rs`; model download instructions in doctor.
+
+**Phase 2 exit:** voice tasks work end to end; p50 voice-end → first action < 900 ms with a cloud planner.
+
+---
+
+## Phase 3 — Interface
+
+### T3.1 Overlay complete — companion states, confirm pill (interactive window), ink, mic indicator. **Read:** `09-UI.md` §1.
+### T3.2 Confirm flow via overlay + voice yes/no — **Read:** `06-SAFETY.md` §4.
+### T3.3 Guide mode end to end — "how do I…" → `say` + `point`/`circle`; gate denies acting ops.
+### T3.4 Tauri app scaffold — tray, panel, commands/events. **Read:** `09-UI.md` §2.
+### T3.5 Settings + keys + model test — writes `jarvis.toml`, keys via keyring.
+### T3.6 Onboarding (6 steps) + privacy screen.
+### T3.7 History view with six clocks.
+### T3.8 i18n TR/EN.
+
+**Phase 3 exit:** a new user installs the dev build, completes onboarding, runs 5 voice tasks without the terminal.
+
+---
+
+## Phase 4 — Speed
+
+### T4.1 Reflex grammar (TR + EN) — **Read:** `07-BRAIN.md` §2. Done when: NFR-1 measured < 15 ms p50.
+### T4.2 Stable element numbering + tree diffs in observations — **Read:** `03-ACTION-IR.md` §5.
+### T4.3 Image policy + Set-of-Marks — **Read:** `03-ACTION-IR.md` §5, `05-WINDOWS-PLATFORM.md` §1.
+### T4.4 GPU downscale path — NFR-5 < 15 ms.
+### T4.5 Prompt-cache layout verification — usage shows cached input tokens on turn ≥ 2 (Anthropic/OpenAI).
+### T4.6 Recipes record/replay — **Read:** `07-BRAIN.md` §9.
+### T4.7 Local ONNX decider (DirectML) — `jarvis-local`; IsRequestComplete + IsGoalMet + PickElement.
+### T4.8 Native computer-use tool translation (Anthropic first) — FR-33.
+### T4.9 Latency regression check in CI with FakeAdapter (fixed delays) — fail CI if overhead grows > 20%.
+
+**Phase 4 exit:** NFR-1..6 met and documented in `docs/BENCHMARKS.md`.
+
+---
+
+## Phase 5 — Product
+
+### T5.1 MCP server (stdio + HTTP with token) — tools: observe, run_task, task_status, act, stop, set_mode.
+### T5.2 MSIX packaging + code signing pipeline.
+### T5.3 `uiAccess=true` build for elevated windows (signed, installed in Program Files).
+### T5.4 WindowsAgentArena integration + report for ≥ 3 models — **Read:** `11-TESTING-EVAL.md` §3.
+### T5.5 Live mode (realtime voice+screen) with OpenAI Realtime / Gemini Live — P2.
+### T5.6 Website + docs + demo video.
+### T5.7 MCP client (use MCP tools instead of GUI when available) — P2.

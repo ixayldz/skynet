@@ -1,0 +1,96 @@
+# STATUS — Progress tracker
+
+The coding agent updates this file after **every** task. Legend: `[ ]` todo · `[~]` in progress ·
+`[x]` done · `[m]` needs manual check (steps written below) · `[!]` blocked (reason below).
+
+**Current phase:** 0 · **Next task:** T0.2
+
+## Environment
+- Rust: rustc 1.100.1, cargo 1.100.1, rustup 1.29.3, toolchain stable-x86_64-pc-windows-msvc
+- Windows build: Windows 10 Home 22H2, build 19045 (meets NFR-9 minimum 19041)
+- Build tools: VS 2022 Build Tools (VC tools x64), Windows SDK 10.0.26100.0
+- `windows` crate at time of check: 0.101.0
+- GPU: NVIDIA GeForce GTX 1060 (DirectML capable)
+
+## Phase 0 — Foundation
+- [x] T0.0 Environment check (human)
+- [x] T0.1 Workspace scaffold + CI
+- [ ] T0.2 Core types
+- [ ] T0.3 Config + paths + logging
+- [ ] T0.4 UIA snapshot
+- [ ] T0.5 Input injection
+- [ ] T0.6 Guard: hooks + kill switch
+- [ ] T0.7 UIA element actions
+- [ ] T0.8 Screen capture
+- [ ] T0.9 Doctor
+- [ ] T0.10 Fixture app
+
+## Phase 1 — Brain
+- [ ] T1.1 Line grammar parser + splitter
+- [ ] T1.2 Incremental JSON act extractor
+- [ ] T1.3 Safety gate
+- [ ] T1.4 Executor + modes
+- [ ] T1.5 Settle detector
+- [ ] T1.6 ModelAdapter trait + FakeAdapter + registry
+- [ ] T1.7 OpenAI-compatible adapter
+- [ ] T1.8 Anthropic adapter
+- [ ] T1.9 Gemini adapter
+- [ ] T1.10 OpenAI Responses adapter
+- [ ] T1.11 Task state machine + planner loop
+- [ ] T1.12 Decider (model-based)
+- [ ] T1.13 jarvis run + keys + replay
+- [ ] T1.14 Minimal overlay
+- [ ] T1.15 Mini eval suite
+
+## Phase 2 — Voice
+- [ ] T2.1 Mic capture
+- [ ] T2.2 Silero VAD
+- [ ] T2.3 STT trait + OpenAI-compatible STT
+- [ ] T2.4 Push-to-talk wiring
+- [ ] T2.5 Windows TTS + say
+- [ ] T2.6 Barge-in
+- [ ] T2.7 Speculative start + warm
+- [ ] T2.8 Local Whisper STT
+
+## Phase 3 — Interface
+- [ ] T3.1 Overlay complete
+- [ ] T3.2 Confirm flow via overlay + voice
+- [ ] T3.3 Guide mode end to end
+- [ ] T3.4 Tauri app scaffold
+- [ ] T3.5 Settings + keys + model test
+- [ ] T3.6 Onboarding + privacy screen
+- [ ] T3.7 History view
+- [ ] T3.8 i18n TR/EN
+
+## Phase 4 — Speed
+- [ ] T4.1 Reflex grammar
+- [ ] T4.2 Stable numbering + tree diffs
+- [ ] T4.3 Image policy + Set-of-Marks
+- [ ] T4.4 GPU downscale
+- [ ] T4.5 Prompt-cache verification
+- [ ] T4.6 Recipes
+- [ ] T4.7 Local ONNX decider
+- [ ] T4.8 Native computer-use translation
+- [ ] T4.9 Latency regression in CI
+
+## Phase 5 — Product
+- [ ] T5.1 MCP server
+- [ ] T5.2 MSIX + signing
+- [ ] T5.3 uiAccess build
+- [ ] T5.4 WindowsAgentArena report
+- [ ] T5.5 Live mode
+- [ ] T5.6 Website + docs + demo
+- [ ] T5.7 MCP client
+
+## Task notes
+<!-- One line per finished task: T0.1 — what was done, deviations, follow-ups. -->
+- T0.0 — Toolchain verified 2026-12-15: a test binary using `windows` 0.101 (GetForegroundWindow, COM init, CUIAutomation8 → ElementFromHandle → CurrentName) built and ran correctly.
+- T0.1 — 15 empty crates under `crates/` + `apps/jarvis-cli` (`jarvis --version` → `jarvis 0.1.0`); `rust-toolchain.toml`, `rustfmt.toml`, `clippy.toml`, `.gitignore`, CI workflow on `windows-latest`; `git init -b main`.
+
+## Manual checks pending
+<!-- For [m] tasks: exact steps a human should perform and the expected result. -->
+
+## Open questions
+<!-- Problems found in the specs, with the default you chose. -->
+- `windows` 0.101: `BSTR` does not implement `Display`/`ToString`. Convert with `String::from_utf16_lossy(&bstr)` (BSTR derefs to `[u16]`).
+- T0.1: `[workspace.dependencies]` starts with only `anyhow` and `clap` (needed now) because Cargo warns on unused workspace dependencies; more approved deps are added to the table by the tasks that use them. `apps/jarvis-desktop` and `apps/fixture-app` are added as workspace members by T3.4 and T0.10.

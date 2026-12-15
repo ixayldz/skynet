@@ -1,0 +1,56 @@
+# 08 — Audio: Mic, VAD, STT, TTS
+
+Crate: `jarvis-audio`. Phase 2.
+
+## 1. Microphone
+- Phase 2 start: `cpal` (uses WASAPI on Windows), 16 kHz mono f32 (resample with `rubato` if the device gives
+  44.1/48 kHz). Ring buffer 30 s.
+- Mic is open **only** while PTT is held or a Live session runs (privacy). Show a mic indicator on the overlay.
+- Phase 4 upgrade (P1): raw WASAPI with communications category to get the system echo canceller, so barge-in works
+  while TTS plays without headphones. Until then barge-in is reliable only with headphones; document it.
+
+## 2. VAD
+- Silero VAD v5 ONNX via `ort` (CPU is enough, < 1 ms per 32 ms frame). Speech prob ≥ 0.5 = speech.
+- End of utterance (hands-free modes): 500 ms silence, or 250 ms + decider `IsRequestComplete` = yes.
+- In PTT mode, release of the key = end of utterance (VAD only trims silence).
+
+## 3. STT
+```rust
+#[async_trait::async_trait]
+pub trait Stt: Send + Sync {
+    /// Push audio while the user speaks; receive partial and final transcripts.
+    async fn start(&self, lang: LangHint) -> Result<SttSession>;
+}
+pub struct SttSession { pub audio_tx: mpsc::Sender<Vec<f32>>, pub events: mpsc::Receiver<SttEvent> }
+pub enum SttEvent { Partial(String), Final { text: String, lang: String, confidence: f32 }, Error(String) }
+pub enum LangHint { Auto, Tr, En }
+```
+Implementations (in order):
+1. `OpenAiCompatibleStt` — `POST {base}/audio/transcriptions` with a WAV of the utterance (final only). Works with
+   OpenAI and local servers that implement the endpoint (e.g. faster-whisper servers). Partial: none.
+2. `WhisperLocalStt` (P1) — `whisper-rs` (whisper.cpp), model file chosen in settings (`base`/`small`/`large-v3-turbo`
+   class); partials by re-decoding the growing buffer every 500 ms on GPU builds.
+3. `StreamingCloudStt` (P2) — realtime transcription over WebSocket (provider-specific).
+Language: user setting `tr`, `en` or `auto`. Pass the hint; short Turkish utterances are often mis-detected on `auto`.
+
+## 4. TTS
+```rust
+#[async_trait::async_trait]
+pub trait Tts: Send + Sync {
+    async fn speak(&self, text: &str, lang: &str, cancel: CancellationToken) -> Result<()>;
+}
+```
+1. `WindowsTts` — `Windows.Media.SpeechSynthesis.SpeechSynthesizer` (feature `Media_SpeechSynthesis`), pick a voice
+   matching the language (Turkish voice if installed: "Microsoft Tolga"; else tell the user how to add it), play via
+   `Windows.Media.Playback.MediaPlayer`. No network, no key. Default.
+2. `OpenAiCompatibleTts` (P1) — `POST {base}/audio/speech`, stream audio chunks, play as they arrive.
+- Long replies: split into sentences and start speaking the first sentence immediately.
+- `cancel` stops playback within 50 ms (FR-4 barge-in: PTT down or VAD speech → cancel TTS).
+
+## 5. Push-to-talk flow
+```
+PttDown (guard) → open mic, start STT session, brain.speculative_start()
+audio chunks → STT → Partial → brain.on_partial()
+PttUp → close mic → STT Final → brain.on_final(text)
+```
+If the hold is shorter than 250 ms, treat it as a tap: toggle the panel instead of recording.

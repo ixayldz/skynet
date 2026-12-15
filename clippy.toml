@@ -1,0 +1,2 @@
+# Clippy configuration — see docs/12-CODING-STANDARDS.md.
+too-many-lines-threshold = 600
