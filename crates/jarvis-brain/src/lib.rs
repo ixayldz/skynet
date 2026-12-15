@@ -10,6 +10,7 @@ mod executor;
 mod loop_guard;
 mod planner;
 mod prompt;
+mod runlog;
 mod settle;
 mod state;
 mod task;
@@ -19,6 +20,7 @@ pub use executor::{Executor, KillCheck, drive_only};
 pub use loop_guard::LoopGuard;
 pub use planner::{Confirmer, Planner, PlannerConfig, UserResponder};
 pub use prompt::{PLANNER_PROMPT, PromptBuilder, TurnRecord};
+pub use runlog::{RunEvent, RunRecorder};
 pub use settle::{
     OPEN_MAX_MS, SettleParams, SettleResult, SettleState, SettleTracker, wait_settle,
 };

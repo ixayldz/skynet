@@ -19,6 +19,9 @@ use tokio::sync::broadcast;
 mod act;
 mod doctor;
 mod models_cmd;
+mod run_cmd;
+mod runs;
+mod terminal;
 
 /// Jarvis: a fast, model-agnostic voice + screen agent for Windows.
 #[derive(Debug, Parser)]
@@ -32,6 +35,36 @@ struct Cli {
 enum Command {
     /// Check the environment (Windows build, DPI, hooks, UI Automation, capture, config, keys).
     Doctor,
+    /// Run a task with the planner model (dry-run by default; live modes ask first).
+    Run {
+        /// What to do, in plain words.
+        task: String,
+        /// dry-run (default), background, drive or guide.
+        #[arg(long, default_value = "dry-run")]
+        mode: Mode,
+        /// Planner provider string, e.g. deepseek:deepseek-flash (default: models.planner).
+        #[arg(long)]
+        planner: Option<String>,
+        /// Skip the "act on this computer?" question for live modes.
+        #[arg(long)]
+        yes: bool,
+        /// Skip the 3 s countdown.
+        #[arg(long)]
+        no_wait: bool,
+        /// Window to work in first instead of the foreground window (decimal or 0x hex).
+        #[arg(long, value_parser = parse_hwnd)]
+        hwnd: Option<isize>,
+    },
+    /// Manage API keys in Windows Credential Manager (values are never shown).
+    Keys {
+        #[command(subcommand)]
+        command: KeysCommand,
+    },
+    /// Show per-action latencies of a run log (`runs/<session>.jsonl`).
+    Replay {
+        /// Path of the run log.
+        path: PathBuf,
+    },
     /// List model vendors, or the models of one vendor (recommended one marked).
     Models {
         /// Vendor id, e.g. deepseek, qwen, zai.
@@ -97,6 +130,34 @@ impl fmt::Display for UsageError {
 }
 
 impl std::error::Error for UsageError {}
+
+/// The kill switch or cancellation stopped a task (exit code 130).
+#[derive(Debug)]
+struct TaskStopped;
+
+impl fmt::Display for TaskStopped {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("stopped by the user")
+    }
+}
+
+impl std::error::Error for TaskStopped {}
+
+#[derive(Debug, Subcommand)]
+enum KeysCommand {
+    /// Store the key of a vendor (asked without echo).
+    Set {
+        /// Vendor id, e.g. deepseek.
+        vendor: String,
+    },
+    /// List vendors and where their key comes from.
+    List,
+    /// Remove a stored key.
+    Delete {
+        /// Vendor id.
+        vendor: String,
+    },
+}
 
 /// An environment problem (exit code 3) that is not a specific platform error.
 #[derive(Debug)]
@@ -167,7 +228,9 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("error: {err:#}");
-            let code = if err.downcast_ref::<UsageError>().is_some() {
+            let code = if err.downcast_ref::<TaskStopped>().is_some() {
+                130
+            } else if err.downcast_ref::<UsageError>().is_some() {
                 2
             } else if err.downcast_ref::<UiaError>().is_some()
                 || err.downcast_ref::<InputError>().is_some()
@@ -217,6 +280,27 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         }) => capture(out, window, hwnd, no_wait),
         Some(Command::Doctor) => Ok(()),
         Some(Command::Models { vendor }) => models_cmd::models(vendor.as_deref()),
+        Some(Command::Run {
+            task,
+            mode,
+            planner,
+            yes,
+            no_wait,
+            hwnd,
+        }) => run_cmd::run(&run_cmd::RunArgs {
+            task: &task,
+            mode,
+            planner: planner.as_deref(),
+            yes,
+            no_wait,
+            hwnd,
+        }),
+        Some(Command::Keys { command }) => match command {
+            KeysCommand::Set { vendor } => run_cmd::keys_set(&vendor),
+            KeysCommand::List => run_cmd::keys_list(),
+            KeysCommand::Delete { vendor } => run_cmd::keys_delete(&vendor),
+        },
+        Some(Command::Replay { path }) => run_cmd::replay(&path),
         None => Ok(()),
     }
 }

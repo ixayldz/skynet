@@ -1,0 +1,413 @@
+//! `jarvis run`, `jarvis keys` and `jarvis replay` (`docs/10-CONFIG.md` §3–4,
+//! `docs/11-TESTING-EVAL.md` §4).
+
+use std::fmt::Write as _;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use jarvis_brain::TaskOutcome;
+use jarvis_core::config::Config;
+use jarvis_core::mode::Mode;
+use jarvis_core::model::ModelAdapter;
+use jarvis_core::paths::Paths;
+use jarvis_core::secrets::{KeyringStore, SecretStore};
+use jarvis_guard::Guard;
+use jarvis_models::{Catalog, ProviderString, Registry, create_adapter, key_env_for};
+use jarvis_runtime::{KillCheck, Planner, PlannerConfig, WindowsActuator, WindowsPerceiver};
+use jarvis_safety::{AuditLog, Policy, SafetyGate};
+use jarvis_uia::Uia;
+use tokio_util::sync::CancellationToken;
+
+use crate::runs::{RunRecord, RunWriter, new_session_name};
+use crate::terminal::{Terminal, TerminalConfirmer, TerminalOverlay, TerminalResponder};
+use crate::{EnvironmentError, TaskStopped, UsageError, countdown};
+
+/// Options of `jarvis run`.
+pub struct RunArgs<'a> {
+    pub task: &'a str,
+    pub mode: Mode,
+    pub planner: Option<&'a str>,
+    pub yes: bool,
+    pub no_wait: bool,
+    pub hwnd: Option<isize>,
+}
+
+fn catalog(paths: &Paths) -> anyhow::Result<Catalog> {
+    Catalog::load(&paths.config_dir().join("vendors.toml"))
+        .map_err(|e| UsageError(e.to_string()).into())
+}
+
+/// The key for `vendor`: its environment variable first, then the Credential Manager.
+fn resolve_key(
+    catalog: &Catalog,
+    vendor: &str,
+    store: &dyn SecretStore,
+) -> anyhow::Result<Option<String>> {
+    if let Some(var) = key_env_for(catalog, vendor) {
+        if let Some(value) = std::env::var_os(&var).and_then(|v| v.into_string().ok()) {
+            if !value.is_empty() {
+                return Ok(Some(value));
+            }
+        }
+    }
+    Ok(store
+        .get(vendor)
+        .map_err(|e| EnvironmentError(e.to_string()))?)
+}
+
+pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
+    let paths = Paths::discover()?;
+    paths.ensure_dirs()?;
+    let config = Config::load(&paths).map_err(|e| UsageError(e.to_string()))?;
+    let catalog = catalog(&paths)?;
+    let registry = Registry::builtin()
+        .with_overrides(&config.models.overrides)
+        .map_err(|e| UsageError(e.to_string()))?;
+    let provider_text = args.planner.unwrap_or(&config.models.planner);
+    let provider: ProviderString = provider_text
+        .parse()
+        .map_err(|e: jarvis_models::ProviderError| UsageError(e.to_string()))?;
+    let key = resolve_key(&catalog, &provider.vendor, &KeyringStore)?;
+    let adapter: Arc<dyn ModelAdapter> = create_adapter(&provider, &catalog, &registry, key)
+        .map_err(|err| {
+            let hint = match &err {
+                jarvis_core::model::ModelError::Auth => {
+                    format!("; store a key with `jarvis keys set {}`", provider.vendor)
+                }
+                _ => String::new(),
+            };
+            UsageError(format!("cannot use `{provider}`: {err}{hint}"))
+        })?;
+
+    let live = matches!(args.mode, Mode::Background | Mode::Drive);
+    if args.mode == Mode::Drive && !config.safety.allow_drive_mode {
+        return Err(UsageError(
+            "Drive mode is off; set `[safety] allow_drive_mode = true` in jarvis.toml".to_owned(),
+        )
+        .into());
+    }
+    let terminal = Terminal::start()?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    if live && !args.yes {
+        let question = format!(
+            "Run `{}` in {} mode with {provider}? It will act on this computer. [y/N]",
+            args.task, args.mode
+        );
+        if !runtime.block_on(terminal.confirm(&question, None)) {
+            anyhow::bail!("cancelled before starting");
+        }
+    }
+    // Live modes refuse to start without the kill switch (AGENTS.md hard rule).
+    let guard = if live {
+        let guard = Guard::start(config.safety.pointer_tolerance);
+        if !guard.status().is_healthy() {
+            return Err(EnvironmentError(format!(
+                "live modes need the Esc×2 kill switch, but {}",
+                guard.status()
+            ))
+            .into());
+        }
+        Some(guard)
+    } else {
+        None
+    };
+    let cancel = CancellationToken::new();
+    let killed: KillCheck = match &guard {
+        Some(guard) => {
+            let kill = guard.kill_switch();
+            let mut watch = kill.subscribe();
+            let on_kill = cancel.clone();
+            runtime.spawn(async move {
+                if watch.wait_for(|killed| *killed).await.is_ok() {
+                    on_kill.cancel();
+                }
+            });
+            Arc::new(move || kill.is_killed())
+        }
+        None => Arc::new(|| false),
+    };
+
+    let policy =
+        Policy::load_or_create(&paths.policy_file()).map_err(|e| UsageError(e.to_string()))?;
+    let session = new_session_name();
+    let gate = SafetyGate::new(policy, &config.safety)
+        .with_audit(AuditLog::new(paths.audit_dir()), session.clone());
+    let uia = Uia::spawn()?;
+    let perceiver = Arc::new(WindowsPerceiver::new(
+        uia.clone(),
+        args.mode,
+        &config.perception,
+    ));
+    let actuator = Arc::new(WindowsActuator::new(uia, Arc::clone(&killed)));
+    let recorder = Arc::new(RunWriter::new(&paths.run_file(&session), session.clone())?);
+    let confirm_timeout = Duration::from_secs(config.safety.confirm_timeout_s);
+    let planner_config = PlannerConfig {
+        limits: jarvis_brain::TaskLimits::from_config(&config.brain),
+        settle: config.settle.clone(),
+        ..PlannerConfig::default()
+    };
+    let mut planner = Planner::new(perceiver, adapter, actuator, gate, killed, planner_config)
+        .with_confirmer(Arc::new(TerminalConfirmer::new(
+            Arc::clone(&terminal),
+            confirm_timeout,
+        )))
+        .with_responder(Arc::new(TerminalResponder::new(
+            Arc::clone(&terminal),
+            Duration::ZERO,
+        )))
+        .with_overlay(Arc::new(TerminalOverlay))
+        .with_recorder(recorder.clone())
+        .with_target_elevated(Arc::new(jarvis_input::window_is_elevated))
+        .with_initial_target(args.hwnd)
+        .with_cancel(cancel);
+
+    if !args.no_wait {
+        eprintln!("click the window Jarvis should work in (or leave the desktop as is)");
+        countdown(3);
+    }
+    if live {
+        eprintln!("mode {}: press Esc twice to stop", args.mode);
+    }
+    let outcome = runtime.block_on(planner.run(args.task, args.mode));
+    drop(guard);
+    if let Err(err) = recorder.finish() {
+        eprintln!("warning: could not write the run log: {err}");
+    }
+    eprintln!("run log: {}", paths.run_file(&session).display());
+    match outcome {
+        TaskOutcome::Done { summary, verified } => {
+            let note = if verified { "" } else { " (not verified)" };
+            println!("done{note}: {summary}");
+            Ok(())
+        }
+        TaskOutcome::Failed { reason } => anyhow::bail!("failed: {reason}"),
+        TaskOutcome::NeedsUser { question } => anyhow::bail!("needs your answer: {question}"),
+        TaskOutcome::Stopped => Err(TaskStopped.into()),
+    }
+}
+
+/// `jarvis keys set <vendor>`: reads the key without echo and stores it.
+pub fn keys_set(vendor: &str) -> anyhow::Result<()> {
+    let paths = Paths::discover()?;
+    let catalog = catalog(&paths)?;
+    let known =
+        catalog.vendor(vendor).is_some() || vendor == "openai-compatible" || vendor == "mcp";
+    if !known {
+        return Err(UsageError(format!("unknown vendor `{vendor}`; see `jarvis models`")).into());
+    }
+    let key = jarvis_runtime::read_password(&format!("API key for {vendor} (hidden): "))?;
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(UsageError("no key entered; nothing was stored".to_owned()).into());
+    }
+    KeyringStore
+        .set(&vendor.to_ascii_lowercase(), key)
+        .map_err(|e| EnvironmentError(e.to_string()))?;
+    println!("stored the {vendor} key in Windows Credential Manager (Jarvis/{vendor})");
+    Ok(())
+}
+
+/// `jarvis keys delete <vendor>`.
+pub fn keys_delete(vendor: &str) -> anyhow::Result<()> {
+    KeyringStore
+        .delete(&vendor.to_ascii_lowercase())
+        .map_err(|e| EnvironmentError(e.to_string()))?;
+    println!("removed the stored {vendor} key (if there was one)");
+    Ok(())
+}
+
+/// `jarvis keys list`: names and where each key comes from; never the values.
+pub fn keys_list() -> anyhow::Result<()> {
+    let paths = Paths::discover()?;
+    let catalog = catalog(&paths)?;
+    print!(
+        "{}",
+        render_key_list(&catalog, &KeyringStore, &|var| {
+            std::env::var_os(var).is_some_and(|v| !v.is_empty())
+        })
+    );
+    Ok(())
+}
+
+fn render_key_list(
+    catalog: &Catalog,
+    store: &dyn SecretStore,
+    env_set: &dyn Fn(&str) -> bool,
+) -> String {
+    let mut out = String::new();
+    for vendor in catalog.vendors().iter().filter(|v| v.needs_key()) {
+        let from_env = env_set(&vendor.key_env);
+        let stored = matches!(store.get(&vendor.id), Ok(Some(_)));
+        let source = match (from_env, stored) {
+            (true, true) => format!("env {} (overrides stored key)", vendor.key_env),
+            (true, false) => format!("env {}", vendor.key_env),
+            (false, true) => "Credential Manager".to_owned(),
+            (false, false) => "missing".to_owned(),
+        };
+        let _ = writeln!(out, "{:<12} {source}", vendor.id);
+    }
+    out
+}
+
+/// `jarvis replay <runs.jsonl>`: per-action latencies of the six clocks.
+pub fn replay(path: &Path) -> anyhow::Result<()> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| UsageError(format!("cannot read {}: {e}", path.display())))?;
+    let mut records = Vec::new();
+    for (index, line) in text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+    {
+        let record: RunRecord = serde_json::from_str(line)
+            .map_err(|e| UsageError(format!("line {}: {e}", index + 1)))?;
+        records.push(record);
+    }
+    print!("{}", render_replay(&records));
+    Ok(())
+}
+
+fn span(from: Option<u64>, to: Option<u64>) -> Option<u64> {
+    Some(to?.saturating_sub(from?))
+}
+
+fn cell(value: Option<u64>) -> String {
+    value.map_or_else(|| "-".to_owned(), |v| v.to_string())
+}
+
+fn render_replay(records: &[RunRecord]) -> String {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "{:>4} {:>4}  {:>8} {:>8} {:>8} {:>8} {:>8} {:>8}  {:<10} action",
+        "turn",
+        "line",
+        "obs→req",
+        "req→1st",
+        "1st→line",
+        "line→run",
+        "run→idle",
+        "total",
+        "outcome"
+    );
+    let mut totals = Vec::new();
+    for r in records {
+        let total = span(
+            r.observed_at,
+            r.settled_at.or(r.dispatched_at).or(r.parsed_at),
+        );
+        if let Some(t) = total {
+            totals.push(t);
+        }
+        let _ = writeln!(
+            out,
+            "{:>4} {:>4}  {:>8} {:>8} {:>8} {:>8} {:>8} {:>8}  {:<10} {}",
+            r.turn,
+            r.line,
+            cell(span(r.observed_at, r.sent_at)),
+            cell(span(r.sent_at, r.first_token_at)),
+            cell(span(r.first_token_at, r.parsed_at)),
+            cell(span(r.parsed_at, r.dispatched_at)),
+            cell(span(r.dispatched_at, r.settled_at)),
+            cell(total),
+            r.outcome.as_deref().unwrap_or("-"),
+            r.action
+        );
+    }
+    if !totals.is_empty() {
+        totals.sort_unstable();
+        let p50 = totals[(totals.len() - 1) / 2];
+        let p95 = totals[((totals.len() - 1) * 95) / 100];
+        let _ = writeln!(
+            out,
+            "{} actions, total ms p50 {p50}, p95 {p95}",
+            totals.len()
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jarvis_core::secrets::MemoryStore;
+
+    #[test]
+    fn key_list_shows_sources_never_values() {
+        let store = MemoryStore::new();
+        store.set("qwen", "sk-secret-value").unwrap();
+        let text = render_key_list(&Catalog::builtin(), &store, &|var| {
+            var == "DEEPSEEK_API_KEY"
+        });
+        assert!(
+            text.lines()
+                .any(|l| l.starts_with("deepseek") && l.contains("env DEEPSEEK_API_KEY"))
+        );
+        assert!(
+            text.lines()
+                .any(|l| l.starts_with("qwen") && l.contains("Credential Manager"))
+        );
+        assert!(
+            text.lines()
+                .any(|l| l.starts_with("anthropic") && l.contains("missing"))
+        );
+        assert!(!text.contains("ollama"), "local vendors need no key");
+        assert!(!text.contains("sk-secret"));
+    }
+
+    #[test]
+    fn env_key_wins_over_stored_key() {
+        let store = MemoryStore::new();
+        store.set("deepseek", "stored").unwrap();
+        let catalog = Catalog::builtin();
+        // Without the env var set in this process the stored key is used.
+        if std::env::var_os("DEEPSEEK_API_KEY").is_none() {
+            assert_eq!(
+                resolve_key(&catalog, "deepseek", &store)
+                    .unwrap()
+                    .as_deref(),
+                Some("stored")
+            );
+        }
+        assert_eq!(resolve_key(&catalog, "ollama", &store).unwrap(), None);
+    }
+
+    fn record(turn: u32, clocks: [u64; 6]) -> RunRecord {
+        RunRecord {
+            session: "s".to_owned(),
+            task: "t".to_owned(),
+            provider: "fake:x".to_owned(),
+            mode: Mode::Background,
+            turn,
+            line: 1,
+            action: "invoke e2".to_owned(),
+            observed_at: Some(clocks[0]),
+            sent_at: Some(clocks[1]),
+            first_token_at: Some(clocks[2]),
+            parsed_at: Some(clocks[3]),
+            dispatched_at: Some(clocks[4]),
+            settled_at: Some(clocks[5]),
+            outcome: Some("ok".to_owned()),
+        }
+    }
+
+    #[test]
+    fn replay_table_has_stage_latencies_and_percentiles() {
+        let text = render_replay(&[
+            record(1, [0, 30, 530, 560, 565, 700]),
+            record(2, [1000, 1020, 1400, 1450, 1455, 1600]),
+        ]);
+        let first = text.lines().nth(1).unwrap();
+        for value in ["30", "500", "135", "700", "invoke e2"] {
+            assert!(first.contains(value), "{value} in {first}");
+        }
+        assert!(
+            text.contains("2 actions, total ms p50 600, p95 600"),
+            "{text}"
+        );
+    }
+}

@@ -5,9 +5,13 @@
 #![warn(clippy::pedantic)]
 
 mod actuator;
+mod console;
+mod perceiver;
 
 pub use actuator::WindowsActuator;
+pub use console::read_password;
 pub use jarvis_brain::{
-    Confirmer, Executor, KillCheck, OPEN_MAX_MS, Planner, PlannerConfig, SettleParams,
-    SettleResult, SettleState, SettleTracker, UserResponder, drive_only, wait_settle,
+    Confirmer, Executor, KillCheck, OPEN_MAX_MS, Planner, PlannerConfig, RunEvent, RunRecorder,
+    SettleParams, SettleResult, SettleState, SettleTracker, UserResponder, drive_only, wait_settle,
 };
+pub use perceiver::WindowsPerceiver;

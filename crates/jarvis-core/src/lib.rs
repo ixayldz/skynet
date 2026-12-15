@@ -14,6 +14,7 @@ pub mod model;
 pub mod obs;
 pub mod paths;
 pub mod redact;
+pub mod secrets;
 pub mod traits;
 
 #[cfg(feature = "fakes")]

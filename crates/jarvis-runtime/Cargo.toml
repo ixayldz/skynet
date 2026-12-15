@@ -8,8 +8,13 @@ publish.workspace = true
 [dependencies]
 async-trait.workspace = true
 jarvis-brain = { path = "../jarvis-brain" }
+jarvis-capture = { path = "../jarvis-capture" }
 jarvis-core = { path = "../jarvis-core" }
 jarvis-input = { path = "../jarvis-input" }
 jarvis-uia = { path = "../jarvis-uia" }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tracing.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+] }

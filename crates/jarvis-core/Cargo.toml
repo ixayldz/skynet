@@ -15,6 +15,7 @@ async-trait.workspace = true
 bytes = { workspace = true, features = ["serde"] }
 directories.workspace = true
 figment.workspace = true
+keyring.workspace = true
 regex.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

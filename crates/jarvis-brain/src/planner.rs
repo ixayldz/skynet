@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use futures::StreamExt;
 use jarvis_core::config::SettleConfig;
-use jarvis_core::ir::{ObsId, WaitCond};
+use jarvis_core::ir::{Action, ActionOutcome, ObsId, WaitCond};
 use jarvis_core::mode::Mode;
 use jarvis_core::model::{ModelAdapter, ModelError, StreamEvent};
 use jarvis_core::obs::{Frame, Observation};
@@ -25,6 +25,7 @@ use tokio_util::sync::CancellationToken;
 use crate::decider::{Decider, Decision, DecisionContext, DecisionQuestion, HeuristicDecider};
 use crate::executor::{Executor, KillCheck};
 use crate::prompt::PromptBuilder;
+use crate::runlog::{RunEvent, RunRecorder};
 use crate::settle::{SettleParams, SettleResult, wait_settle};
 use crate::state::TaskMachine;
 use crate::task::{Effect, TaskEvent, TaskLimits, TaskOutcome};
@@ -80,6 +81,10 @@ pub struct Planner {
     killed: KillCheck,
     cancel: CancellationToken,
     frames: Option<watch::Receiver<Option<Frame>>>,
+    recorder: Option<Arc<dyn RunRecorder>>,
+    elevated: Option<Arc<dyn Fn(isize) -> bool + Send + Sync>>,
+    target_hwnd: Option<isize>,
+    initial_hwnd: Option<isize>,
     config: PlannerConfig,
     machine: TaskMachine,
 }
@@ -119,6 +124,10 @@ impl Planner {
             killed,
             cancel: CancellationToken::new(),
             frames: None,
+            recorder: None,
+            elevated: None,
+            target_hwnd: None,
+            initial_hwnd: None,
             config,
             machine,
         }
@@ -159,6 +168,30 @@ impl Planner {
         self
     }
 
+    /// Reports the six latency clocks to `recorder` (`docs/11-TESTING-EVAL.md` §4).
+    #[must_use]
+    pub fn with_recorder(mut self, recorder: Arc<dyn RunRecorder>) -> Self {
+        self.recorder = Some(recorder);
+        self
+    }
+
+    /// Uses `elevated` to fill `GateContext.target_elevated` for a target window.
+    #[must_use]
+    pub fn with_target_elevated(
+        mut self,
+        elevated: Arc<dyn Fn(isize) -> bool + Send + Sync>,
+    ) -> Self {
+        self.elevated = Some(elevated);
+        self
+    }
+
+    /// Observes `hwnd` first instead of the foreground window (`--hwnd`).
+    #[must_use]
+    pub fn with_initial_target(mut self, hwnd: Option<isize>) -> Self {
+        self.initial_hwnd = hwnd;
+        self
+    }
+
     /// Cancels model streams when `cancel` fires (kill switch, barge-in, new task).
     #[must_use]
     pub fn with_cancel(mut self, cancel: CancellationToken) -> Self {
@@ -179,6 +212,21 @@ impl Planner {
             self.config.limits,
             prompt,
         );
+        self.target_hwnd = self.initial_hwnd;
+        self.gate.start_task(task);
+        self.record(RunEvent::RunStarted {
+            task: task.to_owned(),
+            mode,
+            provider: self.adapter.id().0.clone(),
+        });
+        let outcome = self.drive().await;
+        self.record(RunEvent::Finished {
+            outcome: outcome.clone(),
+        });
+        outcome
+    }
+
+    async fn drive(&mut self) -> TaskOutcome {
         let started = Instant::now();
         let run_cancel = self.cancel.child_token();
         let mut queue: VecDeque<Effect> = self.machine.start().into();
@@ -210,16 +258,19 @@ impl Planner {
                     queue.extend(effects);
                 }
                 Effect::Observe { include_frame } => {
-                    let hwnd = self
-                        .machine
-                        .observation()
-                        .and_then(|obs| (obs.tree.hwnd != 0).then_some(obs.tree.hwnd));
                     let request = ObserveRequest {
-                        hwnd,
+                        hwnd: self.target_hwnd,
                         include_frame,
                     };
                     match self.perceiver.observe(request).await {
                         Ok(observation) => {
+                            if observation.tree.hwnd != 0 {
+                                self.target_hwnd = Some(observation.tree.hwnd);
+                            }
+                            self.record(RunEvent::Observation {
+                                turn: self.machine.turn(),
+                                obs: observation.obs_id,
+                            });
                             queue
                                 .extend(self.machine.on_event(TaskEvent::Observation(observation)));
                         }
@@ -244,11 +295,12 @@ impl Planner {
                     queue.extend(self.machine.on_event(TaskEvent::Answer(answer)));
                 }
                 Effect::Verify => {
-                    let (met, reason) = self.verify(task, mode).await;
+                    let (met, reason) = self.verify().await;
                     queue.extend(self.machine.on_event(TaskEvent::Verified { met, reason }));
                 }
                 other => {
-                    if let TurnControl::Stop(effects) = self.handle_effects(vec![other]).await {
+                    if let TurnControl::Stop(effects) = self.handle_effects(vec![other], None).await
+                    {
                         queue.extend(effects);
                     }
                 }
@@ -263,10 +315,12 @@ impl Planner {
     }
 
     async fn run_turn(&mut self, run_cancel: &CancellationToken) -> Vec<Effect> {
+        let turn = self.machine.turn();
         let request = self.machine.chat_request();
         let cancel = run_cancel.child_token();
         let deadline = tokio::time::sleep(self.config.limits.turn_timeout);
         tokio::pin!(deadline);
+        self.record(RunEvent::RequestSent { turn });
         let stream = tokio::select! {
             biased;
             result = self.adapter.stream(request, cancel.clone()) => result,
@@ -280,6 +334,7 @@ impl Planner {
             Err(error) => return self.machine.on_event(TaskEvent::ModelError(error)),
         };
         let mut line_no = 0u32;
+        let mut first_token = false;
         loop {
             if (self.killed)() {
                 cancel.cancel();
@@ -300,12 +355,26 @@ impl Planner {
                     return self.machine.on_event(TaskEvent::TimedOut);
                 }
                 event = stream.next() => {
+                    let Some(event) = event else {
+                        return self.machine.on_event(TaskEvent::TurnEnded);
+                    };
+                    if !first_token {
+                        first_token = true;
+                        self.record(RunEvent::FirstToken { turn });
+                    }
                     match event {
-                        None => return self.machine.on_event(TaskEvent::TurnEnded),
-                        Some(StreamEvent::ActLine(text)) => {
+                        StreamEvent::ActLine(text) => {
                             line_no += 1;
+                            self.record(RunEvent::LineParsed {
+                                turn,
+                                line: line_no,
+                                text: text.clone(),
+                            });
                             let effects = self.machine.on_event(TaskEvent::Line { text, line_no });
-                            match self.handle_effects(effects).await {
+                            match self
+                                .handle_effects(effects, Some(LineCtx { turn, line: line_no }))
+                                .await
+                            {
                                 TurnControl::Continue => {}
                                 TurnControl::Stop(effects) => {
                                     cancel.cancel();
@@ -313,7 +382,7 @@ impl Planner {
                                 }
                             }
                         }
-                        Some(StreamEvent::Error(error)) => {
+                        StreamEvent::Error(error) => {
                             let event = if (self.killed)() {
                                 TaskEvent::Killed
                             } else {
@@ -321,10 +390,10 @@ impl Planner {
                             };
                             return self.machine.on_event(event);
                         }
-                        Some(StreamEvent::Done { .. }) => {
+                        StreamEvent::Done { .. } => {
                             return self.machine.on_event(TaskEvent::TurnEnded);
                         }
-                        Some(_) => {}
+                        _ => {}
                     }
                 }
             }
@@ -332,8 +401,9 @@ impl Planner {
     }
 
     #[allow(clippy::too_many_lines)]
-    async fn handle_effects(&mut self, effects: Vec<Effect>) -> TurnControl {
+    async fn handle_effects(&mut self, effects: Vec<Effect>, line: Option<LineCtx>) -> TurnControl {
         let mut queue: VecDeque<Effect> = effects.into();
+        let mut executed: Option<LineCtx> = None;
         while let Some(effect) = queue.pop_front() {
             match effect {
                 Effect::Gate(envelope) => {
@@ -346,12 +416,33 @@ impl Planner {
                     }
                 }
                 Effect::Execute(gated) => {
+                    let action = gated.action().clone();
+                    if let Some(ctx) = line {
+                        self.record(RunEvent::Dispatched {
+                            turn: ctx.turn,
+                            line: ctx.line,
+                        });
+                    }
                     let context = self.exec_context();
                     let outcome = self.executor.execute(&gated, &context).await;
-                    queue.extend(self.machine.on_event(TaskEvent::Outcome {
-                        action: gated.action().clone(),
-                        outcome,
-                    }));
+                    if matches!(action, Action::Open { .. })
+                        && matches!(outcome, ActionOutcome::Ok | ActionOutcome::Simulated)
+                    {
+                        // `open` brings a new window to the foreground; observe that one next.
+                        self.target_hwnd = None;
+                    }
+                    if let Some(ctx) = line {
+                        self.record(RunEvent::ActionFinished {
+                            turn: ctx.turn,
+                            line: ctx.line,
+                            outcome: outcome.clone(),
+                        });
+                    }
+                    executed = (outcome == ActionOutcome::Ok).then_some(line).flatten();
+                    queue.extend(
+                        self.machine
+                            .on_event(TaskEvent::Outcome { action, outcome }),
+                    );
                 }
                 Effect::Confirm(gated) => {
                     let approved = self.confirmer.confirm(&gated).await;
@@ -359,6 +450,13 @@ impl Planner {
                 }
                 Effect::Settle { after_open, max_ms } => {
                     let result = self.settle(after_open, max_ms).await;
+                    if let Some(ctx) = executed.take() {
+                        self.record(RunEvent::Settled {
+                            turn: ctx.turn,
+                            line: ctx.line,
+                            settled: result.settled,
+                        });
+                    }
                     queue.extend(self.machine.on_event(TaskEvent::Settled(result)));
                 }
                 Effect::Wait { cond, timeout_ms } => {
@@ -390,15 +488,20 @@ impl Planner {
 
     async fn check(&mut self, envelope: jarvis_core::ir::ActionEnvelope) -> Option<GatedAction> {
         let killed = (self.killed)();
+        let elevated = self.elevated.clone();
         let Self { machine, gate, .. } = self;
         let observation = machine.observation()?;
+        gate.note_observation(&observation.tree);
+        let target_elevated = elevated.as_ref().is_some_and(|is_elevated| {
+            observation.tree.hwnd != 0 && is_elevated(observation.tree.hwnd)
+        });
         let context = GateContext {
             mode: machine.mode(),
             killed,
             tree: Some(&observation.tree),
             obs_id: Some(observation.obs_id),
             geometry: observation.frame.as_ref().map(Frame::geometry),
-            target_elevated: false,
+            target_elevated,
             user_task: machine.task(),
             url_host: None,
             now: Instant::now(),
@@ -419,19 +522,19 @@ impl Planner {
         }
     }
 
-    async fn verify(&self, task: &str, mode: Mode) -> (bool, String) {
+    async fn verify(&self) -> (bool, String) {
+        let task = self.machine.task().to_owned();
+        let mode = self.machine.mode();
         let Some(observation) = self.machine.observation().cloned() else {
             return (false, "there is no observation to verify".to_owned());
         };
         let context = DecisionContext {
-            task: task.to_owned(),
+            task: task.clone(),
             mode,
             observation,
             last_outcome: self.machine.last_outcome().cloned(),
         };
-        let question = DecisionQuestion::IsGoalMet {
-            task: task.to_owned(),
-        };
+        let question = DecisionQuestion::IsGoalMet { task };
         match self.decider.decide(question, context).await {
             Ok(Decision::Yes) => (true, String::new()),
             Ok(Decision::No(reason)) => (false, reason),
@@ -509,16 +612,16 @@ impl Planner {
             if (self.killed)() {
                 return (false, "stopped by the kill switch".to_owned());
             }
-            let hwnd = self
-                .machine
-                .observation()
-                .and_then(|obs| (obs.tree.hwnd != 0).then_some(obs.tree.hwnd));
+            let hwnd = self.target_hwnd;
             let request = ObserveRequest {
                 hwnd,
                 include_frame: false,
             };
             match self.perceiver.observe(request).await {
                 Ok(observation) => {
+                    if observation.tree.hwnd != 0 {
+                        self.target_hwnd = Some(observation.tree.hwnd);
+                    }
                     if done(&observation) {
                         return (true, "the condition was met".to_owned());
                     }
@@ -537,6 +640,19 @@ impl Planner {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
+
+    fn record(&self, event: RunEvent) {
+        if let Some(recorder) = &self.recorder {
+            recorder.record(event);
+        }
+    }
+}
+
+/// The line a set of effects came from, for the run recorder.
+#[derive(Debug, Clone, Copy)]
+struct LineCtx {
+    turn: u32,
+    line: u32,
 }
 
 enum TurnControl {
