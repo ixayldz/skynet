@@ -157,9 +157,9 @@ impl WorkerState {
             .iter()
             .cloned()
             .zip(elements)
-            .map(|(node, element)| {
+            .filter_map(|(node, element)| {
                 let el = node.el;
-                (el, RetainedElement { element, node })
+                element.map(|element| (el, RetainedElement { element, node }))
             })
             .collect();
         Ok(tree)

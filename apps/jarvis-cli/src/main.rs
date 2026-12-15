@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use clap::{Parser, Subcommand};
 use jarvis_capture::{CaptureError, CaptureOptions, CaptureTarget, capture_once};
 use jarvis_core::config::PointerTolerance;
-use jarvis_core::ir::{ElRef, Key, MouseButton, ObsId, Point};
+use jarvis_core::ir::{Action, ElRef, Key, MouseButton, ObsId, Point};
 use jarvis_core::mode::Mode;
 use jarvis_core::obs::{RenderOptions, render_observation};
 use jarvis_guard::Guard;
@@ -347,21 +347,18 @@ fn input_click(x: i32, y: i32) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Parses a chord with the Action IR grammar (`keys <chord>`), so the CLI accepts exactly
+/// what models may send (including `ctrl++`).
 fn parse_chord(text: &str) -> anyhow::Result<Vec<Key>> {
-    if text.is_empty() {
-        anyhow::bail!("the key chord is empty");
+    let text = text.trim();
+    if text.is_empty() || text.contains(char::is_whitespace) {
+        return Err(UsageError(format!("invalid key chord `{text}`")).into());
     }
-    if text == "+" {
-        return Ok(vec![Key::Char('+')]);
+    match jarvis_ir::parse_line(1, &format!("keys {text}")) {
+        Ok(Some(Action::Keys { chord })) => Ok(chord),
+        Ok(_) => Err(UsageError(format!("invalid key chord `{text}`")).into()),
+        Err(err) => Err(UsageError(err.reason).into()),
     }
-    let mut keys = Vec::new();
-    for part in text.split('+') {
-        if part.is_empty() {
-            anyhow::bail!("invalid key chord `{text}`");
-        }
-        keys.push(part.parse::<Key>()?);
-    }
-    Ok(keys)
 }
 
 fn unescape(text: &str) -> String {
@@ -455,6 +452,11 @@ mod tests {
         assert!(parse_chord("").is_err());
         assert!(parse_chord("ctrl+").is_err());
         assert!(parse_chord("ctrl+notakey").is_err());
+        assert_eq!(
+            parse_chord("ctrl++").unwrap(),
+            vec![Key::Ctrl, Key::Char('+')]
+        );
+        assert!(parse_chord("ctrl # x").is_err());
     }
 
     #[test]

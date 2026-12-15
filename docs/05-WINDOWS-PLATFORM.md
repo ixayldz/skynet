@@ -159,3 +159,7 @@ enabled, and its bbox moved less than 30 px; else return `ActionOutcome::Stale` 
   Space while Ctrl is held so apps do not see it.
 - If either hook fails to install: `GuardStatus::Degraded`; live modes (Background/Drive) must refuse to start.
 - Watchdog: a timer checks the hook thread heartbeat every 2 s; if stale, re-install hooks; if that fails → kill.
+- Hook liveness: Windows silently unhooks a slow low-level hook while the thread keeps running, so the heartbeat
+  alone cannot see it. On every heartbeat tick compare `GetLastInputInfo().dwTime` with the newest hook event time
+  (`KBDLLHOOKSTRUCT::time` / `MSLLHOOKSTRUCT::time`); input the hooks did not see for ≥ 1 s → re-install hooks.
+- Esc auto-repeat (Esc held down) does not count as a second press for the kill switch.

@@ -13,7 +13,7 @@ use windows::Win32::UI::Accessibility::{
     IUIAutomationElement, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
     IUIAutomationLegacyIAccessiblePattern, IUIAutomationScrollPattern,
     IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern,
-    ScrollAmount_NoAmount, ScrollAmount_SmallDecrement, ScrollAmount_SmallIncrement,
+    ScrollAmount, ScrollAmount_NoAmount, ScrollAmount_SmallDecrement, ScrollAmount_SmallIncrement,
     UIA_E_ELEMENTNOTAVAILABLE, UIA_ExpandCollapsePatternId, UIA_InvokePatternId,
     UIA_LegacyIAccessiblePatternId, UIA_RuntimeIdPropertyId, UIA_ScrollPatternId,
     UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
@@ -45,9 +45,9 @@ pub enum ElementAction {
     Select,
     /// Scroll by small increments (`ScrollPattern`, repeated small increments/decrements).
     Scroll {
-        /// Horizontal amount in small increments (negative scrolls left).
+        /// Horizontal amount in small increments (positive scrolls right).
         dx: i32,
-        /// Vertical amount in small increments (negative scrolls up).
+        /// Vertical amount in small increments (positive scrolls up, as for the wheel).
         dy: i32,
     },
 }
@@ -139,10 +139,26 @@ pub(crate) const MAX_SCROLL_STEPS: u32 = 100;
 /// One small-increment scroll step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScrollStep {
-    /// Horizontal small increment (+1) or decrement (-1).
+    /// One step right (+1) or left (-1).
     Horizontal(i8),
-    /// Vertical small increment (+1) or decrement (-1).
+    /// One step up (+1) or down (-1), matching the wheel convention of the Action IR.
     Vertical(i8),
+}
+
+/// UIA `(horizontal, vertical)` scroll amounts for one step.
+///
+/// UIA increments move the view right/down, so a vertical step *up* is a small decrement.
+pub(crate) fn step_amounts(step: ScrollStep) -> (ScrollAmount, ScrollAmount) {
+    match step {
+        ScrollStep::Horizontal(dir) if dir > 0 => {
+            (ScrollAmount_SmallIncrement, ScrollAmount_NoAmount)
+        }
+        ScrollStep::Horizontal(_) => (ScrollAmount_SmallDecrement, ScrollAmount_NoAmount),
+        ScrollStep::Vertical(dir) if dir > 0 => {
+            (ScrollAmount_NoAmount, ScrollAmount_SmallDecrement)
+        }
+        ScrollStep::Vertical(_) => (ScrollAmount_NoAmount, ScrollAmount_SmallIncrement),
+    }
 }
 
 /// Returns the freshness failure for a cached element, or `None` when it is still fresh.
@@ -411,12 +427,7 @@ fn try_scroll(element: &IUIAutomationElement, dx: i32, dy: i32) -> Attempt {
             return Attempt::Unsupported;
         };
         for step in plan {
-            let (horizontal, vertical) = match step {
-                ScrollStep::Horizontal(1) => (ScrollAmount_SmallIncrement, ScrollAmount_NoAmount),
-                ScrollStep::Horizontal(_) => (ScrollAmount_SmallDecrement, ScrollAmount_NoAmount),
-                ScrollStep::Vertical(1) => (ScrollAmount_NoAmount, ScrollAmount_SmallIncrement),
-                ScrollStep::Vertical(_) => (ScrollAmount_NoAmount, ScrollAmount_SmallDecrement),
-            };
+            let (horizontal, vertical) = step_amounts(step);
             if let Err(err) = pattern.Scroll(horizontal, vertical) {
                 return handle_call_error("scroll", &err);
             }
@@ -530,6 +541,27 @@ mod tests {
         assert_eq!(clamped[0], ScrollStep::Horizontal(1));
         assert_eq!(clamped[100], ScrollStep::Vertical(-1));
         assert_eq!(clamped[199], ScrollStep::Vertical(-1));
+    }
+
+    #[test]
+    fn positive_dy_scrolls_up_like_the_wheel() {
+        // `scroll eN 0 3` must move the same way as `scroll 0 3` (wheel up).
+        assert_eq!(
+            step_amounts(ScrollStep::Vertical(1)),
+            (ScrollAmount_NoAmount, ScrollAmount_SmallDecrement)
+        );
+        assert_eq!(
+            step_amounts(ScrollStep::Vertical(-1)),
+            (ScrollAmount_NoAmount, ScrollAmount_SmallIncrement)
+        );
+        assert_eq!(
+            step_amounts(ScrollStep::Horizontal(1)),
+            (ScrollAmount_SmallIncrement, ScrollAmount_NoAmount)
+        );
+        assert_eq!(
+            step_amounts(ScrollStep::Horizontal(-1)),
+            (ScrollAmount_SmallDecrement, ScrollAmount_NoAmount)
+        );
     }
 
     #[test]

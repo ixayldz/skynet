@@ -32,7 +32,7 @@ pub(crate) fn snapshot_window(
     cache: &IUIAutomationCacheRequest,
     hwnd: HWND,
     opts: &SnapshotOptions,
-) -> Result<(UiTree, Vec<IUIAutomationElement>), UiaError> {
+) -> Result<(UiTree, Vec<Option<IUIAutomationElement>>), UiaError> {
     let info = WindowInfo::from_hwnd(hwnd);
     let mut result = capture_once(automation, cache, hwnd, &info, opts)?;
     // Chromium/Electron only turns on its accessibility tree once it notices a UIA client.
@@ -50,7 +50,7 @@ fn capture_once(
     hwnd: HWND,
     info: &WindowInfo,
     opts: &SnapshotOptions,
-) -> Result<(UiTree, Vec<IUIAutomationElement>), UiaError> {
+) -> Result<(UiTree, Vec<Option<IUIAutomationElement>>), UiaError> {
     // SAFETY: `hwnd` is a valid window and `cache` belongs to this thread's automation client;
     // ElementFromHandleBuildCache fills the cache in one cross-process call.
     let root = unsafe { automation.ElementFromHandleBuildCache(hwnd, cache) }

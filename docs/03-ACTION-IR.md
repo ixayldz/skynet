@@ -28,13 +28,13 @@ pub enum Action {
     Expand   { el: ElRef },
     Collapse { el: ElRef },
     Select   { el: ElRef },                           // SelectionItemPattern.Select
-    ScrollEl { el: ElRef, dx: i32, dy: i32 },         // ScrollPattern; units = "lines"/small increments
+    ScrollEl { el: ElRef, dx: i32, dy: i32 },         // ScrollPattern; units = "lines"/small increments; +dy = up, +dx = right
 
     // ---- pixel / raw input actions (fallback) ----
     Click  { at: Point, button: MouseButton, count: u8 },   // count 1..=3
     Move   { at: Point },
     Drag   { from: Point, to: Point, button: MouseButton },
-    Scroll { at: Option<Point>, dx: i32, dy: i32 },          // wheel notches
+    Scroll { at: Option<Point>, dx: i32, dy: i32 },          // wheel notches; +dy = up, +dx = right (same as ScrollEl)
     Type   { text: String },                                 // Unicode into focused element
     Keys   { chord: Vec<Key> },                              // e.g. [Ctrl, T]
     Hold   { key: Key },  Release { key: Key },

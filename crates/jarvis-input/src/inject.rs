@@ -4,7 +4,9 @@
 //! low-level hook can tell Jarvis input from real user input
 //! (`docs/05-WINDOWS-PLATFORM.md` §3–§4).
 
+use std::fmt;
 use std::mem::size_of;
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -26,6 +28,8 @@ use crate::keymap::virtual_key;
 use crate::mapping::VirtualScreen;
 
 /// Maximum number of `INPUT` structures submitted in one `SendInput` call.
+///
+/// Even, so a key-down/key-up pair is never split across two calls.
 const MAX_BATCH: usize = 64;
 /// Delay between the clicks of a multi-click.
 const CLICK_GAP: Duration = Duration::from_millis(30);
@@ -34,57 +38,104 @@ const DRAG_STEPS: u32 = 8;
 /// Delay between drag steps (8 × 15 ms = 120 ms total).
 const DRAG_STEP_DELAY: Duration = Duration::from_millis(15);
 
+/// Returns `true` when injection must stop (the kill switch fired).
+///
+/// Checked before every `SendInput` call (`docs/02-ARCHITECTURE.md` §4: the kill flag is
+/// checked before **every** OS event), e.g. `Arc::new(move || kill.is_killed())`.
+pub type AbortCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// Sends keyboard and mouse input to Windows and tracks held keys/buttons.
 ///
 /// All coordinates are physical screen pixels; use
 /// [`frame_to_screen`](crate::frame_to_screen) to convert frame pixels first.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Injector {
     held_keys: Vec<Key>,
     held_buttons: Vec<MouseButton>,
+    abort: Option<AbortCheck>,
+}
+
+impl fmt::Debug for Injector {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Injector")
+            .field("held_keys", &self.held_keys)
+            .field("held_buttons", &self.held_buttons)
+            .field("abort", &self.abort.is_some())
+            .finish()
+    }
 }
 
 impl Injector {
-    /// Creates an injector with no held keys or buttons.
+    /// Creates an injector with no held keys or buttons and no abort check.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Creates an injector that checks `abort` before every `SendInput` call and stops
+    /// with [`InputError::Aborted`] once it returns `true`. Releases are never blocked.
+    #[must_use]
+    pub fn with_abort(abort: AbortCheck) -> Self {
+        Self {
+            held_keys: Vec::new(),
+            held_buttons: Vec::new(),
+            abort: Some(abort),
+        }
+    }
+
+    fn check_abort(&self) -> Result<(), InputError> {
+        match &self.abort {
+            Some(abort) if abort() => Err(InputError::Aborted),
+            _ => Ok(()),
+        }
+    }
+
+    /// Sends `inputs` in batches, checking the abort flag before each batch.
+    fn send(&self, inputs: &[INPUT]) -> Result<(), InputError> {
+        for chunk in inputs.chunks(MAX_BATCH) {
+            self.check_abort()?;
+            send_inputs(chunk)?;
+        }
+        Ok(())
     }
 
     /// Types Unicode text into the focused control.
     ///
     /// Every UTF-16 code unit is sent with `KEYEVENTF_UNICODE`, so the active
     /// keyboard layout does not matter. `\n` becomes Enter and `\t` becomes Tab.
+    /// Long text is sent in batches with an abort check before each one.
     ///
     /// # Errors
-    /// Returns [`InputError::SendInput`] when Windows rejects or blocks the events.
+    /// Returns [`InputError::Aborted`] when the kill switch fires (the text is then only
+    /// partly typed) or [`InputError::SendInput`] when Windows rejects the events.
     pub fn type_text(&mut self, text: &str) -> Result<(), InputError> {
-        let mut batch = Batch::new();
+        let mut inputs = Vec::new();
         for event in text_events(text) {
             match event {
                 KeyEvent::Unicode(unit) => {
-                    batch.push(unicode_input(unit, false))?;
-                    batch.push(unicode_input(unit, true))?;
+                    inputs.push(unicode_input(unit, false));
+                    inputs.push(unicode_input(unit, true));
                 }
                 KeyEvent::Virtual(vk) => {
                     let vk = VIRTUAL_KEY(vk);
-                    batch.push(keyboard_input(vk, false, false))?;
-                    batch.push(keyboard_input(vk, true, false))?;
+                    inputs.push(keyboard_input(vk, false, false));
+                    inputs.push(keyboard_input(vk, true, false));
                 }
             }
         }
-        batch.flush()
+        self.send(&inputs)
     }
 
     /// Presses a key chord such as `[Ctrl, T]` and releases it again.
     ///
     /// Modifiers go down first (in chord order), then every other key is
     /// pressed and released, then the modifiers come up in reverse order.
+    /// The whole chord goes out in one `SendInput` call so no modifier is left down.
     ///
     /// # Errors
     /// Returns [`InputError::EmptyChord`] for an empty chord,
-    /// [`InputError::UnsupportedKey`] for unmappable keys, or
-    /// [`InputError::SendInput`] when Windows rejects the events.
+    /// [`InputError::UnsupportedKey`] for unmappable keys, [`InputError::Aborted`],
+    /// or [`InputError::SendInput`] when Windows rejects the events.
     pub fn keys(&mut self, chord: &[Key]) -> Result<(), InputError> {
         if chord.is_empty() {
             return Err(InputError::EmptyChord);
@@ -113,26 +164,28 @@ impl Injector {
             let mapped = virtual_key(*key)?;
             inputs.push(keyboard_input(mapped.vk, true, mapped.extended));
         }
+        self.check_abort()?;
         send_inputs(&inputs)
     }
 
     /// Holds a key down until [`Injector::release_key`] or [`Injector::release_all`].
     ///
     /// # Errors
-    /// Returns [`InputError::UnsupportedKey`] or [`InputError::SendInput`].
+    /// Returns [`InputError::UnsupportedKey`], [`InputError::Aborted`] or
+    /// [`InputError::SendInput`].
     pub fn hold_key(&mut self, key: Key) -> Result<(), InputError> {
         if self.held_keys.contains(&key) {
             return Ok(());
         }
         let mapped = virtual_key(key)?;
-        send_inputs(&[keyboard_input(mapped.vk, false, mapped.extended)])?;
+        self.send(&[keyboard_input(mapped.vk, false, mapped.extended)])?;
         self.held_keys.push(key);
         Ok(())
     }
 
     /// Releases a key previously held with [`Injector::hold_key`].
     ///
-    /// Keys that are not held are ignored.
+    /// Keys that are not held are ignored. Never blocked by the abort check.
     ///
     /// # Errors
     /// Returns [`InputError::SendInput`] when Windows rejects the event; the key
@@ -150,18 +203,20 @@ impl Injector {
     /// Holds a mouse button down at the current pointer position.
     ///
     /// # Errors
-    /// Returns [`InputError::SendInput`] when Windows rejects the event.
+    /// Returns [`InputError::Aborted`] or [`InputError::SendInput`].
     pub fn hold_mouse(&mut self, button: MouseButton) -> Result<(), InputError> {
         if self.held_buttons.contains(&button) {
             return Ok(());
         }
         let (down, _) = button_flags(button);
-        send_inputs(&[mouse_input(down, 0, 0, 0)])?;
+        self.send(&[mouse_input(down, 0, 0, 0)])?;
         self.held_buttons.push(button);
         Ok(())
     }
 
     /// Releases a mouse button previously held with [`Injector::hold_mouse`].
+    ///
+    /// Never blocked by the abort check.
     ///
     /// # Errors
     /// Returns [`InputError::SendInput`] when Windows rejects the event; the
@@ -180,11 +235,11 @@ impl Injector {
     ///
     /// # Errors
     /// Returns [`InputError::NoVirtualScreen`] when Windows reports no usable
-    /// screen, or [`InputError::SendInput`] when the event is rejected.
+    /// screen, [`InputError::Aborted`], or [`InputError::SendInput`].
     pub fn move_to(&mut self, point: Point) -> Result<(), InputError> {
         let screen = VirtualScreen::current().ok_or(InputError::NoVirtualScreen)?;
         let (x, y) = screen.to_absolute(point.x, point.y);
-        send_inputs(&[mouse_input(
+        self.send(&[mouse_input(
             MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
             x,
             y,
@@ -196,7 +251,7 @@ impl Injector {
     ///
     /// # Errors
     /// Returns [`InputError::InvalidClickCount`] for counts outside `1..=3`,
-    /// or the errors of [`Injector::move_to`] / `SendInput`.
+    /// [`InputError::Aborted`], or the errors of [`Injector::move_to`] / `SendInput`.
     pub fn click(&mut self, at: Point, button: MouseButton, count: u8) -> Result<(), InputError> {
         if !(1..=3).contains(&count) {
             return Err(InputError::InvalidClickCount(count));
@@ -204,7 +259,8 @@ impl Injector {
         self.move_to(at)?;
         let (down, up) = button_flags(button);
         for index in 0..count {
-            send_inputs(&[mouse_input(down, 0, 0, 0), mouse_input(up, 0, 0, 0)])?;
+            // Down and up go out together so an abort never leaves the button pressed.
+            self.send(&[mouse_input(down, 0, 0, 0), mouse_input(up, 0, 0, 0)])?;
             if index + 1 < count {
                 sleep(CLICK_GAP);
             }
@@ -218,7 +274,7 @@ impl Injector {
     /// convention: `scroll 0 -N` scrolls down).
     ///
     /// # Errors
-    /// Returns [`InputError::SendInput`] when Windows rejects the events.
+    /// Returns [`InputError::Aborted`] or [`InputError::SendInput`].
     pub fn scroll(&mut self, at: Option<Point>, dx: i32, dy: i32) -> Result<(), InputError> {
         if let Some(point) = at {
             self.move_to(point)?;
@@ -230,18 +286,18 @@ impl Injector {
         if dx != 0 {
             inputs.push(mouse_input(MOUSEEVENTF_HWHEEL, 0, 0, wheel_data(dx)));
         }
-        send_inputs(&inputs)
+        self.send(&inputs)
     }
 
     /// Drags from `from` to `to` in 8 steps over 120 ms.
     ///
     /// # Errors
-    /// Returns [`InputError::SendInput`] when Windows rejects an event. The
-    /// button is released on a best-effort basis before the error is returned.
+    /// Returns [`InputError::Aborted`] or [`InputError::SendInput`]. The button is
+    /// released on a best-effort basis before any error is returned.
     pub fn drag(&mut self, from: Point, to: Point, button: MouseButton) -> Result<(), InputError> {
         self.move_to(from)?;
         let (down, up) = button_flags(button);
-        send_inputs(&[mouse_input(down, 0, 0, 0)])?;
+        self.send(&[mouse_input(down, 0, 0, 0)])?;
         for step in 1..=DRAG_STEPS {
             let t = f64::from(step) / f64::from(DRAG_STEPS);
             let point = Point::new(lerp(from.x, to.x, t), lerp(from.y, to.y, t));
@@ -251,6 +307,7 @@ impl Injector {
             }
             sleep(DRAG_STEP_DELAY);
         }
+        // The release is never blocked by the abort check.
         send_inputs(&[mouse_input(up, 0, 0, 0)])
     }
 
@@ -404,36 +461,6 @@ fn send_inputs(inputs: &[INPUT]) -> Result<(), InputError> {
     Ok(())
 }
 
-/// Collects `INPUT`s and submits them in batches of at most 64.
-struct Batch {
-    inputs: Vec<INPUT>,
-}
-
-impl Batch {
-    fn new() -> Self {
-        Self {
-            inputs: Vec::with_capacity(MAX_BATCH),
-        }
-    }
-
-    fn push(&mut self, input: INPUT) -> Result<(), InputError> {
-        self.inputs.push(input);
-        if self.inputs.len() >= MAX_BATCH {
-            self.flush()?;
-        }
-        Ok(())
-    }
-
-    fn flush(&mut self) -> Result<(), InputError> {
-        if self.inputs.is_empty() {
-            return Ok(());
-        }
-        send_inputs(&self.inputs)?;
-        self.inputs.clear();
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -497,5 +524,34 @@ mod tests {
             injector.click(at, MouseButton::Left, 4),
             Err(InputError::InvalidClickCount(4))
         );
+    }
+
+    #[test]
+    fn aborted_injector_sends_nothing() {
+        // The abort check runs before SendInput, so this test injects no real input.
+        let mut injector = Injector::with_abort(Arc::new(|| true));
+        assert_eq!(injector.type_text("hello"), Err(InputError::Aborted));
+        assert_eq!(injector.keys(&[Key::Enter]), Err(InputError::Aborted));
+        assert_eq!(injector.hold_key(Key::Shift), Err(InputError::Aborted));
+        assert_eq!(
+            injector.hold_mouse(MouseButton::Left),
+            Err(InputError::Aborted)
+        );
+        assert_eq!(injector.scroll(None, 0, -3), Err(InputError::Aborted));
+        assert!(format!("{injector:?}").contains("abort: true"));
+    }
+
+    #[test]
+    fn abort_check_is_consulted_every_call() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&calls);
+        let injector = Injector::with_abort(Arc::new(move || {
+            seen.fetch_add(1, Ordering::SeqCst);
+            true
+        }));
+        assert_eq!(injector.check_abort(), Err(InputError::Aborted));
+        assert_eq!(injector.check_abort(), Err(InputError::Aborted));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 }

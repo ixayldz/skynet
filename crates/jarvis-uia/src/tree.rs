@@ -55,12 +55,12 @@ pub(crate) fn prune(nodes: Vec<CollectedNode>) -> Vec<CollectedNode> {
 /// Flattens pruned nodes into pre-order [`UiNode`]s with fresh sequential [`ElRef`]s and
 /// corrected depths, stopping after `limit` nodes.
 ///
-/// `elements` holds the live elements in the same order as `nodes` (all nodes collected
-/// from UIA carry one; offline test nodes do not).
+/// `elements[i]` is the live element of `nodes[i]` (`None` for offline test nodes), so the
+/// two vectors always have the same length and stay aligned.
 pub(crate) fn flatten(
     nodes: Vec<CollectedNode>,
     limit: usize,
-) -> (Vec<UiNode>, Vec<IUIAutomationElement>) {
+) -> (Vec<UiNode>, Vec<Option<IUIAutomationElement>>) {
     let mut flat_nodes = Vec::new();
     let mut elements = Vec::new();
     flatten_into(nodes, 0, limit, &mut flat_nodes, &mut elements);
@@ -72,7 +72,7 @@ fn flatten_into(
     depth: u16,
     limit: usize,
     flat_nodes: &mut Vec<UiNode>,
-    elements: &mut Vec<IUIAutomationElement>,
+    elements: &mut Vec<Option<IUIAutomationElement>>,
 ) {
     for CollectedNode {
         mut node,
@@ -92,9 +92,7 @@ fn flatten_into(
         node.el = el;
         node.depth = depth;
         flat_nodes.push(node);
-        if let Some(element) = element {
-            elements.push(element);
-        }
+        elements.push(element);
         flatten_into(
             children,
             depth.saturating_add(1),
@@ -151,7 +149,8 @@ mod tests {
 
         let pruned = prune(vec![window]);
         let (flat, elements) = flatten(pruned, 100);
-        assert!(elements.is_empty());
+        assert_eq!(elements.len(), flat.len());
+        assert!(elements.iter().all(Option::is_none));
         assert_eq!(
             describe(&flat),
             vec![

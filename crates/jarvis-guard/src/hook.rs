@@ -2,7 +2,9 @@
 
 use std::ptr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{
+    AtomicBool, AtomicI32, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, Ordering,
+};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -10,10 +12,11 @@ use std::time::{Duration, Instant};
 use jarvis_core::ir::MouseButton;
 use tokio::sync::broadcast;
 use windows::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{
     GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetCursorPos, GetMessageW, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, KillTimer, MSG,
     MSLLHOOKSTRUCT, PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx,
@@ -24,6 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::classify::{InputSource, classify_keyboard, classify_mouse};
 use crate::kill::{KillDetector, KillSwitch};
+use crate::liveness::hooks_look_dead;
 use crate::ptt::PttState;
 use crate::tolerance::exceeds_tolerance;
 use crate::{GuardEvent, GuardStatus};
@@ -51,6 +55,10 @@ pub(crate) struct HookContext {
     started: Instant,
     heartbeat_ms: AtomicU64,
     last_esc_ms: AtomicU64,
+    /// Esc is currently held down; auto-repeat key-downs are not new presses.
+    esc_held: AtomicBool,
+    /// `GetTickCount` time of the newest event any hook callback received.
+    last_hook_event_ms: AtomicU32,
     ptt_bits: AtomicU8,
     last_pt_x: AtomicI32,
     last_pt_y: AtomicI32,
@@ -72,6 +80,8 @@ impl HookContext {
             started: Instant::now(),
             heartbeat_ms: AtomicU64::new(0),
             last_esc_ms: AtomicU64::new(NO_TIME),
+            esc_held: AtomicBool::new(false),
+            last_hook_event_ms: AtomicU32::new(0),
             ptt_bits: AtomicU8::new(0),
             last_pt_x: AtomicI32::new(0),
             last_pt_y: AtomicI32::new(0),
@@ -118,6 +128,32 @@ impl HookContext {
         self.heartbeat_ms.load(Ordering::Relaxed)
     }
 
+    /// Treats "now" as the newest hook event, e.g. right after (re)installing the hooks.
+    fn mark_hooks_fresh(&self) {
+        // SAFETY: GetTickCount has no preconditions.
+        let now = unsafe { GetTickCount() };
+        self.last_hook_event_ms.store(now, Ordering::Relaxed);
+    }
+
+    /// True when Windows saw user input that our hooks never received (see `liveness`).
+    fn hooks_seem_dead(&self) -> bool {
+        let mut info = LASTINPUTINFO {
+            cbSize: u32::try_from(std::mem::size_of::<LASTINPUTINFO>()).unwrap_or(8),
+            dwTime: 0,
+        };
+        // SAFETY: `info` is a valid LASTINPUTINFO with cbSize set.
+        if !unsafe { GetLastInputInfo(&raw mut info) }.as_bool() {
+            return false;
+        }
+        // SAFETY: GetTickCount has no preconditions.
+        let now = unsafe { GetTickCount() };
+        hooks_look_dead(
+            info.dwTime,
+            self.last_hook_event_ms.load(Ordering::Relaxed),
+            now,
+        )
+    }
+
     fn set_last_pt(&self, x: i32, y: i32) {
         self.last_pt_x.store(x, Ordering::Relaxed);
         self.last_pt_y.store(y, Ordering::Relaxed);
@@ -137,6 +173,7 @@ impl HookContext {
 
     /// Processes one user keyboard hook event; returns `true` when it must be swallowed.
     fn on_keyboard(&self, wparam: WPARAM, kb: &KBDLLHOOKSTRUCT) -> bool {
+        self.last_hook_event_ms.store(kb.time, Ordering::Relaxed);
         if classify_keyboard(kb.flags.0, kb.dwExtraInfo) == InputSource::Ours {
             // Jarvis is acting; movement before this point no longer counts as user input.
             self.reset_move();
@@ -150,7 +187,13 @@ impl HookContext {
         }
         let vk = u16::try_from(kb.vkCode).unwrap_or(0);
         let mut kills = false;
-        let swallow = if down && vk == VK_ESCAPE.0 {
+        let is_escape = vk == VK_ESCAPE.0;
+        // Holding Esc auto-repeats key-downs; only a fresh press counts toward the kill pair.
+        let fresh_escape = is_escape && down && !self.esc_held.swap(true, Ordering::Relaxed);
+        if is_escape && up {
+            self.esc_held.store(false, Ordering::Relaxed);
+        }
+        let swallow = if fresh_escape {
             let last = self.last_esc_ms.load(Ordering::Relaxed);
             let previous = (last != NO_TIME).then_some(last);
             let mut detector = KillDetector::from_last(previous);
@@ -158,6 +201,8 @@ impl HookContext {
             self.last_esc_ms
                 .store(detector.last().unwrap_or(NO_TIME), Ordering::Relaxed);
             kills
+        } else if is_escape {
+            false
         } else {
             let bits = self.ptt_bits.load(Ordering::Relaxed);
             let mut ptt = PttState::from_bits(bits);
@@ -181,6 +226,7 @@ impl HookContext {
 
     /// Processes one mouse hook event. Mouse events are never swallowed.
     fn on_mouse(&self, wparam: WPARAM, ms: &MSLLHOOKSTRUCT) {
+        self.last_hook_event_ms.store(ms.time, Ordering::Relaxed);
         let message = u32::try_from(wparam.0).unwrap_or(0);
         let source = classify_mouse(ms.flags, ms.dwExtraInfo);
         if message == WM_MOUSEMOVE {
@@ -313,7 +359,7 @@ impl HookThread {
             // SAFETY: posts a stop request to the guard thread's message queue; if the thread
             // already exited the call fails harmlessly and join below returns.
             unsafe {
-                let _ = PostThreadMessageW(thread_id, WM_APP + MSG_STOP, WPARAM(0), LPARAM(0));
+                let _ = PostThreadMessageW(thread_id, MSG_STOP, WPARAM(0), LPARAM(0));
             }
         }
         let _ = self.join.join();
@@ -397,6 +443,7 @@ fn run(ctx: Arc<HookContext>, ready: SyncSender<Result<u32, String>>) {
         }
     };
     HOOK_CTX.store(Arc::as_ptr(&ctx).cast_mut(), Ordering::Release);
+    ctx.mark_hooks_fresh();
 
     // SAFETY: GetCurrentThreadId has no preconditions.
     let thread_id = unsafe { GetCurrentThreadId() };
@@ -439,17 +486,14 @@ fn run(ctx: Arc<HookContext>, ready: SyncSender<Result<u32, String>>) {
         }
         if msg.message == WM_TIMER && msg.wParam.0 == timer_id {
             ctx.touch_heartbeat();
-        } else if msg.message == WM_APP + MSG_REINSTALL {
-            ctx.touch_heartbeat();
-            hooks = None;
-            match install_hooks() {
-                Ok(new_hooks) => hooks = Some(new_hooks),
-                Err(reason) => {
-                    tracing::error!(%reason, "failed to reinstall guard hooks; triggering kill");
-                    ctx.trigger_kill();
-                }
+            if ctx.hooks_seem_dead() {
+                tracing::warn!("windows removed the guard hooks (input went unseen); reinstalling");
+                reinstall(&ctx, &mut hooks);
             }
-        } else if msg.message == WM_APP + MSG_STOP {
+        } else if msg.message == MSG_REINSTALL {
+            ctx.touch_heartbeat();
+            reinstall(&ctx, &mut hooks);
+        } else if msg.message == MSG_STOP {
             break;
         }
     }
@@ -462,6 +506,21 @@ fn run(ctx: Arc<HookContext>, ready: SyncSender<Result<u32, String>>) {
         let _ = KillTimer(None, timer_id);
     }
     HOOK_CTX.store(ptr::null_mut(), Ordering::Release);
+}
+
+/// Replaces the hooks with freshly installed ones; triggers kill if that fails.
+fn reinstall(ctx: &HookContext, hooks: &mut Option<(OwnedHook, OwnedHook)>) {
+    *hooks = None;
+    match install_hooks() {
+        Ok(new_hooks) => {
+            *hooks = Some(new_hooks);
+            ctx.mark_hooks_fresh();
+        }
+        Err(reason) => {
+            tracing::error!(%reason, "failed to reinstall guard hooks; triggering kill");
+            ctx.trigger_kill();
+        }
+    }
 }
 
 fn watchdog_loop(ctx: Arc<HookContext>, thread_id: u32, stop_rx: mpsc::Receiver<()>) {
@@ -481,8 +540,7 @@ fn watchdog_loop(ctx: Arc<HookContext>, thread_id: u32, stop_rx: mpsc::Receiver<
         );
         // SAFETY: PostThreadMessageW only posts a message to the guard thread's queue.
         let posted =
-            unsafe { PostThreadMessageW(thread_id, WM_APP + MSG_REINSTALL, WPARAM(0), LPARAM(0)) }
-                .is_ok();
+            unsafe { PostThreadMessageW(thread_id, MSG_REINSTALL, WPARAM(0), LPARAM(0)) }.is_ok();
         if !posted {
             tracing::error!("guard thread cannot be reached; triggering kill");
             ctx.trigger_kill();
