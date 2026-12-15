@@ -6,3 +6,9 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+jarvis-core = { path = "../jarvis-core" }
+jarvis-safety = { path = "../jarvis-safety" }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+jarvis-core = { path = "../jarvis-core", features = ["fakes"] }

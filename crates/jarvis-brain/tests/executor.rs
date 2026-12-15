@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use jarvis_brain::{Executor, drive_only};
 use jarvis_core::config::SafetyConfig;
 use jarvis_core::fakes::FakeActuator;
 use jarvis_core::ir::{
@@ -12,7 +13,6 @@ use jarvis_core::ir::{
 use jarvis_core::mode::Mode;
 use jarvis_core::obs::{UiNode, UiTree};
 use jarvis_core::traits::ExecContext;
-use jarvis_runtime::{Executor, drive_only};
 use jarvis_safety::{GateContext, GatedAction, Policy, SafetyGate};
 
 fn el(n: u32) -> ElRef {

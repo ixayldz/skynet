@@ -7,13 +7,9 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+jarvis-brain = { path = "../jarvis-brain" }
 jarvis-core = { path = "../jarvis-core" }
 jarvis-input = { path = "../jarvis-input" }
-jarvis-safety = { path = "../jarvis-safety" }
 jarvis-uia = { path = "../jarvis-uia" }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tracing.workspace = true
-
-[dev-dependencies]
-jarvis-core = { path = "../jarvis-core", features = ["fakes"] }
-tokio = { workspace = true, features = ["macros", "rt"] }

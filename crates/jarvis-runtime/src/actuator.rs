@@ -12,7 +12,7 @@ use jarvis_core::traits::{Actuator, ExecContext};
 use jarvis_input::{Injector, InputError, frame_to_screen};
 use jarvis_uia::{ActOutcome, ElementAction, Uia, UiaError};
 
-use crate::executor::KillCheck;
+use jarvis_brain::KillCheck;
 
 /// Drives Windows for the executor.
 #[derive(Clone)]
