@@ -16,12 +16,16 @@ use jarvis_uia::{SnapshotOptions, SnapshotTarget, Uia};
 pub const MIN_BUILD: u32 = 19041;
 
 /// Provider key environment variables (`docs/10-CONFIG.md` §3), in display order.
-pub const KEY_ENV_VARS: [(&str, &str); 5] = [
+pub const KEY_ENV_VARS: [(&str, &str); 9] = [
     ("openai", "OPENAI_API_KEY"),
     ("anthropic", "ANTHROPIC_API_KEY"),
     ("gemini", "GEMINI_API_KEY"),
     ("openrouter", "OPENROUTER_API_KEY"),
     ("openai-compatible", "OPENAI_COMPATIBLE_API_KEY"),
+    ("deepseek", "DEEPSEEK_API_KEY"),
+    ("zai", "ZAI_API_KEY"),
+    ("minimax", "MINIMAX_API_KEY"),
+    ("qwen", "DASHSCOPE_API_KEY"),
 ];
 
 /// Outcome of one check.
@@ -372,9 +376,11 @@ mod tests {
     fn keys_are_listed_by_provider_name_only() {
         let none = check_keys(|_| false);
         assert_eq!(none.level, Level::Warn);
-        let some = check_keys(|var| var == "ANTHROPIC_API_KEY" || var == "GEMINI_API_KEY");
+        let some = check_keys(|var| {
+            var == "ANTHROPIC_API_KEY" || var == "GEMINI_API_KEY" || var == "DASHSCOPE_API_KEY"
+        });
         assert_eq!(some.level, Level::Ok);
-        assert_eq!(some.detail, "found: anthropic, gemini");
+        assert_eq!(some.detail, "found: anthropic, gemini, qwen");
     }
 
     #[test]

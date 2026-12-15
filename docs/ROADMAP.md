@@ -128,8 +128,11 @@ After every task: `cargo fmt`, `cargo clippy -D warnings`, `cargo test` pass, `S
 
 ### T1.6 ModelAdapter trait + FakeAdapter + registry
 - **Read:** `04-MODEL-ADAPTERS.md` §1–3, §4.5, §5.
-- **Do:** trait, canonical types, provider string parser, capability registry with globs and overrides, FakeAdapter.
-- **Done when:** tests: provider string parsing (all table rows), registry matching, fake streams in random chunks.
+- **Do:** trait, canonical types, provider string parser, capability registry with globs and overrides, FakeAdapter,
+  vendor catalog `vendors.toml` (`04-MODEL-ADAPTERS.md` §1a: all vendors of the §1 table incl. DeepSeek, Z.ai GLM,
+  MiniMax, Qwen; verify each base URL and curated model id in the official docs) and `jarvis models [<vendor>]`.
+- **Done when:** tests: provider string parsing (all table rows), registry matching, fake streams in random chunks;
+  catalog loads, every vendor has exactly one recommended model, user override file replaces/extends vendors.
 
 ### T1.7 OpenAI-compatible adapter
 - **Read:** `04-MODEL-ADAPTERS.md` §4.1, §5, §6. **Check current official docs.**
@@ -203,7 +206,8 @@ After every task: `cargo fmt`, `cargo clippy -D warnings`, `cargo test` pass, `S
 ### T3.2 Confirm flow via overlay + voice yes/no — **Read:** `06-SAFETY.md` §4.
 ### T3.3 Guide mode end to end — "how do I…" → `say` + `point`/`circle`; gate denies acting ops.
 ### T3.4 Tauri app scaffold — tray, panel, commands/events. **Read:** `09-UI.md` §2.
-### T3.5 Settings + keys + model test — writes `jarvis.toml`, keys via keyring.
+### T3.5 Settings + keys + model test — vendor dropdown → model list from the catalog (recommended pre-selected,
+live `/models` below) → region (if any) → key field → "Test"; writes `jarvis.toml`, keys via keyring.
 ### T3.6 Onboarding (6 steps) + privacy screen.
 ### T3.7 History view with six clocks.
 ### T3.8 i18n TR/EN.

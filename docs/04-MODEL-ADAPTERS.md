@@ -22,7 +22,51 @@ Crate: `jarvis-models`. No vendor SDKs. HTTP via `reqwest` (rustls, http2, strea
 | `vllm` | `OpenAiCompatible` | `http://127.0.0.1:8000/v1` | optional |
 | `llamacpp` | `OpenAiCompatible` | `http://127.0.0.1:8080/v1` | none |
 | `openai-compatible` | `OpenAiCompatible` | from `@base_url` (required) | optional `$OPENAI_COMPATIBLE_API_KEY` |
+| `deepseek` | `OpenAiCompatible` | `https://api.deepseek.com` | Bearer `$DEEPSEEK_API_KEY` |
+| `zai` (GLM) | `OpenAiCompatible` | `https://api.z.ai/api/paas/v4` (China: `https://open.bigmodel.cn/api/paas/v4`) | Bearer `$ZAI_API_KEY` |
+| `minimax` | `OpenAiCompatible` | `https://api.minimax.io/v1` (China: `https://api.minimaxi.com/v1`) | Bearer `$MINIMAX_API_KEY` |
+| `qwen` | `OpenAiCompatible` | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` (Beijing: `dashscope.aliyuncs.com`, US: `dashscope-us.aliyuncs.com`) | Bearer `$DASHSCOPE_API_KEY` (keys are region-bound) |
 | `fake` | `FakeAdapter` | — | — |
+
+Base URLs and model ids of `deepseek`, `zai`, `minimax` and `qwen` come from web research on 2026-12-15 and several
+sources disagreed; **verify each against the vendor's official API reference when implementing T1.6/T1.7** and
+record the result in `STATUS.md`. A Z.ai *Coding Plan* key works only on `https://api.z.ai/api/coding/paas/v4`.
+
+## 1a. Vendor catalog (what the user picks from)
+Users choose **vendor → model → key**, never type provider strings by hand (the string stays available for power
+users). The catalog is data, not code: `jarvis-models/vendors.toml`, embedded with `include_str!`, overridable by the
+user in `%APPDATA%\Jarvis\vendors.toml` so new models need no new release.
+
+```toml
+[[vendor]]
+id = "deepseek"                       # provider-string vendor and keyring username
+name = "DeepSeek"
+adapter = "openai_compatible"
+key_env = "DEEPSEEK_API_KEY"
+docs = "https://api-docs.deepseek.com/"
+list_models = true                    # GET {base}/models fills the model list live (falls back to `models`)
+[vendor.regions]
+global = "https://api.deepseek.com"
+
+[[vendor.models]]
+id = "deepseek-flash"                 # exact API id (verify)
+label = "DeepSeek V4.1 Flash"
+tags = ["fast", "cheap"]
+recommended = true                    # pre-selected when the user picks this vendor
+vision = false
+```
+Rules:
+- Every vendor lists 1–5 curated models with exactly one `recommended = true` (best speed/quality for Jarvis:
+  the fast tier is usually right because Jarvis is UIA-first and sends few images).
+- `list_models = true` vendors also show the live `GET /models` result (cached 24 h in `caps.json`); curated
+  entries are shown first with their labels, unknown live ids below them.
+- `vision = false` models still work: the planner gets the UI tree only (`ImagePolicy::Never`) and the router
+  never sends screenshots to them. Pixel-only tasks are refused with a plain message suggesting a vision model.
+- Region-bound vendors (`qwen`, `zai`, `minimax`) show a region picker; the chosen region selects the base URL.
+- Initial curated ids to verify (2026-12-15 research, not yet confirmed from official docs): DeepSeek `deepseek-flash`
+  (served by DeepSeek-V4.1-Flash-1214; legacy `deepseek-v4-flash` still accepted), `deepseek-v4-pro`; Z.ai
+  `glm-5.4` (standard API availability was disputed); MiniMax `MiniMax-M4`, `MiniMax-M3.1-Flash`; Qwen
+  `qwen3.8-max`, `qwen3.7-plus`.
 
 ## 2. Canonical request / response types (`jarvis-core::model`)
 

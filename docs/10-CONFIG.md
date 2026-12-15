@@ -76,9 +76,11 @@ Every key can be overridden by env var `JARVIS_<SECTION>_<KEY>` (e.g. `JARVIS_MO
 Use `figment` (TOML + env) or `config` crate; validate on load and print **all** errors in plain language.
 
 ## 3. Secrets
-`keyring` entries: service `Jarvis`, usernames `openai`, `anthropic`, `gemini`, `openrouter`, `openai-compatible`,
-`mcp`. Env vars win: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`,
-`OPENAI_COMPATIBLE_API_KEY`.
+`keyring` entries: service `Jarvis`, usernames = vendor ids: `openai`, `anthropic`, `gemini`, `openrouter`,
+`openai-compatible`, `deepseek`, `zai`, `minimax`, `qwen`, `mcp`. Env vars win: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
+`GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_COMPATIBLE_API_KEY`, `DEEPSEEK_API_KEY`, `ZAI_API_KEY`,
+`MINIMAX_API_KEY`, `DASHSCOPE_API_KEY` (qwen). The list of vendors and key names comes from the vendor catalog
+(`04-MODEL-ADAPTERS.md` §1a), so a vendor added there needs no code change here.
 
 ## 4. CLI (`apps/jarvis-cli`, binary `jarvis`, `clap` derive)
 | Command | Purpose | Phase |
@@ -91,6 +93,7 @@ Use `figment` (TOML + env) or `config` crate; validate on load and print **all**
 | `jarvis guard test` | shows hook events live; Esc×2 prints KILL | 0 |
 | `jarvis run "<task>" [--mode dry-run\|background\|drive\|guide] [--planner p] [--decider d] [--voice]` | run a task | 1/2 |
 | `jarvis keys set <provider>` / `jarvis keys list` | store key in Credential Manager (hidden prompt) / list names | 1 |
+| `jarvis models [<vendor>]` | list catalog vendors, or a vendor's curated + live models with the recommended one marked | 1 |
 | `jarvis replay <runs.jsonl>` | latency table | 1 |
 | `jarvis eval [--suite s] [--planner p] [--repeat n]` | run eval tasks, write report | 1/5 |
 | `jarvis mcp [--http]` | MCP server | 5 |
