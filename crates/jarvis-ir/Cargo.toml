@@ -6,3 +6,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+jarvis-core = { path = "../jarvis-core" }
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
