@@ -17,6 +17,7 @@ members = [
     "crates/jarvis-safety",
     "crates/jarvis-uia",
     "apps/jarvis-cli",
+    "apps/fixture-app",
 ]
 
 [workspace.package]
@@ -33,6 +34,7 @@ async-trait = "0.1.92"
 bytes = "1.12.2"
 clap = "4.6.10"
 directories = "6.0.0"
+eframe = { version = "0.38.1", default-features = false }
 fast_image_resize = "6.2.0"
 figment = { version = "0.10.19", features = ["toml"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
