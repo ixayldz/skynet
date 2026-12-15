@@ -1878,9 +1878,14 @@ version = "0.1.0"
 name = "jarvis-brain"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "futures",
  "jarvis-core",
+ "jarvis-ir",
+ "jarvis-models",
  "jarvis-safety",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -1904,7 +1909,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "jarvis-brain",
  "jarvis-capture",
  "jarvis-core",
  "jarvis-guard",

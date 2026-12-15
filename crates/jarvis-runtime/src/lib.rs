@@ -8,6 +8,6 @@ mod actuator;
 
 pub use actuator::WindowsActuator;
 pub use jarvis_brain::{
-    Executor, KillCheck, OPEN_MAX_MS, SettleParams, SettleResult, SettleState, SettleTracker,
-    drive_only, wait_settle,
+    Confirmer, Executor, KillCheck, OPEN_MAX_MS, Planner, PlannerConfig, SettleParams,
+    SettleResult, SettleState, SettleTracker, UserResponder, drive_only, wait_settle,
 };

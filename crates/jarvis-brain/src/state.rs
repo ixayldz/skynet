@@ -1,0 +1,581 @@
+//! Pure task state machine (`docs/07-BRAIN.md` §3–§4, §7).
+//!
+//! The machine never performs I/O: every transition returns [`Effect`]s that the planner
+//! executes, then feeds the result back as a [`TaskEvent`]. This keeps the loop guard,
+//! limits, `ask`/`done` handling and verification testable without a desktop or network.
+
+use std::time::Instant;
+
+use jarvis_core::ir::{Action, ActionEnvelope, ActionOutcome, ActionSource, ObsId};
+use jarvis_core::mode::Mode;
+use jarvis_core::model::{Capabilities, ModelError, Vision};
+use jarvis_core::obs::Observation;
+use jarvis_core::traits::{Ink, OverlayCmd};
+use jarvis_ir::{parse_line, serialize_line};
+use jarvis_safety::{GatedAction, VerdictKind};
+
+use crate::actions::{actionable_count, is_pixel, outcome_text, target_key, tree_hash};
+use crate::loop_guard::LoopGuard;
+use crate::prompt::{PromptBuilder, TurnRecord};
+use crate::task::{Effect, TaskEvent, TaskLimits, TaskOutcome, TaskState};
+
+/// The pure planner state machine.
+#[derive(Debug)]
+pub struct TaskMachine {
+    state: TaskState,
+    task: String,
+    mode: Mode,
+    model_id: String,
+    caps: Capabilities,
+    limits: TaskLimits,
+    prompt: PromptBuilder,
+    started: Instant,
+    turn: u32,
+    actions: u32,
+    turn_actions: u32,
+    empty_turns: u32,
+    parse_errors: u32,
+    verification_retries: u32,
+    observation: Option<Observation>,
+    notes: Vec<String>,
+    errors: Vec<String>,
+    turns: Vec<TurnRecord>,
+    current_lines: Vec<String>,
+    last_outcome: Option<ActionOutcome>,
+    pending_line: Option<String>,
+    pending_confirm: Option<GatedAction>,
+    last_done: Option<String>,
+    awaiting_question: Option<String>,
+    look_requested: bool,
+    last_action_pixel: bool,
+    loop_guard: LoopGuard,
+    outcome: Option<TaskOutcome>,
+}
+
+impl TaskMachine {
+    /// Creates a machine for `task`; call [`TaskMachine::start`] to begin.
+    #[must_use]
+    pub fn new(
+        task: impl Into<String>,
+        mode: Mode,
+        model_id: impl Into<String>,
+        caps: Capabilities,
+        limits: TaskLimits,
+        prompt: PromptBuilder,
+    ) -> Self {
+        Self {
+            state: TaskState::Idle,
+            task: task.into(),
+            mode,
+            model_id: model_id.into(),
+            caps,
+            limits,
+            prompt,
+            started: Instant::now(),
+            turn: 0,
+            actions: 0,
+            turn_actions: 0,
+            empty_turns: 0,
+            parse_errors: 0,
+            verification_retries: 0,
+            observation: None,
+            notes: Vec::new(),
+            errors: Vec::new(),
+            turns: Vec::new(),
+            current_lines: Vec::new(),
+            last_outcome: None,
+            pending_line: None,
+            pending_confirm: None,
+            last_done: None,
+            awaiting_question: None,
+            look_requested: false,
+            last_action_pixel: false,
+            loop_guard: LoopGuard::new(),
+            outcome: None,
+        }
+    }
+
+    /// Starts the task; the first effect is an observation.
+    pub fn start(&mut self) -> Vec<Effect> {
+        self.started = Instant::now();
+        self.state = TaskState::Preparing;
+        vec![Effect::Observe {
+            include_frame: self.include_frame(),
+        }]
+    }
+
+    /// Current state.
+    #[must_use]
+    pub fn state(&self) -> TaskState {
+        self.state
+    }
+
+    /// The user's task.
+    #[must_use]
+    pub fn task(&self) -> &str {
+        &self.task
+    }
+
+    /// Execution mode.
+    #[must_use]
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// The newest observation, if any.
+    #[must_use]
+    pub fn observation(&self) -> Option<&Observation> {
+        self.observation.as_ref()
+    }
+
+    /// Outcome of the last executed action.
+    #[must_use]
+    pub fn last_outcome(&self) -> Option<&ActionOutcome> {
+        self.last_outcome.as_ref()
+    }
+
+    /// The final outcome, once the machine has finished.
+    #[must_use]
+    pub fn outcome(&self) -> Option<&TaskOutcome> {
+        self.outcome.as_ref()
+    }
+
+    /// Turns (model calls) started so far.
+    #[must_use]
+    pub fn turn(&self) -> u32 {
+        self.turn
+    }
+
+    /// Executed actions so far.
+    #[must_use]
+    pub fn actions(&self) -> u32 {
+        self.actions
+    }
+
+    /// Seconds since the task started (for the observation header).
+    #[must_use]
+    pub fn elapsed_secs(&self) -> f64 {
+        self.started.elapsed().as_secs_f64()
+    }
+
+    /// Builds the next model request from the task, finished turns and newest observation.
+    #[must_use]
+    pub fn chat_request(&self) -> jarvis_core::model::ChatRequest {
+        let elapsed = self.elapsed_secs();
+        match &self.observation {
+            Some(observation) => {
+                self.prompt
+                    .build(&self.task, observation, &self.turns, &self.caps, elapsed)
+            }
+            None => jarvis_core::model::ChatRequest::simple(
+                crate::prompt::PLANNER_PROMPT,
+                format!("Task: {}", self.task),
+            ),
+        }
+    }
+
+    /// Feeds one event and returns the effects to perform.
+    #[allow(clippy::too_many_lines)]
+    pub fn on_event(&mut self, event: TaskEvent) -> Vec<Effect> {
+        if self.outcome.is_some() {
+            return Vec::new();
+        }
+        match event {
+            TaskEvent::Start => self.start(),
+            TaskEvent::Observation(observation) => self.on_observation(observation),
+            TaskEvent::Line { text, line_no } => self.on_line(&text, line_no),
+            TaskEvent::Gated(gated) => self.on_gated(gated),
+            TaskEvent::Outcome { action, outcome } => self.on_outcome(&action, outcome),
+            TaskEvent::Confirm(approved) => self.on_confirm(approved),
+            TaskEvent::Settled(result) => {
+                self.notes.push(result.to_string());
+                Vec::new()
+            }
+            TaskEvent::Waited { ok, note } => {
+                self.notes.push(note);
+                if !ok {
+                    self.notes.push("the wait timed out".to_owned());
+                }
+                Vec::new()
+            }
+            TaskEvent::Answer(answer) => self.on_answer(answer),
+            TaskEvent::Verified { met, reason } => self.on_verified(met, &reason),
+            TaskEvent::TurnEnded => self.on_turn_ended(),
+            TaskEvent::ModelError(error) => {
+                if matches!(error, ModelError::Cancelled) {
+                    self.stop()
+                } else {
+                    self.fail(&error.to_string())
+                }
+            }
+            TaskEvent::ObserveFailed(reason) => self.fail(&reason),
+            TaskEvent::TimedOut => self.fail("the task timed out"),
+            TaskEvent::Killed => self.stop(),
+        }
+    }
+
+    fn on_observation(&mut self, mut observation: Observation) -> Vec<Effect> {
+        observation.notes.extend(self.notes.iter().cloned());
+        observation.errors.extend(self.errors.iter().cloned());
+        self.observation = Some(observation);
+        self.look_requested = false;
+        self.last_action_pixel = false;
+        match self.state {
+            TaskState::Preparing | TaskState::Observing => self.begin_turn(),
+            TaskState::Verifying => vec![Effect::Verify],
+            _ => Vec::new(),
+        }
+    }
+
+    fn begin_turn(&mut self) -> Vec<Effect> {
+        if !self.current_lines.is_empty() || !self.notes.is_empty() {
+            self.turns.push(TurnRecord {
+                lines: std::mem::take(&mut self.current_lines),
+                notes: std::mem::take(&mut self.notes),
+            });
+        }
+        self.errors.clear();
+        self.parse_errors = 0;
+        self.turn_actions = 0;
+        self.turn += 1;
+        if self.turn > self.limits.max_turns {
+            return self.fail("the task exceeded the maximum number of planner turns");
+        }
+        self.state = TaskState::Planning;
+        vec![Effect::CallModel]
+    }
+
+    fn on_line(&mut self, text: &str, line_no: u32) -> Vec<Effect> {
+        if !matches!(self.state, TaskState::Planning | TaskState::Acting) {
+            return Vec::new();
+        }
+        if text.trim().is_empty() || text.trim_start().starts_with('#') {
+            return Vec::new();
+        }
+        match parse_line(line_no, text) {
+            Ok(Some(action)) => {
+                self.current_lines.push(text.to_owned());
+                self.empty_turns = 0;
+                self.handle_action(action, line_no)
+            }
+            Ok(None) => Vec::new(),
+            Err(error) => {
+                self.current_lines.push(text.to_owned());
+                self.parse_errors += 1;
+                self.errors.push(error.to_string());
+                self.notes.push(format!("parse error: {error}"));
+                if self.parse_errors >= 3 {
+                    self.parse_errors = 0;
+                    self.state = TaskState::Observing;
+                    return vec![Effect::Observe {
+                        include_frame: self.include_frame(),
+                    }];
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn handle_action(&mut self, action: Action, line_no: u32) -> Vec<Effect> {
+        match action {
+            Action::Done { summary } => {
+                self.last_done = Some(summary);
+                self.state = TaskState::Verifying;
+                vec![Effect::Observe {
+                    include_frame: false,
+                }]
+            }
+            Action::Fail { reason } => self.fail(&reason),
+            Action::Ask { question } => {
+                self.state = TaskState::AwaitingUser;
+                self.awaiting_question = Some(question.clone());
+                vec![Effect::Ask(question)]
+            }
+            Action::Say { text } => vec![Effect::Speak(text)],
+            Action::Note { text } => {
+                self.notes.push(text);
+                Vec::new()
+            }
+            Action::Look { .. } => {
+                self.look_requested = true;
+                self.notes.push("the planner asked for an image".to_owned());
+                Vec::new()
+            }
+            Action::Wait { cond, timeout_ms } => vec![Effect::Wait { cond, timeout_ms }],
+            Action::Point { target, label } => {
+                vec![Effect::Overlay(OverlayCmd::Ink(Ink::Point {
+                    target,
+                    label,
+                }))]
+            }
+            Action::Circle { target, radius } => {
+                vec![Effect::Overlay(OverlayCmd::Ink(Ink::Circle {
+                    target,
+                    radius,
+                }))]
+            }
+            Action::Arrow { from, to } => {
+                vec![Effect::Overlay(OverlayCmd::Ink(Ink::Arrow { from, to }))]
+            }
+            Action::Highlight { target } => {
+                vec![Effect::Overlay(OverlayCmd::Ink(Ink::Highlight { target }))]
+            }
+            Action::Clear => vec![Effect::Overlay(OverlayCmd::Clear)],
+            action => {
+                self.state = TaskState::Acting;
+                self.pending_line = self.current_lines.last().cloned();
+                let obs_id = self.observation.as_ref().map_or(ObsId(0), |obs| obs.obs_id);
+                let envelope = ActionEnvelope::new(
+                    action,
+                    obs_id,
+                    ActionSource::Planner {
+                        model: self.model_id.clone(),
+                    },
+                    line_no,
+                );
+                vec![Effect::Gate(envelope)]
+            }
+        }
+    }
+
+    fn on_gated(&mut self, gated: GatedAction) -> Vec<Effect> {
+        let verdict = gated.verdict();
+        match verdict.kind {
+            VerdictKind::Deny => {
+                if verdict.stop_task {
+                    if verdict.rule_id.as_deref() == Some("hard:kill") {
+                        return self.stop();
+                    }
+                    return self.fail(&verdict.reason);
+                }
+                self.notes.push(format!("denied: {}", verdict.reason));
+                self.state = TaskState::Observing;
+                vec![Effect::Observe {
+                    include_frame: self.include_frame(),
+                }]
+            }
+            VerdictKind::Confirm => {
+                self.state = TaskState::AwaitingConfirm;
+                self.pending_confirm = Some(gated.clone());
+                vec![Effect::Confirm(gated)]
+            }
+            VerdictKind::Allow => {
+                self.state = TaskState::Acting;
+                vec![Effect::Execute(gated)]
+            }
+        }
+    }
+
+    fn on_confirm(&mut self, approved: bool) -> Vec<Effect> {
+        if approved {
+            let Some(gated) = self.pending_confirm.take() else {
+                return Vec::new();
+            };
+            if let Ok(gated) = gated.approve() {
+                self.state = TaskState::Acting;
+                vec![Effect::Execute(gated)]
+            } else {
+                self.notes
+                    .push("the action could not be approved".to_owned());
+                self.state = TaskState::Observing;
+                vec![Effect::Observe {
+                    include_frame: self.include_frame(),
+                }]
+            }
+        } else {
+            self.pending_confirm = None;
+            self.notes.push("the user cancelled the action".to_owned());
+            self.state = TaskState::Observing;
+            vec![Effect::Observe {
+                include_frame: self.include_frame(),
+            }]
+        }
+    }
+
+    fn on_outcome(&mut self, action: &Action, outcome: ActionOutcome) -> Vec<Effect> {
+        self.turn_actions += 1;
+        self.actions += 1;
+        if self.actions > self.limits.max_actions {
+            return self.fail("the task exceeded the maximum number of actions");
+        }
+        self.last_outcome = Some(outcome.clone());
+        self.last_action_pixel = is_pixel(action);
+        self.notes.push(format!(
+            "action `{}` {}",
+            action.op(),
+            outcome_text(&outcome)
+        ));
+        match outcome {
+            ActionOutcome::Ok => {
+                if self.loop_guard_hit(action) {
+                    return self.stuck(action);
+                }
+                if self.mode == Mode::DryRun {
+                    self.state = TaskState::Acting;
+                    return Vec::new();
+                }
+                self.state = TaskState::Acting;
+                vec![Effect::Settle {
+                    after_open: matches!(action, Action::Open { .. }),
+                    max_ms: None,
+                }]
+            }
+            ActionOutcome::Simulated => {
+                self.state = TaskState::Acting;
+                Vec::new()
+            }
+            ActionOutcome::Stale => {
+                self.notes
+                    .push("the element changed; re-observing".to_owned());
+                self.state = TaskState::Observing;
+                vec![Effect::Observe {
+                    include_frame: self.include_frame(),
+                }]
+            }
+            ActionOutcome::Refused(reason) => {
+                self.notes.push(format!("refused: {reason}"));
+                self.state = TaskState::Observing;
+                vec![Effect::Observe {
+                    include_frame: self.include_frame(),
+                }]
+            }
+            ActionOutcome::Error(reason) => {
+                self.notes.push(format!("error: {reason}"));
+                self.state = TaskState::Observing;
+                vec![Effect::Observe {
+                    include_frame: self.include_frame(),
+                }]
+            }
+        }
+    }
+
+    fn loop_guard_hit(&mut self, action: &Action) -> bool {
+        let line = self
+            .pending_line
+            .take()
+            .unwrap_or_else(|| serialize_line(action));
+        let hash = self
+            .observation
+            .as_ref()
+            .map_or(0, |observation| tree_hash(&observation.tree));
+        self.loop_guard.record(&line, &target_key(action), hash)
+    }
+
+    fn stuck(&mut self, action: &Action) -> Vec<Effect> {
+        let line = serialize_line(action);
+        let question = format!("I'm stuck at `{line}`. What should I try instead?");
+        self.state = TaskState::AwaitingUser;
+        self.awaiting_question = Some(question.clone());
+        vec![
+            Effect::Speak(format!("I'm stuck at `{line}`.")),
+            Effect::Ask(question),
+        ]
+    }
+
+    fn on_turn_ended(&mut self) -> Vec<Effect> {
+        if !matches!(self.state, TaskState::Planning | TaskState::Acting) {
+            return Vec::new();
+        }
+        if self.current_lines.is_empty() && self.turn_actions == 0 {
+            self.empty_turns += 1;
+            if self.empty_turns >= 2 {
+                return self.fail("the model produced no actions twice");
+            }
+        }
+        self.state = TaskState::Observing;
+        vec![Effect::Observe {
+            include_frame: self.include_frame(),
+        }]
+    }
+
+    fn on_answer(&mut self, answer: Option<String>) -> Vec<Effect> {
+        if let Some(text) = answer {
+            self.notes.push(format!("user answered: {text}"));
+            self.state = TaskState::Observing;
+            vec![Effect::Observe {
+                include_frame: self.include_frame(),
+            }]
+        } else {
+            let question = self
+                .awaiting_question
+                .clone()
+                .unwrap_or_else(|| "The task needs your answer.".to_owned());
+            self.state = TaskState::AwaitingUser;
+            let outcome = TaskOutcome::NeedsUser { question };
+            self.outcome = Some(outcome.clone());
+            vec![Effect::Finish(outcome)]
+        }
+    }
+
+    fn on_verified(&mut self, met: bool, reason: &str) -> Vec<Effect> {
+        if met {
+            let summary = self.last_done.clone().unwrap_or_default();
+            self.state = TaskState::Done;
+            let outcome = TaskOutcome::Done {
+                summary,
+                verified: true,
+            };
+            self.outcome = Some(outcome.clone());
+            return vec![Effect::Finish(outcome)];
+        }
+        self.verification_retries += 1;
+        if self.verification_retries > 2 {
+            let summary = self.last_done.clone().unwrap_or_default();
+            self.notes
+                .push(format!("verification failed after 2 retries: {reason}"));
+            self.state = TaskState::Done;
+            let outcome = TaskOutcome::Done {
+                summary,
+                verified: false,
+            };
+            self.outcome = Some(outcome.clone());
+            return vec![Effect::Finish(outcome)];
+        }
+        self.notes.push(format!("verification failed: {reason}"));
+        self.state = TaskState::Observing;
+        vec![Effect::Observe {
+            include_frame: self.include_frame(),
+        }]
+    }
+
+    fn include_frame(&self) -> bool {
+        if self.caps.vision != Vision::Yes {
+            return false;
+        }
+        if self.look_requested || self.last_action_pixel {
+            return true;
+        }
+        self.observation
+            .as_ref()
+            .is_none_or(|observation| actionable_count(&observation.tree) < 5)
+    }
+
+    fn fail(&mut self, reason: &str) -> Vec<Effect> {
+        self.state = TaskState::Failed;
+        let outcome = TaskOutcome::Failed {
+            reason: reason.to_owned(),
+        };
+        self.outcome = Some(outcome.clone());
+        vec![Effect::Finish(outcome)]
+    }
+
+    fn stop(&mut self) -> Vec<Effect> {
+        self.state = TaskState::Stopped;
+        self.outcome = Some(TaskOutcome::Stopped);
+        vec![Effect::Finish(TaskOutcome::Stopped)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limits_come_from_the_config() {
+        let config = jarvis_core::config::BrainConfig::default();
+        let limits = TaskLimits::from_config(&config);
+        assert_eq!(limits.max_turns, 15);
+        assert_eq!(limits.max_actions, 120);
+    }
+}

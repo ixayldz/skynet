@@ -1,12 +1,26 @@
-//! Brain: executor, settle detector and (next) the planner loop (`docs/07-BRAIN.md`).
-//! Depends only on core, ir, safety and models, never on platform crates.
+//! Brain: task state machine, planner loop, prompt builder, decider, executor and settle
+//! detector (`docs/07-BRAIN.md`). Depends only on core, ir, safety and models, never on
+//! platform crates.
 
 #![warn(clippy::pedantic)]
 
+mod actions;
+mod decider;
 mod executor;
+mod loop_guard;
+mod planner;
+mod prompt;
 mod settle;
+mod state;
+mod task;
 
+pub use decider::{Decider, Decision, DecisionContext, DecisionQuestion, HeuristicDecider};
 pub use executor::{Executor, KillCheck, drive_only};
+pub use loop_guard::LoopGuard;
+pub use planner::{Confirmer, Planner, PlannerConfig, UserResponder};
+pub use prompt::{PLANNER_PROMPT, PromptBuilder, TurnRecord};
 pub use settle::{
     OPEN_MAX_MS, SettleParams, SettleResult, SettleState, SettleTracker, wait_settle,
 };
+pub use state::TaskMachine;
+pub use task::{Effect, TaskEvent, TaskLimits, TaskOutcome, TaskState};
