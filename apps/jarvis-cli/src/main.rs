@@ -4,9 +4,10 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
-use jarvis_core::ir::ObsId;
+use jarvis_core::ir::{Key, ObsId, Point};
 use jarvis_core::mode::Mode;
 use jarvis_core::obs::{RenderOptions, render_observation};
+use jarvis_input::{Injector, InputError};
 use jarvis_uia::{SnapshotOptions, SnapshotTarget, Uia, UiaError};
 
 /// Jarvis: a fast, model-agnostic voice + screen agent for Windows.
@@ -24,6 +25,11 @@ enum Command {
         #[command(subcommand)]
         command: UiaCommand,
     },
+    /// Raw input injection commands (after a 3 s countdown).
+    Input {
+        #[command(subcommand)]
+        command: InputCommand,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -39,13 +45,36 @@ enum UiaCommand {
     },
 }
 
+#[derive(Debug, Subcommand)]
+enum InputCommand {
+    /// Type Unicode text into the focused control (\n, \t and \\ escapes are interpreted).
+    Type {
+        /// Text to type.
+        text: String,
+    },
+    /// Press a key chord such as ctrl+shift+t or enter.
+    Keys {
+        /// Keys joined by '+' (e.g. ctrl+shift+t).
+        chord: String,
+    },
+    /// Click the left mouse button at a physical screen coordinate.
+    Click {
+        /// Physical screen x coordinate.
+        x: i32,
+        /// Physical screen y coordinate.
+        y: i32,
+    },
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("error: {err:#}");
-            if err.downcast_ref::<UiaError>().is_some() {
+            let environment_error = err.downcast_ref::<UiaError>().is_some()
+                || err.downcast_ref::<InputError>().is_some();
+            if environment_error {
                 ExitCode::from(3)
             } else {
                 ExitCode::FAILURE
@@ -59,8 +88,79 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Some(Command::Uia {
             command: UiaCommand::Dump { hwnd, json },
         }) => uia_dump(hwnd, json),
+        Some(Command::Input { command }) => match command {
+            InputCommand::Type { text } => input_type(&text),
+            InputCommand::Keys { chord } => input_keys(&chord),
+            InputCommand::Click { x, y } => input_click(x, y),
+        },
         None => Ok(()),
     }
+}
+
+fn input_type(text: &str) -> anyhow::Result<()> {
+    let text = unescape(text);
+    countdown(3);
+    let mut injector = Injector::new();
+    injector.type_text(&text)?;
+    eprintln!("typed {} characters", text.chars().count());
+    Ok(())
+}
+
+fn input_keys(chord: &str) -> anyhow::Result<()> {
+    let keys = parse_chord(chord)?;
+    countdown(3);
+    let mut injector = Injector::new();
+    injector.keys(&keys)?;
+    eprintln!("sent key chord ({} keys)", keys.len());
+    Ok(())
+}
+
+fn input_click(x: i32, y: i32) -> anyhow::Result<()> {
+    countdown(3);
+    let mut injector = Injector::new();
+    injector.click(Point::new(x, y), jarvis_core::ir::MouseButton::Left, 1)?;
+    eprintln!("clicked ({x}, {y})");
+    Ok(())
+}
+
+fn parse_chord(text: &str) -> anyhow::Result<Vec<Key>> {
+    if text.is_empty() {
+        anyhow::bail!("the key chord is empty");
+    }
+    if text == "+" {
+        return Ok(vec![Key::Char('+')]);
+    }
+    let mut keys = Vec::new();
+    for part in text.split('+') {
+        if part.is_empty() {
+            anyhow::bail!("invalid key chord `{text}`");
+        }
+        keys.push(part.parse::<Key>()?);
+    }
+    Ok(keys)
+}
+
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
+            Some('\\') => out.push('\\'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 fn uia_dump(hwnd: Option<isize>, json: bool) -> anyhow::Result<()> {
@@ -118,5 +218,25 @@ mod tests {
         assert!(parse_hwnd("0x").is_err());
         assert!(parse_hwnd("12zz").is_err());
         assert!(parse_hwnd("-1").is_err());
+    }
+
+    #[test]
+    fn parses_chords_into_keys() {
+        assert_eq!(
+            parse_chord("ctrl+shift+t").unwrap(),
+            vec![Key::Ctrl, Key::Shift, Key::Char('t')]
+        );
+        assert_eq!(parse_chord("enter").unwrap(), vec![Key::Enter]);
+        assert_eq!(parse_chord("+").unwrap(), vec![Key::Char('+')]);
+        assert!(parse_chord("").is_err());
+        assert!(parse_chord("ctrl+").is_err());
+        assert!(parse_chord("ctrl+notakey").is_err());
+    }
+
+    #[test]
+    fn unescapes_newline_tab_and_backslash() {
+        assert_eq!(unescape(r"a\nb\tc\\d"), "a\nb\tc\\d");
+        assert_eq!(unescape(r"\x"), r"\x");
+        assert_eq!(unescape("düz"), "düz");
     }
 }

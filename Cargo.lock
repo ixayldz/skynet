@@ -304,6 +304,7 @@ dependencies = [
  "anyhow",
  "clap",
  "jarvis-core",
+ "jarvis-input",
  "jarvis-uia",
  "serde_json",
 ]
@@ -338,6 +339,12 @@ version = "0.1.0"
 [[package]]
 name = "jarvis-input"
 version = "0.1.0"
+dependencies = [
+ "jarvis-core",
+ "thiserror",
+ "tracing",
+ "windows",
+]
 
 [[package]]
 name = "jarvis-ir"

@@ -13,5 +13,6 @@ path = "src/main.rs"
 anyhow.workspace = true
 clap = { workspace = true, features = ["derive"] }
 jarvis-core = { path = "../../crates/jarvis-core" }
+jarvis-input = { path = "../../crates/jarvis-input" }
 jarvis-uia = { path = "../../crates/jarvis-uia" }
 serde_json.workspace = true
