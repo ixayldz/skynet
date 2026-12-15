@@ -20,3 +20,9 @@ jarvis-ir = { path = "../../crates/jarvis-ir" }
 jarvis-uia = { path = "../../crates/jarvis-uia" }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["sync"] }
+windows = { workspace = true, features = [
+    "Wdk_System_SystemServices",
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    "Win32_UI_HiDpi",
+] }

@@ -3,7 +3,7 @@
 The coding agent updates this file after **every** task. Legend: `[ ]` todo · `[~]` in progress ·
 `[x]` done · `[m]` needs manual check (steps written below) · `[!]` blocked (reason below).
 
-**Current phase:** 0 · **Next task:** T0.9
+**Current phase:** 0 · **Next task:** T0.10
 
 ## Environment
 - Rust: rustc 1.100.1, cargo 1.100.1, rustup 1.29.3, toolchain stable-x86_64-pc-windows-msvc
@@ -22,7 +22,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [m] T0.6 Guard: hooks + kill switch
 - [m] T0.7 UIA element actions
 - [x] T0.8 Screen capture
-- [ ] T0.9 Doctor
+- [x] T0.9 Doctor
 - [ ] T0.10 Fixture app
 
 ## Phase 1 — Brain
@@ -104,6 +104,8 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 
 - Review fixes (2026-12-15, after T0.8): **scroll sign** unified — `scroll eN dx dy` now uses the wheel convention (+dy up, +dx right; UIA `SmallDecrement` for up, pure `step_amounts` + test), documented in `03-ACTION-IR.md`; **kill switch reaches injection** — `Injector::with_abort(AbortCheck)` checks before every `SendInput` call (typing batches, chords, moves, clicks, drag steps), returns `InputError::Aborted`, releases are never blocked (executor in T1.4 must build its injector with `Arc::new(move || kill.is_killed())`); **hook liveness** — on every 500 ms heartbeat the guard compares `GetLastInputInfo` with the newest hook event time and reinstalls hooks when input went unseen ≥ 1 s (Windows removes slow LL hooks silently; spec §4 updated), pure `liveness::hooks_look_dead` with wrap-around tests; Esc auto-repeat no longer counts toward the kill pair (verified live: held Esc → no KILL, two presses → KILL); thread message ids are `WM_APP+1/+2` (were doubled to `0x10001/2`); UIA `flatten` keeps one `Option<element>` per node so `eN` can never shift onto the wrong element; CLI `input keys` parses chords with the IR grammar (`ctrl++` works). Open: `scroll eN` direction not yet exercised live (unit-tested only).
 
+- T0.9 — `jarvis doctor` (`apps/jarvis-cli/src/doctor.rs`): Windows build via `RtlGetVersion` (≥ 19041, names Windows 10/11), per-monitor v2 DPI awareness (checked with `AreDpiAwarenessContextsEqual` after the CLI enables it at startup), config (`Paths::discover` + `Config::load`, every validation error listed), keyboard/mouse hooks (`Guard::start`), UI Automation (client + foreground snapshot time), screen capture (one primary-monitor frame + time), model keys by provider name from the §3 env vars (values never read out), microphone marked "not checked yet" (Phase 2). Output `[ ok ]/[warn]/[FAIL]` lines with a `fix:` line in plain words and a summary; exit 0 when all required checks pass, 2 when only config fails, 3 for any environment failure. Verified here: all green with 2 warnings (no key, mic); a broken `jarvis.toml` (unknown key, non-integer, out-of-range) prints all three problems and exits 2. CLI gained a direct `windows` dependency (`Wdk_System_SystemServices`, `Win32_System_SystemInformation`, `Win32_UI_HiDpi`, `Win32_Foundation`). `--model <p>` probe waits for adapters (T1.6+).
+
 ## Manual checks pending
 <!-- For [m] tasks: exact steps a human should perform and the expected result. -->
 - **T0.7 UIA element actions**
@@ -148,3 +150,4 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - T1.1: the line grammar says `key` includes "single printable char" but `#` starts a comment in `tokenize` and a token starting with `"` is read as a quoted string, so `hold #`, `hold "`, `keys #` and `keys "` cannot be expressed (everything after `#` is dropped; `"` gives `unterminated string`). The round-trip property test excludes `#` and `"` from generated `Key::Char`s. `+` is fine (`keys +`, `keys ctrl++`), as are other punctuation characters such as `\`. If a model ever needs the `#` or `"` key, the grammar would need quoting (`keys "#"`), which is a spec change — default: leave as is for now. Chords with >2 keys or modifiers not at the start are accepted by the parser and left to the executor to validate.
 - T0.6: PTT hotkey is hard-coded to the default `Ctrl+Space` for now; `[hotkeys] push_to_talk` from the config should be parsed when the audio pipeline consumes `PttDown`/`PttUp` (T2.4). Kill switch and user-input events are exposed through `Guard::kill_switch()` and `Guard::subscribe()`; wiring them into the executor/overlay happens in T1.4. `SetCursorPos`-style cursor teleports do not invoke `WH_MOUSE_LL` callbacks, so that jump shows up in the next hooked mouse event; Jarvis's own `SendInput` moves do trigger the hook with `JARVIS_SIGNATURE` and reset the user-move accumulator.
 - Review: `UIA_ValueValuePropertyId` stays in the bulk cache request as the spec requires, so a provider that ignores `IsPassword` could still hand a password value to our process (we never read it for password nodes). Default: keep; revisit if a live password leak is ever observed (alternative: fetch values live per non-password node, slower).
+- T0.9: doctor checks provider keys only in env vars for now. Credential Manager entries are checked once `jarvis keys` lands (T1.13); note `keyring` is now 4.x (Windows store in the separate `windows-native-keyring-store` crate), so T1.13 must read the current keyring docs before choosing the API.

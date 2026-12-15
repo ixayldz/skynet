@@ -16,6 +16,8 @@ use jarvis_input::{Injector, InputError};
 use jarvis_uia::{ActOutcome, ElementAction, SnapshotOptions, SnapshotTarget, Uia, UiaError};
 use tokio::sync::broadcast;
 
+mod doctor;
+
 /// Jarvis: a fast, model-agnostic voice + screen agent for Windows.
 #[derive(Debug, Parser)]
 #[command(name = "jarvis", version, about)]
@@ -26,6 +28,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Check the environment (Windows build, DPI, hooks, UI Automation, capture, config, keys).
+    Doctor,
     /// UI Automation commands.
     Uia {
         #[command(subcommand)]
@@ -137,8 +141,14 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     // All coordinates are physical pixels (`docs/05-WINDOWS-PLATFORM.md` §0); without this,
     // UIA bounds, input coordinates and captured frames disagree on scaled displays.
-    if let Err(err) = jarvis_capture::enable_per_monitor_dpi_awareness() {
+    let dpi = jarvis_capture::enable_per_monitor_dpi_awareness().map_err(|err| err.to_string());
+    if let (Err(err), false) = (&dpi, matches!(cli.command, Some(Command::Doctor))) {
         eprintln!("warning: {err}");
+    }
+    if matches!(cli.command, Some(Command::Doctor)) {
+        let checks = doctor::run_all(dpi);
+        println!("{}", doctor::render(&checks));
+        return ExitCode::from(doctor::exit_code(&checks));
     }
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
@@ -184,6 +194,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             hwnd,
             no_wait,
         }) => capture(out, window, hwnd, no_wait),
+        Some(Command::Doctor) => Ok(()),
         None => Ok(()),
     }
 }
