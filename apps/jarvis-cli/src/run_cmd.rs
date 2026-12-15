@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jarvis_brain::TaskOutcome;
+use jarvis_brain::{Decider, DeciderRisk, HeuristicDecider, ModelDecider, TaskOutcome};
 use jarvis_core::config::Config;
 use jarvis_core::mode::Mode;
 use jarvis_core::model::ModelAdapter;
@@ -31,6 +31,24 @@ pub struct RunArgs<'a> {
     pub yes: bool,
     pub no_wait: bool,
     pub hwnd: Option<isize>,
+    pub decider: Option<&'a str>,
+}
+
+fn build_adapter(
+    provider: &ProviderString,
+    catalog: &Catalog,
+    registry: &Registry,
+    key: Option<String>,
+) -> anyhow::Result<Arc<dyn ModelAdapter>> {
+    create_adapter(provider, catalog, registry, key).map_err(|err| {
+        let hint = match &err {
+            jarvis_core::model::ModelError::Auth => {
+                format!("; store a key with `jarvis keys set {}`", provider.vendor)
+            }
+            _ => String::new(),
+        };
+        UsageError(format!("cannot use `{provider}`: {err}{hint}")).into()
+    })
 }
 
 fn catalog(paths: &Paths) -> anyhow::Result<Catalog> {
@@ -69,16 +87,24 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
         .parse()
         .map_err(|e: jarvis_models::ProviderError| UsageError(e.to_string()))?;
     let key = resolve_key(&catalog, &provider.vendor, &KeyringStore)?;
-    let adapter: Arc<dyn ModelAdapter> = create_adapter(&provider, &catalog, &registry, key)
-        .map_err(|err| {
-            let hint = match &err {
-                jarvis_core::model::ModelError::Auth => {
-                    format!("; store a key with `jarvis keys set {}`", provider.vendor)
-                }
-                _ => String::new(),
-            };
-            UsageError(format!("cannot use `{provider}`: {err}{hint}"))
-        })?;
+    let adapter = build_adapter(&provider, &catalog, &registry, key)?;
+    let decider_text = args.decider.unwrap_or(&config.models.decider).trim();
+    let decider: Option<Arc<dyn Decider>> = match decider_text {
+        "" | "heuristic" => None,
+        text if text.starts_with("local:") => {
+            eprintln!("note: local deciders arrive in Phase 4; using the heuristic decider");
+            None
+        }
+        text => {
+            let decider_provider: ProviderString = text
+                .parse()
+                .map_err(|e: jarvis_models::ProviderError| UsageError(e.to_string()))?;
+            let decider_key = resolve_key(&catalog, &decider_provider.vendor, &KeyringStore)?;
+            let decider_adapter =
+                build_adapter(&decider_provider, &catalog, &registry, decider_key)?;
+            Some(Arc::new(ModelDecider::new(decider_adapter)))
+        }
+    };
 
     let live = matches!(args.mode, Mode::Background | Mode::Drive);
     if args.mode == Mode::Drive && !config.safety.allow_drive_mode {
@@ -134,8 +160,11 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
     let policy =
         Policy::load_or_create(&paths.policy_file()).map_err(|e| UsageError(e.to_string()))?;
     let session = new_session_name();
-    let gate = SafetyGate::new(policy, &config.safety)
+    let mut gate = SafetyGate::new(policy, &config.safety)
         .with_audit(AuditLog::new(paths.audit_dir()), session.clone());
+    if let Some(decider) = &decider {
+        gate = gate.with_risk(Arc::new(DeciderRisk::new(Arc::clone(decider))));
+    }
     let uia = Uia::spawn()?;
     let perceiver = Arc::new(WindowsPerceiver::new(
         uia.clone(),
@@ -161,6 +190,7 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
         )))
         .with_overlay(Arc::new(TerminalOverlay))
         .with_recorder(recorder.clone())
+        .with_decider(decider.unwrap_or_else(|| Arc::new(HeuristicDecider)))
         .with_target_elevated(Arc::new(jarvis_input::window_is_elevated))
         .with_initial_target(args.hwnd)
         .with_cancel(cancel);

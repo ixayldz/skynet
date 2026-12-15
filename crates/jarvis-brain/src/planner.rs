@@ -542,7 +542,9 @@ impl Planner {
                 score >= 0.5,
                 format!("the decider returned score {score:.2}"),
             ),
-            Ok(Decision::Unknown) => (false, "the decider was not sure".to_owned()),
+            Ok(Decision::Unknown | Decision::Element(_)) => {
+                (false, "the decider was not sure".to_owned())
+            }
             Err(error) => (false, error.to_string()),
         }
     }

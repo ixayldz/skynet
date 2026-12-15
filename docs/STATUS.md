@@ -3,7 +3,7 @@
 The coding agent updates this file after **every** task. Legend: `[ ]` todo · `[~]` in progress ·
 `[x]` done · `[m]` needs manual check (steps written below) · `[!]` blocked (reason below).
 
-**Current phase:** 1 · **Next task:** T1.12
+**Current phase:** 1 · **Next task:** T1.14
 
 ## Environment
 - Rust: rustc 1.100.1, cargo 1.100.1, rustup 1.29.3, toolchain stable-x86_64-pc-windows-msvc
@@ -37,7 +37,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [m] T1.9 Gemini adapter
 - [m] T1.10 OpenAI Responses adapter
 - [x] T1.11 Task state machine + planner loop
-- [ ] T1.12 Decider (model-based)
+- [x] T1.12 Decider (model-based)
 - [m] T1.13 jarvis run + keys + replay
 - [ ] T1.14 Minimal overlay
 - [ ] T1.15 Mini eval suite
@@ -129,6 +129,8 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - T1.9 — `jarvis-models::Gemini`: `POST {base}/models/{model}:streamGenerateContent?alt=sse` with `x-goog-api-key` (reference checked 2026-12-16; `models/` prefix stripped from ids); `systemInstruction.parts`, `contents` with roles `user`/`model` (same-role messages merged), `inlineData` images, `generationConfig` (`maxOutputTokens`, `temperature`, `stopSequences`), `act` as a `functionDeclarations` entry with `toolConfig.functionCallingConfig.mode = AUTO`. `GeminiParser`: each SSE event is a whole response chunk; non-thought text parts → `LineSplitter`, `thought: true` parts skipped, `functionCall` `act` arrives with complete `args.lines` → `ActLine`s + `ToolCallDone`, `finishReason` (STOP → EndTurn or ToolUse after a call, MAX_TOKENS, safety reasons and `promptFeedback.blockReason` → "declined" error), `usageMetadata` (prompt, candidates + thoughts, cached), in-stream `error` objects mapped; no end marker, so `finish` runs when the stream closes. History is replayed as text, so `thoughtSignature` never has to be sent back (a replayed function call without it ends with `MISSING_THOUGHT_SIGNATURE`). Tests: 3 mock-server tests (text with thought part + usage, function call, blocked prompt + 403) and a body unit test. Not verified live (no Gemini key); Gemini's model list (`GET /models`, `models[].name`) is not wired to `jarvis models` yet.
 
 - T1.10 — `jarvis-models::OpenAiResponses`: `POST {base}/responses` with Bearer auth, `instructions` (system text), `input` message items (`input_text`/`input_image` data URLs for user, `output_text` for assistant; `function_call`/`function_call_output` items for tool history), `max_output_tokens`, `store: false` (conversations are not kept by the provider), `act` as a `function` tool with `strict: false` (our schema has no `additionalProperties: false`) and `tool_choice: auto`. `ResponsesParser`: `response.output_text.delta` → `LineSplitter`, `response.output_item.added` (function_call: `id`, `call_id`, `name`) + `response.function_call_arguments.delta` (`item_id`, `delta`) → `ActExtractor` → `ActLine`, `ToolCallDone` with `call_id`, `response.completed`/`response.incomplete` (usage `input_tokens`, `output_tokens`, `input_tokens_details.cached_tokens`; `incomplete_details.reason` max_output_tokens → MaxTokens), `response.failed` / `error` codes mapped (rate_limit_exceeded, server_error, context_length_exceeded, invalid_api_key). Reference check 2026-12-16 confirmed the event names `response.output_text.delta`, `response.completed`, `response.incomplete`, `response.failed`, `error` and the function_call item fields; the argument-delta event shapes follow the long-standing format because the reference page was too large to read in full — verify on the first live run. Tests: 3 mock-server tests (text + cached usage, streamed function-call arguments, failed + 401) and a body unit test. All four adapters from the §1 table now exist; not verified live (no OpenAI key).
+
+- T1.12 — `jarvis-brain::ModelDecider`: any `ModelAdapter` answers `IsGoalMet` (with the rendered observation in `<screen untrusted>`), `RiskScore`, `IsRequestComplete`, `IsForMe` and `PickElement` with one JSON object (`{"met","reason"}`, `{"risk"}` clamped to 0..1, `{"complete"}`, `{"for_me"}`, `{"element": "eN"|null}` → new `Decision::Element`); the first JSON object is extracted from prose or code fences; malformed answers, model errors and an 8 s timeout fall back to `HeuristicDecider`. `DeciderRisk` implements the gate's `RiskScorer` (`risk ≥ threshold` → Confirm `risk:score`; the heuristic's 0.0 never confirms). CLI: `jarvis run --decider <heuristic|provider>` (default `models.decider`; `local:` prints a Phase 4 note and uses the heuristic) wires the decider into verification and the gate. Tests: 4 integration tests with `FakeAdapter` JSON answers (used, fenced, malformed → heuristic, model error → heuristic, element pick, gate confirmation from a 0.92 risk) + extraction/interpretation unit tests. Verified live: DeepSeek as planner and decider on the fixture → done and verified ("Results for kedi"). Deviation: the risk call runs when the gate checks each acting line (serially, adds one decider round trip per action), not in parallel with streaming yet — keep the decider fast or `heuristic` until Phase 4.
 
 ## Manual checks pending
 <!-- For [m] tasks: exact steps a human should perform and the expected result. -->

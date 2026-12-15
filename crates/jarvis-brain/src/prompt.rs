@@ -118,7 +118,7 @@ impl Default for PromptBuilder {
     }
 }
 
-fn render(observation: &Observation, elapsed_secs: f64) -> String {
+pub(crate) fn render(observation: &Observation, elapsed_secs: f64) -> String {
     let frame = observation.frame.as_ref().map(Frame::geometry);
     let options = RenderOptions {
         obs_id: observation.obs_id,

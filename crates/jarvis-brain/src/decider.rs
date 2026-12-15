@@ -1,7 +1,7 @@
 //! Decider (tier 1) interface and the offline heuristic implementation
 //! (`docs/04-MODEL-ADAPTERS.md` §7, `docs/07-BRAIN.md` §7).
 //!
-//! T1.11 only needs `IsGoalMet`; the model-based implementation is T1.12.
+//! The model-based implementation is `ModelDecider` (`model_decider.rs`).
 
 use async_trait::async_trait;
 use jarvis_core::ir::ActionOutcome;
@@ -52,6 +52,8 @@ pub enum Decision {
     Unknown,
     /// A risk score in 0.0..=1.0.
     Score(f32),
+    /// The element that matches a description (`PickElement`).
+    Element(jarvis_core::ir::ElRef),
 }
 
 /// What the decider may look at.

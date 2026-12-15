@@ -54,6 +54,9 @@ enum Command {
         /// Window to work in first instead of the foreground window (decimal or 0x hex).
         #[arg(long, value_parser = parse_hwnd)]
         hwnd: Option<isize>,
+        /// Decider: `heuristic` or a provider string (default: models.decider).
+        #[arg(long)]
+        decider: Option<String>,
     },
     /// Manage API keys in Windows Credential Manager (values are never shown).
     Keys {
@@ -287,6 +290,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             yes,
             no_wait,
             hwnd,
+            decider,
         }) => run_cmd::run(&run_cmd::RunArgs {
             task: &task,
             mode,
@@ -294,6 +298,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             yes,
             no_wait,
             hwnd,
+            decider: decider.as_deref(),
         }),
         Some(Command::Keys { command }) => match command {
             KeysCommand::Set { vendor } => run_cmd::keys_set(&vendor),
