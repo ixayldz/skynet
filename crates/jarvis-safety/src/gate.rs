@@ -275,6 +275,14 @@ impl SafetyGate {
                 "hard:protected-target",
             ));
         }
+        if let Action::Open { target } = action {
+            if is_shell_text(target) {
+                return Some(Verdict::deny(
+                    "refusing to open a shell or a system tool that runs commands",
+                    "hard:open-shell",
+                ));
+            }
+        }
         let run_dialog_armed = self.run_dialog.armed();
         let opened_run_dialog = self.run_dialog.observe(action);
         if let Some(text) = typed_text(action) {
@@ -395,7 +403,8 @@ fn element_ref(action: &Action) -> Option<ElRef> {
 }
 
 /// The element an action affects: its `eN`, the element under a pixel action, or the
-/// focused element for keyboard actions.
+/// focused element when a key chord activates it (Enter/Space without modifiers).
+/// Other keyboard actions do not "press" the focused element, so they have none.
 fn target_node<'a>(action: &Action, ctx: &GateContext<'a>) -> Option<&'a UiNode> {
     if let Some(el) = element_ref(action) {
         return node_by_el(ctx.tree, el);
@@ -404,12 +413,18 @@ fn target_node<'a>(action: &Action, ctx: &GateContext<'a>) -> Option<&'a UiNode>
         Action::Click { at, .. } | Action::Move { at } => Some(*at),
         Action::Drag { from, .. } => Some(*from),
         Action::Scroll { at, .. } => *at,
+        Action::Keys { chord } if activates_focus(chord) => return focused_node(ctx.tree),
         _ => None,
     };
-    match point {
-        Some(point) => node_at(ctx.tree, to_screen(point, ctx.geometry)),
-        None => focused_node(ctx.tree),
-    }
+    point.and_then(|point| node_at(ctx.tree, to_screen(point, ctx.geometry)))
+}
+
+/// True for chords that press the focused control: Enter or Space on their own.
+fn activates_focus(chord: &[jarvis_core::ir::Key]) -> bool {
+    matches!(
+        chord,
+        [jarvis_core::ir::Key::Enter | jarvis_core::ir::Key::Space]
+    )
 }
 
 fn node_by_el(tree: Option<&UiTree>, el: ElRef) -> Option<&UiNode> {

@@ -167,4 +167,24 @@ impl Uia {
             .map_err(|_| UiaError::WorkerStopped)?;
         reply_rx.await.map_err(|_| UiaError::WorkerStopped)?
     }
+
+    /// The node `el` was captured as in the latest snapshot (bounds, name, patterns), used
+    /// by Drive-mode fallbacks such as clicking the element's centre.
+    ///
+    /// # Errors
+    /// Returns [`UiaError::WorkerStopped`] if the UIA thread has exited.
+    pub async fn node_async(
+        &self,
+        el: ElRef,
+    ) -> Result<Option<jarvis_core::obs::UiNode>, UiaError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(worker::Request::Node {
+                el,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| UiaError::WorkerStopped)?;
+        reply_rx.await.map_err(|_| UiaError::WorkerStopped)
+    }
 }

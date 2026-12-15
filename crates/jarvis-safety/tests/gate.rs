@@ -275,6 +275,29 @@ fn rule_delete() {
 }
 
 #[test]
+fn chords_only_press_the_focused_button_with_enter_or_space() {
+    let mut focused_delete = fixture_tree("mail.exe", "Mail");
+    focused_delete.focus = Some(3); // e4 "Delete draft"
+    let ctx = context(Mode::Background, &focused_delete);
+    let mut gate = new_gate();
+    let enter = Action::Keys {
+        chord: vec![Key::Enter],
+    };
+    assert_eq!(
+        kind_and_rule(&check(&mut gate, enter, &ctx)),
+        (VerdictKind::Confirm, Some("delete"))
+    );
+    let select_all = Action::Keys {
+        chord: vec![Key::Ctrl, Key::Char('a')],
+    };
+    assert!(check(&mut gate, select_all, &ctx).is_allowed());
+    let typed = Action::Type {
+        text: "hello".to_owned(),
+    };
+    assert!(check(&mut gate, typed, &ctx).is_allowed());
+}
+
+#[test]
 fn rule_delete_keys() {
     let mut list_focus = fixture_tree("explorer.exe", "Files");
     list_focus.focus = Some(4); // e5 listitem
@@ -442,6 +465,29 @@ fn run_dialog_shell_is_denied_but_normal_programs_are_not() {
             .kind,
         VerdictKind::Deny
     );
+}
+
+#[test]
+fn opening_a_shell_is_denied_but_apps_and_urls_are_not() {
+    let tree = fixture_tree("explorer.exe", "Desktop");
+    let ctx = context(Mode::Background, &tree);
+    let mut gate = new_gate();
+    for shell in ["powershell", "cmd.exe", "pwsh -c x", "mshta http://x"] {
+        let open = Action::Open {
+            target: shell.to_owned(),
+        };
+        assert_eq!(
+            kind_and_rule(&check(&mut gate, open, &ctx)),
+            (VerdictKind::Deny, Some("hard:open-shell")),
+            "{shell}"
+        );
+    }
+    for ok in ["notepad", "https://example.com", "calc"] {
+        let open = Action::Open {
+            target: ok.to_owned(),
+        };
+        assert!(check(&mut gate, open, &ctx).is_allowed(), "{ok}");
+    }
 }
 
 #[test]

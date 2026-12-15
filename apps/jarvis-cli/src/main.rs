@@ -8,14 +8,15 @@ use std::time::{Duration, Instant};
 use clap::{Parser, Subcommand};
 use jarvis_capture::{CaptureError, CaptureOptions, CaptureTarget, capture_once};
 use jarvis_core::config::PointerTolerance;
-use jarvis_core::ir::{Action, ElRef, Key, MouseButton, ObsId, Point};
+use jarvis_core::ir::{Action, Key, MouseButton, ObsId, Point};
 use jarvis_core::mode::Mode;
 use jarvis_core::obs::{RenderOptions, render_observation};
 use jarvis_guard::Guard;
 use jarvis_input::{Injector, InputError};
-use jarvis_uia::{ActOutcome, ElementAction, SnapshotOptions, SnapshotTarget, Uia, UiaError};
+use jarvis_uia::{SnapshotOptions, SnapshotTarget, Uia, UiaError};
 use tokio::sync::broadcast;
 
+mod act;
 mod doctor;
 
 /// Jarvis: a fast, model-agnostic voice + screen agent for Windows.
@@ -55,6 +56,12 @@ enum Command {
         /// Skip the 3 s countdown before snapshotting.
         #[arg(long)]
         no_wait: bool,
+        /// dry-run (default), background, drive or guide.
+        #[arg(long, default_value = "dry-run")]
+        mode: Mode,
+        /// Answer yes to a confirmation prompt (for scripted tests).
+        #[arg(long)]
+        yes: bool,
     },
     /// Capture one screen frame, print timings and optionally save it as JPEG.
     Capture {
@@ -187,7 +194,15 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             line,
             hwnd,
             no_wait,
-        }) => act(&line, hwnd, no_wait),
+            mode,
+            yes,
+        }) => act::act(&act::ActArgs {
+            line: &line,
+            hwnd,
+            no_wait,
+            mode,
+            yes,
+        }),
         Some(Command::Capture {
             out,
             window,
@@ -251,65 +266,6 @@ fn capture(
         stats.grab_ms, stats.prepare_ms, stats.encode_ms, stats.total_ms, first_frame_ms
     );
     Ok(())
-}
-
-fn resolve_act(line: &str) -> anyhow::Result<(ElRef, ElementAction)> {
-    let action = match jarvis_ir::parse_line(1, line) {
-        Ok(Some(action)) => action,
-        Ok(None) => {
-            return Err(UsageError(
-                "the action line is empty or a comment; nothing to do".to_owned(),
-            )
-            .into());
-        }
-        Err(err) => return Err(UsageError(err.to_string()).into()),
-    };
-    ElementAction::from_ir(&action).ok_or_else(|| {
-        UsageError(format!(
-            "`{line}` is not an element action; `jarvis act` supports invoke, set, focus, toggle, expand, collapse, select and `scroll eN dx dy`"
-        ))
-        .into()
-    })
-}
-
-fn act(line: &str, hwnd: Option<isize>, no_wait: bool) -> anyhow::Result<()> {
-    let (el, element_action) = resolve_act(line)?;
-    if !no_wait {
-        countdown(3);
-    }
-    let uia = Uia::spawn()?;
-    let target = hwnd.map_or(SnapshotTarget::Foreground, SnapshotTarget::Window);
-    let started = Instant::now();
-    let tree = uia.snapshot(target, &SnapshotOptions::default())?;
-    eprintln!(
-        "snapshot: {:.1} ms ({} nodes)",
-        started.elapsed().as_secs_f64() * 1000.0,
-        tree.nodes.len()
-    );
-    if !tree.nodes.iter().any(|node| node.el == el) {
-        anyhow::bail!(
-            "element {el} is not in the current observation ({} nodes); run `jarvis uia dump` to see the current numbering",
-            tree.nodes.len()
-        );
-    }
-    let name = element_action.name();
-    match uia.act(el, element_action) {
-        Ok(ActOutcome::Ok) => {
-            println!("ok: {name} {el}");
-            Ok(())
-        }
-        Ok(ActOutcome::Stale(reason)) => {
-            anyhow::bail!("stale: {el} {reason}; re-observe before acting")
-        }
-        Ok(ActOutcome::Unsupported) => {
-            anyhow::bail!("unsupported: {el} has no UI Automation pattern for `{name}`")
-        }
-        Err(UiaError::UnknownElement(el)) => {
-            anyhow::bail!("element {el} is not in the current observation")
-        }
-        Err(UiaError::PasswordField(el)) => anyhow::bail!("refusing to set password field {el}"),
-        Err(err) => Err(err.into()),
-    }
 }
 
 fn guard_test() -> anyhow::Result<()> {
@@ -478,46 +434,10 @@ mod tests {
     }
 
     #[test]
-    fn resolves_element_action_lines() {
-        let (el, action) = resolve_act(r#"set e4 "deneme""#).unwrap();
-        assert_eq!(el, ElRef::new(4).unwrap());
-        assert_eq!(
-            action,
-            ElementAction::Set {
-                text: "deneme".to_owned()
-            }
-        );
-        let (el, action) = resolve_act("scroll e7 0 -3").unwrap();
-        assert_eq!(el, ElRef::new(7).unwrap());
-        assert_eq!(action, ElementAction::Scroll { dx: 0, dy: -3 });
-        let (el, action) = resolve_act("invoke e25").unwrap();
-        assert_eq!(el, ElRef::new(25).unwrap());
-        assert_eq!(action, ElementAction::Invoke);
-    }
-
-    #[test]
     fn capture_target_prefers_hwnd_then_window_then_monitor() {
         assert_eq!(capture_target(false, None), CaptureTarget::PrimaryMonitor);
         assert_eq!(capture_target(true, None), CaptureTarget::ForegroundWindow);
         assert_eq!(capture_target(false, Some(42)), CaptureTarget::Window(42));
         assert_eq!(capture_target(true, Some(42)), CaptureTarget::Window(42));
-    }
-
-    #[test]
-    fn rejects_non_element_and_malformed_lines_as_usage_errors() {
-        for line in [
-            "click 1 2",
-            "keys enter",
-            "",
-            "# note",
-            "invoke e0",
-            "clik e1",
-        ] {
-            let err = resolve_act(line).expect_err(line);
-            assert!(
-                err.downcast_ref::<UsageError>().is_some(),
-                "{line}: {err:#}"
-            );
-        }
     }
 }

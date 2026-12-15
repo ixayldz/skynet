@@ -5,12 +5,18 @@
 //! [`JARVIS_SIGNATURE`] so the guard's low-level hooks can classify it as ours
 //! (`docs/05-WINDOWS-PLATFORM.md` §3–§4).
 
+mod background;
 mod error;
 mod inject;
+mod integrity;
 mod keymap;
 mod mapping;
+mod open;
 
+pub use background::{is_classic_class, make_lparam, post_click, post_text, text_units};
 pub use error::InputError;
 pub use inject::{AbortCheck, Injector};
+pub use integrity::window_is_elevated;
 pub use jarvis_core::JARVIS_SIGNATURE;
 pub use mapping::{VirtualScreen, frame_to_screen};
+pub use open::open;

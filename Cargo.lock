@@ -1502,6 +1502,8 @@ dependencies = [
  "jarvis-guard",
  "jarvis-input",
  "jarvis-ir",
+ "jarvis-runtime",
+ "jarvis-safety",
  "jarvis-uia",
  "serde_json",
  "tokio",
@@ -1579,6 +1581,15 @@ version = "0.1.0"
 [[package]]
 name = "jarvis-runtime"
 version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "jarvis-core",
+ "jarvis-input",
+ "jarvis-safety",
+ "jarvis-uia",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "jarvis-safety"

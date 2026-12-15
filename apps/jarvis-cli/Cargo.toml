@@ -16,10 +16,12 @@ jarvis-capture = { path = "../../crates/jarvis-capture" }
 jarvis-core = { path = "../../crates/jarvis-core" }
 jarvis-guard = { path = "../../crates/jarvis-guard" }
 jarvis-input = { path = "../../crates/jarvis-input" }
+jarvis-runtime = { path = "../../crates/jarvis-runtime" }
+jarvis-safety = { path = "../../crates/jarvis-safety" }
 jarvis-ir = { path = "../../crates/jarvis-ir" }
 jarvis-uia = { path = "../../crates/jarvis-uia" }
 serde_json.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 windows = { workspace = true, features = [
     "Wdk_System_SystemServices",
     "Win32_Foundation",

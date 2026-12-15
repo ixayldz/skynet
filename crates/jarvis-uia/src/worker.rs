@@ -69,6 +69,10 @@ pub(crate) enum Request {
         action: ElementAction,
         reply: oneshot::Sender<Result<ActOutcome, UiaError>>,
     },
+    Node {
+        el: ElRef,
+        reply: oneshot::Sender<Option<UiNode>>,
+    },
 }
 
 /// Entry point of the UIA thread: sets up COM, the automation client and the
@@ -106,6 +110,10 @@ pub(crate) fn run(mut rx: mpsc::Receiver<Request>, ready: SyncSender<Result<(), 
             Request::Act { el, action, reply } => {
                 let result = state.act(el, &action);
                 let _ = reply.send(result);
+            }
+            Request::Node { el, reply } => {
+                let node = state.retained.get(&el).map(|r| r.node.clone());
+                let _ = reply.send(node);
             }
         }
     }
