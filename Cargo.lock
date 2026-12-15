@@ -304,9 +304,11 @@ dependencies = [
  "anyhow",
  "clap",
  "jarvis-core",
+ "jarvis-guard",
  "jarvis-input",
  "jarvis-uia",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -335,6 +337,12 @@ version = "0.1.0"
 [[package]]
 name = "jarvis-guard"
 version = "0.1.0"
+dependencies = [
+ "jarvis-core",
+ "tokio",
+ "tracing",
+ "windows",
+]
 
 [[package]]
 name = "jarvis-input"

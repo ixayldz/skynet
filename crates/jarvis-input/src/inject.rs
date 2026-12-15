@@ -8,6 +8,7 @@ use std::mem::size_of;
 use std::thread::sleep;
 use std::time::Duration;
 
+use jarvis_core::JARVIS_SIGNATURE;
 use jarvis_core::ir::{Key, MouseButton, Point};
 use windows::Win32::Foundation::GetLastError;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -23,9 +24,6 @@ use windows::Win32::UI::WindowsAndMessaging::WHEEL_DELTA;
 use crate::error::InputError;
 use crate::keymap::virtual_key;
 use crate::mapping::VirtualScreen;
-
-/// Marker written to `dwExtraInfo` of every event Jarvis injects.
-pub const JARVIS_SIGNATURE: usize = 0x4A41_5256;
 
 /// Maximum number of `INPUT` structures submitted in one `SendInput` call.
 const MAX_BATCH: usize = 64;

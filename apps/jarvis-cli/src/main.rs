@@ -1,14 +1,18 @@
 //! `jarvis` command-line interface.
 
+use std::fmt;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
-use jarvis_core::ir::{Key, ObsId, Point};
+use jarvis_core::config::PointerTolerance;
+use jarvis_core::ir::{Key, MouseButton, ObsId, Point};
 use jarvis_core::mode::Mode;
 use jarvis_core::obs::{RenderOptions, render_observation};
+use jarvis_guard::Guard;
 use jarvis_input::{Injector, InputError};
 use jarvis_uia::{SnapshotOptions, SnapshotTarget, Uia, UiaError};
+use tokio::sync::broadcast;
 
 /// Jarvis: a fast, model-agnostic voice + screen agent for Windows.
 #[derive(Debug, Parser)]
@@ -30,7 +34,24 @@ enum Command {
         #[command(subcommand)]
         command: InputCommand,
     },
+    /// Low-level input hook diagnostics.
+    Guard {
+        #[command(subcommand)]
+        command: GuardCommand,
+    },
 }
+
+/// An environment problem (exit code 3) that is not a specific platform error.
+#[derive(Debug)]
+struct EnvironmentError(String);
+
+impl fmt::Display for EnvironmentError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for EnvironmentError {}
 
 #[derive(Debug, Subcommand)]
 enum UiaCommand {
@@ -66,6 +87,12 @@ enum InputCommand {
     },
 }
 
+#[derive(Debug, Subcommand)]
+enum GuardCommand {
+    /// Print live low-level hook events; Esc twice within 1 s prints KILL.
+    Test,
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(cli) {
@@ -73,7 +100,8 @@ fn main() -> ExitCode {
         Err(err) => {
             eprintln!("error: {err:#}");
             let environment_error = err.downcast_ref::<UiaError>().is_some()
-                || err.downcast_ref::<InputError>().is_some();
+                || err.downcast_ref::<InputError>().is_some()
+                || err.downcast_ref::<EnvironmentError>().is_some();
             if environment_error {
                 ExitCode::from(3)
             } else {
@@ -93,8 +121,31 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             InputCommand::Keys { chord } => input_keys(&chord),
             InputCommand::Click { x, y } => input_click(x, y),
         },
+        Some(Command::Guard {
+            command: GuardCommand::Test,
+        }) => guard_test(),
         None => Ok(()),
     }
+}
+
+fn guard_test() -> anyhow::Result<()> {
+    let guard = Guard::start(PointerTolerance::Normal);
+    let status = guard.status().clone();
+    if !status.is_healthy() {
+        return Err(EnvironmentError(format!("guard hooks failed to install: {status}")).into());
+    }
+    let mut events = guard.subscribe();
+    println!("guard {status}; Esc twice within 1 s triggers KILL (Ctrl+C to stop)");
+    loop {
+        match events.blocking_recv() {
+            Ok(event) => println!("{event}"),
+            Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                eprintln!("warning: {skipped} guard events were dropped");
+            }
+            Err(broadcast::error::RecvError::Closed) => break,
+        }
+    }
+    Ok(())
 }
 
 fn input_type(text: &str) -> anyhow::Result<()> {
@@ -118,7 +169,7 @@ fn input_keys(chord: &str) -> anyhow::Result<()> {
 fn input_click(x: i32, y: i32) -> anyhow::Result<()> {
     countdown(3);
     let mut injector = Injector::new();
-    injector.click(Point::new(x, y), jarvis_core::ir::MouseButton::Left, 1)?;
+    injector.click(Point::new(x, y), MouseButton::Left, 1)?;
     eprintln!("clicked ({x}, {y})");
     Ok(())
 }

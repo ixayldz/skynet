@@ -11,5 +11,6 @@ mod keymap;
 mod mapping;
 
 pub use error::InputError;
-pub use inject::{Injector, JARVIS_SIGNATURE};
+pub use inject::Injector;
+pub use jarvis_core::JARVIS_SIGNATURE;
 pub use mapping::{VirtualScreen, frame_to_screen};

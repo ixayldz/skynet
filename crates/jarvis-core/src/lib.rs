@@ -20,3 +20,7 @@ pub mod fakes;
 
 pub use error::CoreError;
 pub use mode::Mode;
+
+/// Marker written to `dwExtraInfo` of every event Jarvis injects, so the low-level
+/// hooks can tell Jarvis input from real user input (`docs/05-WINDOWS-PLATFORM.md` §3–§4).
+pub const JARVIS_SIGNATURE: usize = 0x4A41_5256;
