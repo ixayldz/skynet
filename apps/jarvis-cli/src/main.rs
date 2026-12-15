@@ -1,10 +1,12 @@
 //! `jarvis` command-line interface.
 
 use std::fmt;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
+use jarvis_capture::{CaptureError, CaptureOptions, CaptureTarget, capture_once};
 use jarvis_core::config::PointerTolerance;
 use jarvis_core::ir::{ElRef, Key, MouseButton, ObsId, Point};
 use jarvis_core::mode::Mode;
@@ -47,6 +49,21 @@ enum Command {
         #[arg(long, value_parser = parse_hwnd)]
         hwnd: Option<isize>,
         /// Skip the 3 s countdown before snapshotting.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// Capture one screen frame, print timings and optionally save it as JPEG.
+    Capture {
+        /// Write the captured frame as JPEG to this path.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Capture the foreground window instead of the primary monitor.
+        #[arg(long)]
+        window: bool,
+        /// Window handle to capture instead of the primary monitor (decimal or 0x hex).
+        #[arg(long, value_parser = parse_hwnd, conflicts_with = "window")]
+        hwnd: Option<isize>,
+        /// Skip the 3 s countdown before capturing.
         #[arg(long)]
         no_wait: bool,
     },
@@ -118,6 +135,11 @@ enum GuardCommand {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    // All coordinates are physical pixels (`docs/05-WINDOWS-PLATFORM.md` §0); without this,
+    // UIA bounds, input coordinates and captured frames disagree on scaled displays.
+    if let Err(err) = jarvis_capture::enable_per_monitor_dpi_awareness() {
+        eprintln!("warning: {err}");
+    }
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
@@ -126,6 +148,7 @@ fn main() -> ExitCode {
                 2
             } else if err.downcast_ref::<UiaError>().is_some()
                 || err.downcast_ref::<InputError>().is_some()
+                || err.downcast_ref::<CaptureError>().is_some()
                 || err.downcast_ref::<EnvironmentError>().is_some()
             {
                 3
@@ -155,8 +178,68 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             hwnd,
             no_wait,
         }) => act(&line, hwnd, no_wait),
+        Some(Command::Capture {
+            out,
+            window,
+            hwnd,
+            no_wait,
+        }) => capture(out, window, hwnd, no_wait),
         None => Ok(()),
     }
+}
+
+/// Chooses what `jarvis capture` captures: `--hwnd`, then `--window`, else the primary
+/// monitor.
+fn capture_target(window: bool, hwnd: Option<isize>) -> CaptureTarget {
+    match hwnd {
+        Some(hwnd) => CaptureTarget::Window(hwnd),
+        None if window => CaptureTarget::ForegroundWindow,
+        None => CaptureTarget::PrimaryMonitor,
+    }
+}
+
+fn capture(
+    out: Option<PathBuf>,
+    window: bool,
+    hwnd: Option<isize>,
+    no_wait: bool,
+) -> anyhow::Result<()> {
+    if !no_wait {
+        countdown(3);
+    }
+    let target = capture_target(window, hwnd);
+    let started = Instant::now();
+    let captured = capture_once(target, CaptureOptions::default(), Duration::from_secs(5))?;
+    let first_frame_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let frame = &captured.frame;
+    let stats = captured.stats;
+    if let Some(path) = &out {
+        std::fs::write(path, &frame.jpeg)?;
+        println!(
+            "ok: wrote {} ({}x{} from {}x{}, {} bytes, jpeg quality {})",
+            path.display(),
+            frame.width,
+            frame.height,
+            stats.source_width,
+            stats.source_height,
+            frame.jpeg.len(),
+            CaptureOptions::default().jpeg_quality
+        );
+    } else {
+        println!(
+            "ok: captured {}x{} from {}x{} ({} bytes, not saved)",
+            frame.width,
+            frame.height,
+            stats.source_width,
+            stats.source_height,
+            frame.jpeg.len()
+        );
+    }
+    println!(
+        "timing: grab {:.2} ms, prepare {:.2} ms, encode {:.2} ms, total {:.2} ms (session startup + first frame {:.1} ms)",
+        stats.grab_ms, stats.prepare_ms, stats.encode_ms, stats.total_ms, first_frame_ms
+    );
+    Ok(())
 }
 
 fn resolve_act(line: &str) -> anyhow::Result<(ElRef, ElementAction)> {
@@ -397,6 +480,14 @@ mod tests {
         let (el, action) = resolve_act("invoke e25").unwrap();
         assert_eq!(el, ElRef::new(25).unwrap());
         assert_eq!(action, ElementAction::Invoke);
+    }
+
+    #[test]
+    fn capture_target_prefers_hwnd_then_window_then_monitor() {
+        assert_eq!(capture_target(false, None), CaptureTarget::PrimaryMonitor);
+        assert_eq!(capture_target(true, None), CaptureTarget::ForegroundWindow);
+        assert_eq!(capture_target(false, Some(42)), CaptureTarget::Window(42));
+        assert_eq!(capture_target(true, Some(42)), CaptureTarget::Window(42));
     }
 
     #[test]

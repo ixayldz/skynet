@@ -39,3 +39,13 @@ Open. MIT (simplest, same as Freefall) vs Apache-2.0 (patent grant). Decide befo
 ## ADR-9 — Product name
 Open. "Jarvis" is the working name. It is a well-known fictional character name owned by a large media company and
 used by other products; check trademarks before a public launch.
+
+## ADR-10 — `jpeg-encoder` as the JPEG encoder (T0.8)
+Accepted. `docs/12-CODING-STANDARDS.md` lists `image` (jpeg/png) and optional `turbojpeg`. Measured at 1280×720 on
+this machine (release): `image` 0.25.10 encoder ≈40 ms on a real 1080p desktop frame and ≈100 ms on synthetic noise;
+`jpeg-encoder` 0.7.1 with the `simd` feature ≈10 ms and ≈20 ms respectively. `turbojpeg` 1.6.0 builds libjpeg-turbo
+through CMake/NASM, neither of which is available in this toolchain, so it was not chosen. Decision: add
+`jpeg-encoder = { version = "0.7.1", features = ["simd"] }` to `jarvis-capture` (and the workspace dependency list);
+`image` stays as a dev-dependency only, used by capture tests to decode and verify the produced JPEG. Consequences:
+one extra pure-Rust dependency; quality <90 defaults to 4:2:0; revisit turbojpeg in the Phase 4 latency pass if a CMake
+toolchain is available.
