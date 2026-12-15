@@ -1,1 +1,19 @@
-//! Core types for Jarvis: Action IR, observations, traits, config, errors, clocks and the event bus. No Win32.
+//! Core types for Jarvis: Action IR, observations, traits, config, errors, clocks and the event bus.
+//!
+//! This crate is pure Rust and contains no Win32 code; platform crates depend on it.
+
+#![warn(clippy::pedantic)]
+
+pub mod clock;
+pub mod error;
+pub mod ir;
+pub mod mode;
+pub mod obs;
+pub mod redact;
+pub mod traits;
+
+#[cfg(feature = "fakes")]
+pub mod fakes;
+
+pub use error::CoreError;
+pub use mode::Mode;

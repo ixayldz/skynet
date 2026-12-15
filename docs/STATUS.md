@@ -3,7 +3,7 @@
 The coding agent updates this file after **every** task. Legend: `[ ]` todo · `[~]` in progress ·
 `[x]` done · `[m]` needs manual check (steps written below) · `[!]` blocked (reason below).
 
-**Current phase:** 0 · **Next task:** T0.2
+**Current phase:** 0 · **Next task:** T0.3
 
 ## Environment
 - Rust: rustc 1.100.1, cargo 1.100.1, rustup 1.29.3, toolchain stable-x86_64-pc-windows-msvc
@@ -15,7 +15,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 ## Phase 0 — Foundation
 - [x] T0.0 Environment check (human)
 - [x] T0.1 Workspace scaffold + CI
-- [ ] T0.2 Core types
+- [x] T0.2 Core types
 - [ ] T0.3 Config + paths + logging
 - [ ] T0.4 UIA snapshot
 - [ ] T0.5 Input injection
@@ -86,6 +86,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 <!-- One line per finished task: T0.1 — what was done, deviations, follow-ups. -->
 - T0.0 — Toolchain verified 2026-12-15: a test binary using `windows` 0.101 (GetForegroundWindow, COM init, CUIAutomation8 → ElementFromHandle → CurrentName) built and ran correctly.
 - T0.1 — 15 empty crates under `crates/` + `apps/jarvis-cli` (`jarvis --version` → `jarvis 0.1.0`); `rust-toolchain.toml`, `rustfmt.toml`, `clippy.toml`, `.gitignore`, CI workflow on `windows-latest`; `git init -b main`.
+- T0.2 — `jarvis-core`: `ir` (all 31 `Action` ops, `ElRef`, `Key`, `Target`, `WaitCond`, `ActionEnvelope`, `ActionSource`, `ActionOutcome`), `obs` (`UiTree`, `UiNode`, `Pattern`, `Frame`, `FrameGeometry`, `Observation`), `mode`, `error` (`CoreError`), `redact`, `clock` (`Clock`, `SystemClock`, `ManualClock`, `SessionClock`), `traits` (`Perceiver`, `Actuator`, `Overlay`, `ModelAdapter` stub + `ObserveRequest`/`ExecContext`/`OverlayCmd`/`UiChange`), `fakes` behind feature `fakes`. Timestamps (`received_at`, `captured_at`, `created_at`, `at`) are skipped by serde and ignored in `PartialEq`. `serde_json` is not a regular dep of `jarvis-core` (only dev).
 
 ## Manual checks pending
 <!-- For [m] tasks: exact steps a human should perform and the expected result. -->
