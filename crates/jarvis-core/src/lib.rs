@@ -5,10 +5,13 @@
 #![warn(clippy::pedantic)]
 
 pub mod clock;
+pub mod config;
 pub mod error;
 pub mod ir;
+pub mod logging;
 pub mod mode;
 pub mod obs;
+pub mod paths;
 pub mod redact;
 pub mod traits;
 

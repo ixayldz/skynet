@@ -3,7 +3,7 @@
 The coding agent updates this file after **every** task. Legend: `[ ]` todo · `[~]` in progress ·
 `[x]` done · `[m]` needs manual check (steps written below) · `[!]` blocked (reason below).
 
-**Current phase:** 0 · **Next task:** T0.3
+**Current phase:** 0 · **Next task:** T0.4
 
 ## Environment
 - Rust: rustc 1.100.1, cargo 1.100.1, rustup 1.29.3, toolchain stable-x86_64-pc-windows-msvc
@@ -16,7 +16,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [x] T0.0 Environment check (human)
 - [x] T0.1 Workspace scaffold + CI
 - [x] T0.2 Core types
-- [ ] T0.3 Config + paths + logging
+- [x] T0.3 Config + paths + logging
 - [ ] T0.4 UIA snapshot
 - [ ] T0.5 Input injection
 - [ ] T0.6 Guard: hooks + kill switch
@@ -88,6 +88,8 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - T0.1 — 15 empty crates under `crates/` + `apps/jarvis-cli` (`jarvis --version` → `jarvis 0.1.0`); `rust-toolchain.toml`, `rustfmt.toml`, `clippy.toml`, `.gitignore`, CI workflow on `windows-latest`; `git init -b main`.
 - T0.2 — `jarvis-core`: `ir` (all 31 `Action` ops, `ElRef`, `Key`, `Target`, `WaitCond`, `ActionEnvelope`, `ActionSource`, `ActionOutcome`), `obs` (`UiTree`, `UiNode`, `Pattern`, `Frame`, `FrameGeometry`, `Observation`), `mode`, `error` (`CoreError`), `redact`, `clock` (`Clock`, `SystemClock`, `ManualClock`, `SessionClock`), `traits` (`Perceiver`, `Actuator`, `Overlay`, `ModelAdapter` stub + `ObserveRequest`/`ExecContext`/`OverlayCmd`/`UiChange`), `fakes` behind feature `fakes`. Timestamps (`received_at`, `captured_at`, `created_at`, `at`) are skipped by serde and ignored in `PartialEq`. `serde_json` is not a regular dep of `jarvis-core` (only dev).
 
+- T0.3 — `jarvis-core`: `config` (typed `Config` with every `jarvis.toml` key and defaults, TOML loading via `figment::providers::Toml`, `JARVIS_<SECTION>_<KEY>` env overrides, validation collecting all errors as `ConfigError::Invalid`), `paths` (`Paths`, `JARVIS_HOME` override, `directories` crate), `logging` (`init_logging` with stderr + daily-rotated file layer keeping 7 files, `parse_level`, `LoggingGuard`). Env overrides are applied with an explicit key→env-name map instead of figment's `Env` provider because keys contain underscores (`JARVIS_PERCEPTION_PRIVATE_MODE`) and single-underscore splitting cannot tell section from key. `directories` 6 `ProjectDirs::config_dir()/data_local_dir()` append `config`/`data` on Windows, so `Paths` combines `BaseDirs` with `ProjectDirs::from("", "", "Jarvis").project_path()` to match the `%APPDATA%\Jarvis` / `%LOCALAPPDATA%\Jarvis` table.
+
 ## Manual checks pending
 <!-- For [m] tasks: exact steps a human should perform and the expected result. -->
 
@@ -95,3 +97,4 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 <!-- Problems found in the specs, with the default you chose. -->
 - `windows` 0.101: `BSTR` does not implement `Display`/`ToString`. Convert with `String::from_utf16_lossy(&bstr)` (BSTR derefs to `[u16]`).
 - T0.1: `[workspace.dependencies]` starts with only `anyhow` and `clap` (needed now) because Cargo warns on unused workspace dependencies; more approved deps are added to the table by the tasks that use them. `apps/jarvis-desktop` and `apps/fixture-app` are added as workspace members by T3.4 and T0.10.
+- T0.3: `figment` 0.10.19 needs its implicit `toml` feature enabled (`features = ["toml"]`) for the `Toml` provider; `logging.level` accepts `warning` as an alias but normalises it to `warn`. Config validation rejects unknown keys and invalid cross-field ordering (`settle` min ≤ quiet ≤ max, `task_timeout_s` ≥ `turn_timeout_s`). `models.overrides` values are parsed into `OverrideValue` (bool/int/float/string) because the capability registry lands in T1.6.
