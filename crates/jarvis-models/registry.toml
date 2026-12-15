@@ -36,7 +36,7 @@ vision = "probe"
 match = "deepseek:*"
 tool_mode = "act_tool"
 prompt_cache = "auto"          # DeepSeek caches stable prefixes on disk automatically
-vision = false                 # text models; Jarvis sends the UI tree only
+vision = "probe"               # image_url parts are accepted per the API reference; probed on first use
 
 [[model]]
 match = "zai:*"
