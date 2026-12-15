@@ -49,6 +49,30 @@ static LONG_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[A-Za-z0-9+/_-]{40,}={0,2}").unwrap_or_else(|_| unreachable!("static regex"))
 });
 
+/// Returns every key-like substring of `input` (same patterns as [`redact`]), in order.
+///
+/// Used by the safety gate to remember secrets shown on screen so they cannot be typed
+/// into another field (`docs/06-SAFETY.md` §2).
+#[must_use]
+pub fn find_secrets(input: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for re in [
+        &*PREFIXED_KEY,
+        &*GOOGLE_KEY,
+        &*GOOGLE_OAUTH,
+        &*GITHUB_TOKEN,
+        &*LONG_TOKEN,
+    ] {
+        for m in re.find_iter(input) {
+            let text = m.as_str().to_owned();
+            if !found.iter().any(|known: &String| known.contains(&text)) {
+                found.push(text);
+            }
+        }
+    }
+    found
+}
+
 /// Returns `input` with key-like strings replaced by `[REDACTED]`.
 ///
 /// Idempotent: `redact(&redact(s)) == redact(s)`.
@@ -176,6 +200,21 @@ mod tests {
             &["remote: ", " rejected"],
             &["ghp_1234567890"],
         );
+    }
+
+    #[test]
+    fn finds_secrets_without_duplicates() {
+        let text =
+            "key sk-proj-AbCdEf1234567890GhIjKl and AIzaSyD-1234567890abcdefghijklmnopqrstuv";
+        let found = find_secrets(text);
+        assert_eq!(
+            found,
+            vec![
+                "sk-proj-AbCdEf1234567890GhIjKl".to_owned(),
+                "AIzaSyD-1234567890abcdefghijklmnopqrstuv".to_owned()
+            ]
+        );
+        assert_eq!(find_secrets("nothing secret here"), Vec::<String>::new());
     }
 
     #[test]

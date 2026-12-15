@@ -1583,6 +1583,19 @@ version = "0.1.0"
 [[package]]
 name = "jarvis-safety"
 version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "jarvis-core",
+ "jarvis-ir",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+]
 
 [[package]]
 name = "jarvis-uia"

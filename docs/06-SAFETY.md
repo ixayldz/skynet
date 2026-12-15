@@ -7,7 +7,10 @@ Crate: `jarvis-safety` (pure Rust, no Win32). Every `ActionEnvelope` from every 
 ```rust
 pub struct GatedAction { inner: ActionEnvelope, verdict: Verdict, _seal: private::Seal }
 pub enum VerdictKind { Allow, Confirm, Deny }
-pub struct Verdict { pub kind: VerdictKind, pub reason: String, pub rule_id: Option<String>, pub risk: Option<f32> }
+pub struct Verdict { pub kind: VerdictKind, pub reason: String, pub rule_id: Option<String>, pub risk: Option<f32>,
+                    pub stop_task: bool }   // stop_task: kill switch / runaway → the whole task stops
+// GatedAction::approve(self) turns a Confirm into Allow after the user said yes (Deny can never be approved).
+// Rule ids: `hard:*` (compiled in), `context:*`, `mode:guide`, `risk:score`, or the policy rule id.
 ```
 
 ## 1. Evaluation order
