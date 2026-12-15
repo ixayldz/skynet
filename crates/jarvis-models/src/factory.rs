@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use jarvis_core::model::{ModelAdapter, ModelError, ModelId};
 
+use crate::anthropic::AnthropicMessages;
 use crate::catalog::{AdapterKind, Catalog, Vendor};
 use crate::fake::FakeAdapter;
 use crate::openai_compat::OpenAiCompatible;
@@ -92,7 +93,13 @@ pub fn create_adapter(
             &provider.model,
             key,
         )?)),
-        AdapterKind::Anthropic => Err(not_yet("Anthropic Messages", "T1.8")),
+        AdapterKind::Anthropic => Ok(Arc::new(AnthropicMessages::new(
+            ModelId(id),
+            caps,
+            &base_url,
+            &provider.model,
+            key.unwrap_or_default(),
+        )?)),
         AdapterKind::Gemini => Err(not_yet("Gemini", "T1.9")),
         AdapterKind::OpenaiResponses => Err(not_yet("OpenAI Responses", "T1.10")),
     }
@@ -141,8 +148,13 @@ mod tests {
         assert!(
             matches!(make("nope:x", None), Err(ModelError::Other(m)) if m.contains("unknown vendor"))
         );
+        assert!(make("anthropic:claude-sonnet-5-5", Some("k")).is_ok());
+        assert_eq!(
+            make("anthropic:claude-sonnet-5-5", None).err(),
+            Some(ModelError::Auth)
+        );
         assert!(
-            matches!(make("anthropic:claude-sonnet-5-5", Some("k")), Err(ModelError::Other(m)) if m.contains("T1.8"))
+            matches!(make("gemini:x", Some("k")), Err(ModelError::Other(m)) if m.contains("T1.9"))
         );
     }
 

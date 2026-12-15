@@ -5,11 +5,10 @@
 //! the last chunk, `finish_reason` may also be `insufficient_system_resource`/`aborted`,
 //! thinking mode adds `reasoning_content` deltas (ignored) and is turned off for speed.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use futures::{Stream, StreamExt};
 use jarvis_core::model::{
     Block, Capabilities, ChatRequest, EventStream, ModelAdapter, ModelError, ModelId, Role,
     StopReason, StreamEvent, ToolMode,
@@ -19,16 +18,10 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::b64;
-use crate::sse::SseDecoder;
-
-/// Connect timeout (§5).
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-/// Default time to the first streamed event (§5).
-pub const FIRST_TOKEN_TIMEOUT: Duration = Duration::from_secs(20);
-/// Total time per turn (§5).
-pub const TURN_TIMEOUT: Duration = Duration::from_secs(120);
-/// Longest wait before the single retry.
-const MAX_RETRY_WAIT: Duration = Duration::from_secs(10);
+use crate::transport::{
+    FIRST_TOKEN_TIMEOUT, SseParser, http_client, http_error, network_error, send_with_retry,
+    turn_stream,
+};
 
 /// JSON schema of the single `act` tool (`docs/03-ACTION-IR.md` §4).
 #[must_use]
@@ -150,18 +143,6 @@ impl OpenAiCompatible {
         body
     }
 
-    async fn send_cancellable(
-        &self,
-        body: &Value,
-        cancel: &CancellationToken,
-    ) -> Result<reqwest::Response, ModelError> {
-        tokio::select! {
-            biased;
-            () = cancel.cancelled() => Err(ModelError::Cancelled),
-            result = self.send(body) => result,
-        }
-    }
-
     async fn send(&self, body: &Value) -> Result<reqwest::Response, ModelError> {
         let mut request = self
             .client
@@ -176,55 +157,6 @@ impl OpenAiCompatible {
             return Ok(response);
         }
         Err(http_error(response).await)
-    }
-}
-
-fn http_client() -> Result<reqwest::Client, ModelError> {
-    reqwest::Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .pool_idle_timeout(Duration::from_secs(90))
-        .build()
-        .map_err(|err| ModelError::other(&format!("cannot build HTTP client: {err}")))
-}
-
-fn network_error(err: &reqwest::Error) -> ModelError {
-    if err.is_timeout() {
-        ModelError::Timeout
-    } else {
-        ModelError::network(&err.to_string())
-    }
-}
-
-async fn http_error(response: reqwest::Response) -> ModelError {
-    let status = response.status().as_u16();
-    let retry_after = response
-        .headers()
-        .get("retry-after")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .map(Duration::from_secs);
-    let body = response.text().await.unwrap_or_default();
-    let excerpt: String = body.chars().take(300).collect();
-    status_error(status, retry_after, &excerpt)
-}
-
-/// Maps an HTTP status (and body excerpt) to a [`ModelError`].
-#[must_use]
-pub fn status_error(status: u16, retry_after: Option<Duration>, body: &str) -> ModelError {
-    let lower = body.to_lowercase();
-    match status {
-        401 | 403 => ModelError::Auth,
-        402 => ModelError::other("the account has no balance left (HTTP 402)"),
-        429 => ModelError::RateLimited { retry_after },
-        500 | 502 | 503 | 504 | 529 => ModelError::Overloaded,
-        413 => ModelError::ContextTooLong,
-        400 | 422
-            if lower.contains("context")
-                && (lower.contains("length") || lower.contains("too long")) =>
-        {
-            ModelError::ContextTooLong
-        }
-        _ => ModelError::bad_request(&format!("HTTP {status}: {body}")),
     }
 }
 
@@ -446,82 +378,17 @@ impl ChunkParser {
     }
 }
 
-/// State of one streamed turn.
-struct TurnStream<S> {
-    bytes: S,
-    decoder: SseDecoder,
-    parser: ChunkParser,
-    pending: VecDeque<StreamEvent>,
-    cancel: CancellationToken,
-    first_deadline: Option<Instant>,
-    turn_deadline: Instant,
-    finished: bool,
-}
+impl SseParser for ChunkParser {
+    fn push(&mut self, data: &str) -> Vec<StreamEvent> {
+        ChunkParser::push(self, data)
+    }
 
-impl<S> TurnStream<S>
-where
-    S: Stream<Item = Result<bytes::Bytes, reqwest::Error>> + Unpin + Send,
-{
-    async fn next_event(&mut self) -> Option<StreamEvent> {
-        loop {
-            // Cancellation wins over everything already received (kill switch, barge-in).
-            if !self.finished && self.cancel.is_cancelled() {
-                self.finished = true;
-                self.pending.clear();
-                return Some(StreamEvent::Error(ModelError::Cancelled));
-            }
-            if let Some(event) = self.pending.pop_front() {
-                if matches!(event, StreamEvent::Done { .. } | StreamEvent::Error(_)) {
-                    self.finished = true;
-                }
-                return Some(event);
-            }
-            if self.finished {
-                return None;
-            }
-            let deadline = self
-                .first_deadline
-                .unwrap_or(self.turn_deadline)
-                .min(self.turn_deadline);
-            let next = tokio::select! {
-                biased;
-                () = self.cancel.cancelled() => {
-                    self.finished = true;
-                    return Some(StreamEvent::Error(ModelError::Cancelled));
-                }
-                () = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
-                    self.finished = true;
-                    return Some(StreamEvent::Error(ModelError::Timeout));
-                }
-                next = self.bytes.next() => next,
-            };
-            match next {
-                Some(Ok(bytes)) => {
-                    for data in self.decoder.push(&bytes) {
-                        let events = self.parser.push(&data);
-                        if !events.is_empty() {
-                            self.first_deadline = None;
-                        }
-                        self.pending.extend(events);
-                    }
-                }
-                Some(Err(err)) => {
-                    self.pending
-                        .push_back(StreamEvent::Error(network_error(&err)));
-                }
-                None => {
-                    if let Some(data) = self.decoder.finish() {
-                        self.pending.extend(self.parser.push(&data));
-                    }
-                    if !self.parser.is_done() {
-                        self.pending.extend(self.parser.finish());
-                    }
-                    if self.pending.is_empty() {
-                        self.finished = true;
-                    }
-                }
-            }
-        }
+    fn is_done(&self) -> bool {
+        ChunkParser::is_done(self)
+    }
+
+    fn finish(&mut self) -> Vec<StreamEvent> {
+        ChunkParser::finish(self)
     }
 }
 
@@ -542,40 +409,14 @@ impl ModelAdapter for OpenAiCompatible {
     ) -> Result<EventStream, ModelError> {
         let body = self.build_body(&req);
         let started = Instant::now();
-        // Retry once before anything streamed (no action can have been dispatched yet).
-        let response = match self.send_cancellable(&body, &cancel).await {
-            Ok(response) => response,
-            Err(err) if err.is_retryable() => {
-                let wait = match &err {
-                    ModelError::RateLimited {
-                        retry_after: Some(d),
-                    } => (*d).min(MAX_RETRY_WAIT),
-                    _ => Duration::from_secs(1),
-                };
-                tracing::debug!(%err, ?wait, "retrying the model request once");
-                tokio::select! {
-                    () = cancel.cancelled() => return Err(ModelError::Cancelled),
-                    () = tokio::time::sleep(wait) => {}
-                }
-                self.send_cancellable(&body, &cancel).await?
-            }
-            Err(err) => return Err(err),
-        };
-        let state = TurnStream {
-            bytes: response.bytes_stream().boxed(),
-            decoder: SseDecoder::default(),
-            parser: ChunkParser::new(),
-            pending: VecDeque::new(),
+        let response = send_with_retry(|| self.send(&body), &cancel).await?;
+        Ok(turn_stream(
+            response,
+            ChunkParser::new(),
             cancel,
-            first_deadline: Some(started + self.first_token_timeout),
-            turn_deadline: started + TURN_TIMEOUT,
-            finished: false,
-        };
-        let stream = futures::stream::unfold(state, |mut state| async move {
-            let event = state.next_event().await?;
-            Some((event, state))
-        });
-        Ok(stream.boxed())
+            started,
+            self.first_token_timeout,
+        ))
     }
 
     async fn warm(&self) -> Result<(), ModelError> {
@@ -629,6 +470,7 @@ async fn list_models_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::transport::status_error;
     use bytes::Bytes;
     use jarvis_core::model::Message;
 

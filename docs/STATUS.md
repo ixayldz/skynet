@@ -3,7 +3,7 @@
 The coding agent updates this file after **every** task. Legend: `[ ]` todo · `[~]` in progress ·
 `[x]` done · `[m]` needs manual check (steps written below) · `[!]` blocked (reason below).
 
-**Current phase:** 1 · **Next task:** T1.8
+**Current phase:** 1 · **Next task:** T1.9
 
 ## Environment
 - Rust: rustc 1.100.1, cargo 1.100.1, rustup 1.29.3, toolchain stable-x86_64-pc-windows-msvc
@@ -33,7 +33,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [x] T1.5 Settle detector
 - [x] T1.6 ModelAdapter trait + FakeAdapter + registry
 - [x] T1.7 OpenAI-compatible adapter
-- [ ] T1.8 Anthropic adapter
+- [m] T1.8 Anthropic adapter
 - [ ] T1.9 Gemini adapter
 - [ ] T1.10 OpenAI Responses adapter
 - [x] T1.11 Task state machine + planner loop
@@ -124,8 +124,14 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 
 - T1.13 — `jarvis run "<task>" [--mode dry-run|background|drive|guide] [--planner <provider>] [--hwnd H] [--yes] [--no-wait]`: provider from `--planner` or `models.planner`, key from the vendor's env var first then Windows Credential Manager (`jarvis-core::secrets`, `keyring` 3.6.3 `windows-native`, entries `Jarvis/<vendor>`), registry with `[models.overrides]`, `WindowsPerceiver` (UIA snapshot + optional frame via `capture_once`) and `WindowsActuator`, gate with policy + audit log, terminal confirmer (y/N, `confirm_timeout_s`) / responder for `ask` / `say` printed, live modes ask "act on this computer?" first (`--yes` skips), refuse without healthy guard hooks, Esc×2 cancels the model stream through a `CancellationToken`, `--hwnd` starts on a given window (`Planner::with_initial_target`) so tests never send the user's foreground window to a cloud model. Exit codes: done 0, failed/needs answer 1, usage 2, environment 3, stopped 130. `jarvis keys set <vendor>` (hidden console input) / `list` (source only, never values) / `delete`. Run log `runs/<session>.jsonl` with the six clocks (`RunRecorder` events from the planner; action text redacted); `jarvis replay <file>` prints per-stage latencies and p50/p95. Review fixes to the in-progress code before commit: `expect()` replaced (poisoned mutexes recovered, terminal thread error returned), run-log action text redacted, clippy fix in `console.rs`, mutex-guard borrow fix in `runs.rs`. Verified live with DeepSeek on the fixture (`--hwnd`): dry-run → simulated + done; Background "Arama kutusuna kedi yaz ve Search'e bas" → `set e11 "kedi"`, `invoke e12`, `done` (Turkish summary), fixture state "Results for kedi"; replay: request→first token 1037 ms (turn 1) / 357 ms (turn 2), settle ~158 ms, p50 1198 ms per action. Open: the acceptance needs a second vendor and the Notepad task (manual steps below); the perceiver starts a new WGC session per framed observation (~400 ms; reuse a session in Phase 4).
 
+- T1.8 — `jarvis-models::AnthropicMessages`: `POST {base}/messages`, `x-api-key` + `anthropic-version: 2026-10-21` (checked against the current API docs on 2026-12-16): `temperature`/`top_p`/`top_k` are never sent (400 on this version), `tool_choice` is `auto` (forced choice is rejected on current models) and the `act` tool sets `eager_input_streaming: true` so `input_json_delta` arrives as the model writes; `output_config.effort = "low"` for fast short turns (left out for Haiku 4.5 / Sonnet 4.5 and older, which reject it); thinking cannot be turned off on all current models, thinking/redacted blocks in the stream are ignored and are not replayed (history keeps plain text action lines). System blocks as text blocks; consecutive same-role messages merged; `cache_control: ephemeral` on the system block and message blocks named by `cache_hints` (block positions tracked through the merge); images as base64 `image` blocks; tool calls/results mapped. `MessagesParser`: `message_start` usage (input + cache read/creation, cached = `cache_read_input_tokens`), text deltas → `LineSplitter`, `tool_use` + `input_json_delta` → `ActExtractor` (`act`) → `ActLine` and `ToolCallDone`, `message_delta` stop reason/output tokens, `stop_reason: refusal` → error, in-stream `error` events (`overloaded_error`, `rate_limit_error`, auth) mapped, `ping` ignored. The SSE/timeout/retry/cancellation plumbing moved from the OpenAI adapter into a shared `transport` module (`SseParser`, `send_with_retry`, `turn_stream`) that both adapters use. Factory builds it for `anthropic:*` (key required). Tests: 3 mock-server tests with recorded fixtures (text with thinking block + cache usage, tool deltas, overloaded stream error, 401) + parser/refusal/body unit tests. Not verified live (no Anthropic key here); not done: server-side refusal `fallbacks`, `GET /v1/models` with `x-api-key` for the live model list (the shared `list_models` sends Bearer auth).
+
 ## Manual checks pending
 <!-- For [m] tasks: exact steps a human should perform and the expected result. -->
+- **T1.8 Anthropic adapter (live)**
+  1. `jarvis keys set anthropic` (or `ANTHROPIC_API_KEY`).
+  2. Start the fixture, then `.\target\release\jarvis.exe run "Arama kutusuna kedi yaz ve Search'e bas" --planner anthropic:claude-sonnet-5-5 --hwnd <fixture> --mode background --no-wait`.
+  3. Expected: `done: ...`, fixture shows "Results for kedi"; `jarvis replay <log>` shows request→first token times.
 - **T1.13 jarvis run (two vendors, Notepad)**
   1. Store a second key, e.g. `jarvis keys set qwen` (or `anthropic` once T1.8 exists); `jarvis keys list` shows `Credential Manager`.
   2. `.\target\release\jarvis.exe run "Not Defteri'ni aç ve 'merhaba' yaz" --mode background --planner deepseek:deepseek-flash`, answer `y`. Expected: Notepad opens, contains `merhaba`, the terminal prints `done: ...`; Esc twice during the run prints `error: stopped by the user` (exit 130).
