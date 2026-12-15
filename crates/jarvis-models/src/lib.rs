@@ -12,6 +12,7 @@ mod gemini;
 mod openai_compat;
 mod provider;
 mod registry;
+mod responses;
 mod sse;
 mod transport;
 
@@ -23,4 +24,5 @@ pub use gemini::{Gemini, GeminiParser};
 pub use openai_compat::{ChunkParser, OpenAiCompatible, act_tool_schema, list_models};
 pub use provider::{ProviderError, ProviderString};
 pub use registry::{DEFAULT_REGISTRY_TOML, Registry, RegistryError, glob_match};
+pub use responses::{OpenAiResponses, ResponsesParser};
 pub use transport::{FIRST_TOKEN_TIMEOUT, TURN_TIMEOUT, status_error};

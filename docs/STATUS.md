@@ -3,7 +3,7 @@
 The coding agent updates this file after **every** task. Legend: `[ ]` todo · `[~]` in progress ·
 `[x]` done · `[m]` needs manual check (steps written below) · `[!]` blocked (reason below).
 
-**Current phase:** 1 · **Next task:** T1.10
+**Current phase:** 1 · **Next task:** T1.12
 
 ## Environment
 - Rust: rustc 1.100.1, cargo 1.100.1, rustup 1.29.3, toolchain stable-x86_64-pc-windows-msvc
@@ -35,7 +35,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [x] T1.7 OpenAI-compatible adapter
 - [m] T1.8 Anthropic adapter
 - [m] T1.9 Gemini adapter
-- [ ] T1.10 OpenAI Responses adapter
+- [m] T1.10 OpenAI Responses adapter
 - [x] T1.11 Task state machine + planner loop
 - [ ] T1.12 Decider (model-based)
 - [m] T1.13 jarvis run + keys + replay
@@ -128,8 +128,11 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 
 - T1.9 — `jarvis-models::Gemini`: `POST {base}/models/{model}:streamGenerateContent?alt=sse` with `x-goog-api-key` (reference checked 2026-12-16; `models/` prefix stripped from ids); `systemInstruction.parts`, `contents` with roles `user`/`model` (same-role messages merged), `inlineData` images, `generationConfig` (`maxOutputTokens`, `temperature`, `stopSequences`), `act` as a `functionDeclarations` entry with `toolConfig.functionCallingConfig.mode = AUTO`. `GeminiParser`: each SSE event is a whole response chunk; non-thought text parts → `LineSplitter`, `thought: true` parts skipped, `functionCall` `act` arrives with complete `args.lines` → `ActLine`s + `ToolCallDone`, `finishReason` (STOP → EndTurn or ToolUse after a call, MAX_TOKENS, safety reasons and `promptFeedback.blockReason` → "declined" error), `usageMetadata` (prompt, candidates + thoughts, cached), in-stream `error` objects mapped; no end marker, so `finish` runs when the stream closes. History is replayed as text, so `thoughtSignature` never has to be sent back (a replayed function call without it ends with `MISSING_THOUGHT_SIGNATURE`). Tests: 3 mock-server tests (text with thought part + usage, function call, blocked prompt + 403) and a body unit test. Not verified live (no Gemini key); Gemini's model list (`GET /models`, `models[].name`) is not wired to `jarvis models` yet.
 
+- T1.10 — `jarvis-models::OpenAiResponses`: `POST {base}/responses` with Bearer auth, `instructions` (system text), `input` message items (`input_text`/`input_image` data URLs for user, `output_text` for assistant; `function_call`/`function_call_output` items for tool history), `max_output_tokens`, `store: false` (conversations are not kept by the provider), `act` as a `function` tool with `strict: false` (our schema has no `additionalProperties: false`) and `tool_choice: auto`. `ResponsesParser`: `response.output_text.delta` → `LineSplitter`, `response.output_item.added` (function_call: `id`, `call_id`, `name`) + `response.function_call_arguments.delta` (`item_id`, `delta`) → `ActExtractor` → `ActLine`, `ToolCallDone` with `call_id`, `response.completed`/`response.incomplete` (usage `input_tokens`, `output_tokens`, `input_tokens_details.cached_tokens`; `incomplete_details.reason` max_output_tokens → MaxTokens), `response.failed` / `error` codes mapped (rate_limit_exceeded, server_error, context_length_exceeded, invalid_api_key). Reference check 2026-12-16 confirmed the event names `response.output_text.delta`, `response.completed`, `response.incomplete`, `response.failed`, `error` and the function_call item fields; the argument-delta event shapes follow the long-standing format because the reference page was too large to read in full — verify on the first live run. Tests: 3 mock-server tests (text + cached usage, streamed function-call arguments, failed + 401) and a body unit test. All four adapters from the §1 table now exist; not verified live (no OpenAI key).
+
 ## Manual checks pending
 <!-- For [m] tasks: exact steps a human should perform and the expected result. -->
+- **T1.10 OpenAI Responses adapter (live)**: same steps as T1.8 with `jarvis keys set openai` and `--planner openai:<model id>`; check that `act` lines stream during the call (function-call argument deltas).
 - **T1.9 Gemini adapter (live)**: same steps as T1.8 with `jarvis keys set gemini` and `--planner gemini:<model id from Google AI Studio>`.
 - **T1.8 Anthropic adapter (live)**
   1. `jarvis keys set anthropic` (or `ANTHROPIC_API_KEY`).

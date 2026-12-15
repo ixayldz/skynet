@@ -11,6 +11,7 @@ use crate::gemini::Gemini;
 use crate::openai_compat::OpenAiCompatible;
 use crate::provider::ProviderString;
 use crate::registry::Registry;
+use crate::responses::OpenAiResponses;
 
 /// Seed of the fake adapter's chunking when built from a provider string.
 const FAKE_SEED: u64 = 42;
@@ -108,14 +109,14 @@ pub fn create_adapter(
             &provider.model,
             key.unwrap_or_default(),
         )?)),
-        AdapterKind::OpenaiResponses => Err(not_yet("OpenAI Responses", "T1.10")),
+        AdapterKind::OpenaiResponses => Ok(Arc::new(OpenAiResponses::new(
+            ModelId(id),
+            caps,
+            &base_url,
+            &provider.model,
+            key.unwrap_or_default(),
+        )?)),
     }
-}
-
-fn not_yet(name: &str, task: &str) -> ModelError {
-    ModelError::other(&format!(
-        "the {name} adapter is not implemented yet (ROADMAP {task}); pick another vendor"
-    ))
 }
 
 #[cfg(test)]
@@ -160,9 +161,8 @@ mod tests {
             make("anthropic:claude-sonnet-5-5", None).err(),
             Some(ModelError::Auth)
         );
-        assert!(
-            matches!(make("openai:x", Some("k")), Err(ModelError::Other(m)) if m.contains("T1.10"))
-        );
+        assert!(make("openai:x", Some("k")).is_ok());
+        assert!(make("gemini:x", Some("k")).is_ok());
     }
 
     #[test]
