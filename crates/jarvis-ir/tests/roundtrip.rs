@@ -55,8 +55,8 @@ fn key() -> impl Strategy<Value = Key> {
     let function = (1u8..=24).prop_map(|n| Key::function(n).unwrap());
     let character = any::<char>()
         .prop_filter(
-            "single printable char representable in the grammar (`#` starts a comment)",
-            |c| !c.is_whitespace() && !c.is_control() && *c != '#',
+            "single printable char representable in the grammar (whitespace, control, `#` and `\"` are delimiters)",
+            |c| !c.is_whitespace() && !c.is_control() && *c != '#' && *c != '"',
         )
         .prop_map(Key::Char);
     prop_oneof![named, function, character]

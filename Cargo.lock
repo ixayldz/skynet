@@ -394,6 +394,7 @@ dependencies = [
  "jarvis-core",
  "jarvis-guard",
  "jarvis-input",
+ "jarvis-ir",
  "jarvis-uia",
  "serde_json",
  "tokio",

@@ -5,13 +5,11 @@
 
 use std::time::Duration;
 
-use jarvis_core::ir::{ElRef, Rect};
+use jarvis_core::ir::ElRef;
 use jarvis_core::obs::{Pattern, UiNode, UiTree};
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::System::Variant::{
-    VariantToBoolean, VariantToInt32ArrayAlloc, VariantToStringAlloc,
-};
+use windows::Win32::System::Variant::{VariantToBoolean, VariantToStringAlloc};
 use windows::Win32::UI::Accessibility::{
     IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement,
     UIA_IsExpandCollapsePatternAvailablePropertyId, UIA_IsInvokePatternAvailablePropertyId,
@@ -22,7 +20,7 @@ use windows::Win32::UI::Accessibility::{
 use windows::core::{BOOL, BSTR};
 
 use crate::SnapshotOptions;
-use crate::com::OwnedVariant;
+use crate::com::{OwnedVariant, rect_to_rect, variant_to_i32_array};
 use crate::control_type::control_type_name;
 use crate::error::UiaError;
 use crate::tree::{CollectedNode, flatten, prune};
@@ -172,7 +170,7 @@ fn extract_node(element: &IUIAutomationElement, depth: u16) -> UiNode {
     let focusable = flag_or(focusable, false);
     let focused = flag_or(focused, false);
     let offscreen = flag_or(offscreen, false);
-    let bounds = bounds_raw.ok().and_then(rect_to_bounds);
+    let bounds = bounds_raw.ok().and_then(rect_to_rect);
 
     let value = if is_password {
         // Password rule: never read ValueValue for password fields.
@@ -237,12 +235,6 @@ fn bstr_string(result: windows::core::Result<BSTR>) -> String {
     result.map_or_else(|_| String::new(), |bstr| String::from_utf16_lossy(&bstr))
 }
 
-fn rect_to_bounds(rect: RECT) -> Option<Rect> {
-    let width = rect.right.saturating_sub(rect.left);
-    let height = rect.bottom.saturating_sub(rect.top);
-    (width > 0 && height > 0).then_some(Rect::new(rect.left, rect.top, width, height))
-}
-
 fn cached_flag(element: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> bool {
     // SAFETY: reads a cached boolean VARIANT; OwnedVariant clears it when done.
     unsafe {
@@ -270,26 +262,12 @@ fn cached_value(element: &IUIAutomationElement) -> Option<String> {
 }
 
 fn cached_runtime_id(element: &IUIAutomationElement) -> Vec<i32> {
-    // SAFETY: reads a cached VARIANT (cleared by OwnedVariant), copies the CoTaskMem-allocated
-    // i32 array into a Vec, and frees it with CoTaskMemFree.
+    // SAFETY: reads a cached VARIANT property (cleared by OwnedVariant) and copies any i32 array.
     unsafe {
         let Ok(variant) = element.GetCachedPropertyValue(UIA_RuntimeIdPropertyId) else {
             return Vec::new();
         };
         let variant = OwnedVariant(variant);
-        let mut pointer: *mut i32 = std::ptr::null_mut();
-        let mut count: u32 = 0;
-        if VariantToInt32ArrayAlloc(&variant.0, &mut pointer, &mut count).is_err()
-            || pointer.is_null()
-        {
-            return Vec::new();
-        }
-        let ids = if count == 0 {
-            Vec::new()
-        } else {
-            std::slice::from_raw_parts(pointer, count as usize).to_vec()
-        };
-        CoTaskMemFree(Some(pointer.cast()));
-        ids
+        variant_to_i32_array(&variant.0)
     }
 }

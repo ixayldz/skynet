@@ -3,10 +3,12 @@
 //! The thread owns the COM MTA apartment and every UIA object; callers only send
 //! requests over a bounded channel and wait on a oneshot reply.
 
+use std::collections::HashMap;
 use std::sync::mpsc::SyncSender;
 use std::time::Instant;
 
-use jarvis_core::obs::UiTree;
+use jarvis_core::ir::ElRef;
+use jarvis_core::obs::{UiNode, UiTree};
 use tokio::sync::{mpsc, oneshot};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
@@ -23,11 +25,13 @@ use windows::Win32::UI::Accessibility::{
     UIA_ValueValuePropertyId,
 };
 
+use crate::SnapshotOptions;
+use crate::SnapshotTarget;
+use crate::action::{self, ActOutcome, ElementAction};
 use crate::com::ComApartment;
 use crate::error::UiaError;
 use crate::snapshot::snapshot_window;
 use crate::win::resolve_hwnd;
-use crate::{SnapshotOptions, SnapshotTarget};
 
 /// Every property the cache request fetches (`docs/05-WINDOWS-PLATFORM.md` §2).
 const CACHED_PROPERTIES: [UIA_PROPERTY_ID; 21] = [
@@ -59,6 +63,11 @@ pub(crate) enum Request {
         target: SnapshotTarget,
         opts: SnapshotOptions,
         reply: oneshot::Sender<Result<UiTree, UiaError>>,
+    },
+    Act {
+        el: ElRef,
+        action: ElementAction,
+        reply: oneshot::Sender<Result<ActOutcome, UiaError>>,
     },
 }
 
@@ -94,17 +103,27 @@ pub(crate) fn run(mut rx: mpsc::Receiver<Request>, ready: SyncSender<Result<(), 
                 let result = state.snapshot(target, &opts);
                 let _ = reply.send(result);
             }
+            Request::Act { el, action, reply } => {
+                let result = state.act(el, &action);
+                let _ = reply.send(result);
+            }
         }
     }
     drop(state);
     drop(com);
 }
 
+/// A live element from the latest snapshot plus the node it was captured as.
+struct RetainedElement {
+    element: IUIAutomationElement,
+    node: UiNode,
+}
+
 struct WorkerState {
     automation: IUIAutomation,
     cache: IUIAutomationCacheRequest,
-    /// Live elements of the most recent snapshot, in `UiTree::nodes` order (for T0.7 actions).
-    _retained: Vec<IUIAutomationElement>,
+    /// Live elements of the most recent snapshot, keyed by element reference for actions.
+    retained: HashMap<ElRef, RetainedElement>,
 }
 
 impl WorkerState {
@@ -114,7 +133,7 @@ impl WorkerState {
         Ok(Self {
             automation,
             cache,
-            _retained: Vec::new(),
+            retained: HashMap::new(),
         })
     }
 
@@ -132,9 +151,30 @@ impl WorkerState {
             pid = tree.pid,
             "uia snapshot"
         );
-        // Keep the elements of the latest snapshot alive for later element actions.
-        self._retained = elements;
+        // Keep the elements of the latest snapshot alive for element actions.
+        self.retained = tree
+            .nodes
+            .iter()
+            .cloned()
+            .zip(elements)
+            .map(|(node, element)| {
+                let el = node.el;
+                (el, RetainedElement { element, node })
+            })
+            .collect();
         Ok(tree)
+    }
+
+    fn act(&mut self, el: ElRef, action: &ElementAction) -> Result<ActOutcome, UiaError> {
+        let retained = self.retained.get(&el).ok_or(UiaError::UnknownElement(el))?;
+        let outcome = action::perform(&retained.element, &retained.node, action)?;
+        tracing::debug!(
+            el = %el,
+            action = action.name(),
+            ?outcome,
+            "uia act"
+        );
+        Ok(outcome)
     }
 }
 

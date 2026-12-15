@@ -1,8 +1,9 @@
 //! Errors returned by the UI Automation client.
 
+use jarvis_core::ir::ElRef;
 use thiserror::Error;
 
-/// Something went wrong while starting the UI Automation thread or taking a snapshot.
+/// Something went wrong while starting the UI Automation thread, snapshotting or acting.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum UiaError {
     /// The dedicated UIA thread could not be spawned.
@@ -32,6 +33,12 @@ pub enum UiaError {
     /// The snapshot itself failed.
     #[error("UI Automation could not snapshot the window: {0}")]
     Snapshot(String),
+    /// The element reference is not part of the most recent snapshot.
+    #[error("element {0} is not in the most recent observation")]
+    UnknownElement(ElRef),
+    /// Refused to send a value to a password field.
+    #[error("refusing to set a password field ({0})")]
+    PasswordField(ElRef),
     /// The UIA worker thread exited.
     #[error("the UI Automation thread stopped")]
     WorkerStopped,

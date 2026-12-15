@@ -14,6 +14,7 @@
 //! # Ok::<(), jarvis_uia::UiaError>(())
 //! ```
 
+mod action;
 mod com;
 mod control_type;
 mod error;
@@ -22,8 +23,10 @@ mod tree;
 mod win;
 mod worker;
 
+pub use action::{ActOutcome, ElementAction, StaleReason};
 pub use error::UiaError;
 
+use jarvis_core::ir::ElRef;
 use jarvis_core::obs::UiTree;
 use tokio::sync::{mpsc, oneshot};
 
@@ -111,6 +114,53 @@ impl Uia {
             .send(worker::Request::Snapshot {
                 target,
                 opts: *opts,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| UiaError::WorkerStopped)?;
+        reply_rx.await.map_err(|_| UiaError::WorkerStopped)?
+    }
+
+    /// Performs an element action on an element from the most recent snapshot, blocking
+    /// the calling thread until the UIA thread answers.
+    ///
+    /// The element is re-validated right before acting (FR-23); [`ActOutcome::Stale`]
+    /// means the caller must re-observe. Drive-mode fallbacks (click, type, wheel) are
+    /// not performed here. Do not call this from an async runtime worker thread; use
+    /// [`Uia::act_async`] or `spawn_blocking` there.
+    ///
+    /// # Errors
+    /// Returns [`UiaError::UnknownElement`] when `el` is not part of the latest snapshot,
+    /// [`UiaError::PasswordField`] for `set` on a password field, or
+    /// [`UiaError::WorkerStopped`] when the UIA thread is gone.
+    pub fn act(&self, el: ElRef, action: ElementAction) -> Result<ActOutcome, UiaError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .blocking_send(worker::Request::Act {
+                el,
+                action,
+                reply: reply_tx,
+            })
+            .map_err(|_| UiaError::WorkerStopped)?;
+        reply_rx
+            .blocking_recv()
+            .map_err(|_| UiaError::WorkerStopped)?
+    }
+
+    /// Performs an element action without blocking an async runtime worker thread.
+    ///
+    /// # Errors
+    /// Same as [`Uia::act`].
+    pub async fn act_async(
+        &self,
+        el: ElRef,
+        action: ElementAction,
+    ) -> Result<ActOutcome, UiaError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(worker::Request::Act {
+                el,
+                action,
                 reply: reply_tx,
             })
             .await

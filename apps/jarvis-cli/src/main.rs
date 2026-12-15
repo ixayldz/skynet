@@ -6,12 +6,12 @@ use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
 use jarvis_core::config::PointerTolerance;
-use jarvis_core::ir::{Key, MouseButton, ObsId, Point};
+use jarvis_core::ir::{ElRef, Key, MouseButton, ObsId, Point};
 use jarvis_core::mode::Mode;
 use jarvis_core::obs::{RenderOptions, render_observation};
 use jarvis_guard::Guard;
 use jarvis_input::{Injector, InputError};
-use jarvis_uia::{SnapshotOptions, SnapshotTarget, Uia, UiaError};
+use jarvis_uia::{ActOutcome, ElementAction, SnapshotOptions, SnapshotTarget, Uia, UiaError};
 use tokio::sync::broadcast;
 
 /// Jarvis: a fast, model-agnostic voice + screen agent for Windows.
@@ -39,7 +39,30 @@ enum Command {
         #[command(subcommand)]
         command: GuardCommand,
     },
+    /// Snapshot the target window and run one element action line from the line grammar.
+    Act {
+        /// Action line in the Jarvis line grammar, e.g. `set e4 "deneme"` or `invoke e25`.
+        line: String,
+        /// Window handle to target instead of the foreground window (decimal or 0x hex).
+        #[arg(long, value_parser = parse_hwnd)]
+        hwnd: Option<isize>,
+        /// Skip the 3 s countdown before snapshotting.
+        #[arg(long)]
+        no_wait: bool,
+    },
 }
+
+/// A bad command line or action line (exit code 2).
+#[derive(Debug)]
+struct UsageError(String);
+
+impl fmt::Display for UsageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UsageError {}
 
 /// An environment problem (exit code 3) that is not a specific platform error.
 #[derive(Debug)]
@@ -99,14 +122,17 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("error: {err:#}");
-            let environment_error = err.downcast_ref::<UiaError>().is_some()
+            let code = if err.downcast_ref::<UsageError>().is_some() {
+                2
+            } else if err.downcast_ref::<UiaError>().is_some()
                 || err.downcast_ref::<InputError>().is_some()
-                || err.downcast_ref::<EnvironmentError>().is_some();
-            if environment_error {
-                ExitCode::from(3)
+                || err.downcast_ref::<EnvironmentError>().is_some()
+            {
+                3
             } else {
-                ExitCode::FAILURE
-            }
+                1
+            };
+            ExitCode::from(code)
         }
     }
 }
@@ -124,7 +150,71 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Some(Command::Guard {
             command: GuardCommand::Test,
         }) => guard_test(),
+        Some(Command::Act {
+            line,
+            hwnd,
+            no_wait,
+        }) => act(&line, hwnd, no_wait),
         None => Ok(()),
+    }
+}
+
+fn resolve_act(line: &str) -> anyhow::Result<(ElRef, ElementAction)> {
+    let action = match jarvis_ir::parse_line(1, line) {
+        Ok(Some(action)) => action,
+        Ok(None) => {
+            return Err(UsageError(
+                "the action line is empty or a comment; nothing to do".to_owned(),
+            )
+            .into());
+        }
+        Err(err) => return Err(UsageError(err.to_string()).into()),
+    };
+    ElementAction::from_ir(&action).ok_or_else(|| {
+        UsageError(format!(
+            "`{line}` is not an element action; `jarvis act` supports invoke, set, focus, toggle, expand, collapse, select and `scroll eN dx dy`"
+        ))
+        .into()
+    })
+}
+
+fn act(line: &str, hwnd: Option<isize>, no_wait: bool) -> anyhow::Result<()> {
+    let (el, element_action) = resolve_act(line)?;
+    if !no_wait {
+        countdown(3);
+    }
+    let uia = Uia::spawn()?;
+    let target = hwnd.map_or(SnapshotTarget::Foreground, SnapshotTarget::Window);
+    let started = Instant::now();
+    let tree = uia.snapshot(target, &SnapshotOptions::default())?;
+    eprintln!(
+        "snapshot: {:.1} ms ({} nodes)",
+        started.elapsed().as_secs_f64() * 1000.0,
+        tree.nodes.len()
+    );
+    if !tree.nodes.iter().any(|node| node.el == el) {
+        anyhow::bail!(
+            "element {el} is not in the current observation ({} nodes); run `jarvis uia dump` to see the current numbering",
+            tree.nodes.len()
+        );
+    }
+    let name = element_action.name();
+    match uia.act(el, element_action) {
+        Ok(ActOutcome::Ok) => {
+            println!("ok: {name} {el}");
+            Ok(())
+        }
+        Ok(ActOutcome::Stale(reason)) => {
+            anyhow::bail!("stale: {el} {reason}; re-observe before acting")
+        }
+        Ok(ActOutcome::Unsupported) => {
+            anyhow::bail!("unsupported: {el} has no UI Automation pattern for `{name}`")
+        }
+        Err(UiaError::UnknownElement(el)) => {
+            anyhow::bail!("element {el} is not in the current observation")
+        }
+        Err(UiaError::PasswordField(el)) => anyhow::bail!("refusing to set password field {el}"),
+        Err(err) => Err(err.into()),
     }
 }
 
@@ -289,5 +379,41 @@ mod tests {
         assert_eq!(unescape(r"a\nb\tc\\d"), "a\nb\tc\\d");
         assert_eq!(unescape(r"\x"), r"\x");
         assert_eq!(unescape("düz"), "düz");
+    }
+
+    #[test]
+    fn resolves_element_action_lines() {
+        let (el, action) = resolve_act(r#"set e4 "deneme""#).unwrap();
+        assert_eq!(el, ElRef::new(4).unwrap());
+        assert_eq!(
+            action,
+            ElementAction::Set {
+                text: "deneme".to_owned()
+            }
+        );
+        let (el, action) = resolve_act("scroll e7 0 -3").unwrap();
+        assert_eq!(el, ElRef::new(7).unwrap());
+        assert_eq!(action, ElementAction::Scroll { dx: 0, dy: -3 });
+        let (el, action) = resolve_act("invoke e25").unwrap();
+        assert_eq!(el, ElRef::new(25).unwrap());
+        assert_eq!(action, ElementAction::Invoke);
+    }
+
+    #[test]
+    fn rejects_non_element_and_malformed_lines_as_usage_errors() {
+        for line in [
+            "click 1 2",
+            "keys enter",
+            "",
+            "# note",
+            "invoke e0",
+            "clik e1",
+        ] {
+            let err = resolve_act(line).expect_err(line);
+            assert!(
+                err.downcast_ref::<UsageError>().is_some(),
+                "{line}: {err:#}"
+            );
+        }
     }
 }
