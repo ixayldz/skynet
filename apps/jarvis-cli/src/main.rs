@@ -18,6 +18,7 @@ use tokio::sync::broadcast;
 
 mod act;
 mod doctor;
+mod models_cmd;
 
 /// Jarvis: a fast, model-agnostic voice + screen agent for Windows.
 #[derive(Debug, Parser)]
@@ -31,6 +32,11 @@ struct Cli {
 enum Command {
     /// Check the environment (Windows build, DPI, hooks, UI Automation, capture, config, keys).
     Doctor,
+    /// List model vendors, or the models of one vendor (recommended one marked).
+    Models {
+        /// Vendor id, e.g. deepseek, qwen, zai.
+        vendor: Option<String>,
+    },
     /// UI Automation commands.
     Uia {
         #[command(subcommand)]
@@ -210,6 +216,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             no_wait,
         }) => capture(out, window, hwnd, no_wait),
         Some(Command::Doctor) => Ok(()),
+        Some(Command::Models { vendor }) => models_cmd::models(vendor.as_deref()),
         None => Ok(()),
     }
 }

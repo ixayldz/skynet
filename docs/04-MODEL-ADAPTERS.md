@@ -57,7 +57,9 @@ vision = false
 ```
 Rules:
 - Every vendor lists 1–5 curated models with exactly one `recommended = true` (best speed/quality for Jarvis:
-  the fast tier is usually right because Jarvis is UIA-first and sends few images).
+  the fast tier is usually right because Jarvis is UIA-first and sends few images). Exception: a vendor with
+  `list_models = true` may list none (ids we could not verify, local servers); the live list is then the only source.
+  Each curated model may carry `verified = "YYYY-MM-DD"` when its id was confirmed against the vendor.
 - `list_models = true` vendors also show the live `GET /models` result (cached 24 h in `caps.json`); curated
   entries are shown first with their labels, unknown live ids below them.
 - `vision = false` models still work: the planner gets the UI tree only (`ImagePolicy::Never`) and the router
@@ -98,6 +100,7 @@ pub enum StreamEvent {
 }
 
 #[async_trait::async_trait]
+// ModelId(pub String) = the provider string; EventStream = BoxStream<'static, StreamEvent>.
 pub trait ModelAdapter: Send + Sync {
     fn id(&self) -> &ModelId;
     fn caps(&self) -> &Capabilities;

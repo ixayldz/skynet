@@ -10,6 +10,7 @@ pub mod error;
 pub mod ir;
 pub mod logging;
 pub mod mode;
+pub mod model;
 pub mod obs;
 pub mod paths;
 pub mod redact;

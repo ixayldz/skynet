@@ -127,14 +127,8 @@ pub trait Actuator: Send + Sync {
     async fn release_all(&self);
 }
 
-/// Model-agnostic adapter trait.
-///
-/// This is the T0.2 stub; the full streaming trait and canonical request/response
-/// types are specified in `docs/04-MODEL-ADAPTERS.md` and land in T1.6.
-pub trait ModelAdapter: Send + Sync {
-    /// Stable identifier, e.g. `fake:script.txt` or `anthropic:claude-sonnet-5-5`.
-    fn id(&self) -> &str;
-}
+/// Model-agnostic adapter trait, defined with the canonical model types in [`crate::model`].
+pub use crate::model::ModelAdapter;
 
 /// Shows overlay elements on the user's screen.
 ///

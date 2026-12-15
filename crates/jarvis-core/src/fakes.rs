@@ -12,7 +12,7 @@ use crate::error::CoreError;
 use crate::ir::{Action, ActionOutcome};
 use crate::obs::Observation;
 use crate::traits::{
-    Actuator, ExecContext, ModelAdapter, ObserveRequest, Overlay, OverlayCmd, Perceiver, UiChange,
+    Actuator, ExecContext, ObserveRequest, Overlay, OverlayCmd, Perceiver, UiChange,
 };
 
 /// Locks a mutex, recovering the data if a test panicked while holding it.
@@ -176,26 +176,6 @@ impl Overlay for FakeOverlay {
     }
 }
 
-/// Fake model adapter stub (T0.2); replaced by the scripted `FakeAdapter` in T1.6.
-#[derive(Debug, Clone)]
-pub struct FakeModelAdapter {
-    id: String,
-}
-
-impl FakeModelAdapter {
-    /// Creates a fake adapter with the given identifier.
-    #[must_use]
-    pub fn new(id: impl Into<String>) -> Self {
-        Self { id: id.into() }
-    }
-}
-
-impl ModelAdapter for FakeModelAdapter {
-    fn id(&self) -> &str {
-        &self.id
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,7 +223,5 @@ mod tests {
         let overlay = FakeOverlay::new();
         overlay.show(OverlayCmd::Clear);
         assert_eq!(overlay.commands(), vec![OverlayCmd::Clear]);
-
-        assert_eq!(FakeModelAdapter::new("fake:x").id(), "fake:x");
     }
 }
