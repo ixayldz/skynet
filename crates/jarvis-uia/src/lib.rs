@@ -1,1 +1,120 @@
-//! UI Automation client thread, cache, snapshot, events, element actions and tree diff.
+//! UI Automation client for Jarvis.
+//!
+//! A dedicated COM MTA thread owns an `IUIAutomation` client and one cache request.
+//! Callers send [`SnapshotTarget`]/[`SnapshotOptions`] requests over a bounded channel
+//! and receive a [`UiTree`] (see `docs/05-WINDOWS-PLATFORM.md` §2 and
+//! `docs/03-ACTION-IR.md` §5 for the password and pruning rules).
+//!
+//! ```no_run
+//! use jarvis_uia::{SnapshotOptions, SnapshotTarget, Uia};
+//!
+//! let uia = Uia::spawn()?;
+//! let tree = uia.snapshot(SnapshotTarget::Foreground, &SnapshotOptions::default())?;
+//! println!("{} nodes", tree.nodes.len());
+//! # Ok::<(), jarvis_uia::UiaError>(())
+//! ```
+
+mod com;
+mod control_type;
+mod error;
+mod snapshot;
+mod tree;
+mod win;
+mod worker;
+
+pub use error::UiaError;
+
+use jarvis_core::obs::UiTree;
+use tokio::sync::{mpsc, oneshot};
+
+/// Which window a snapshot should capture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotTarget {
+    /// The current foreground window.
+    Foreground,
+    /// A specific window handle.
+    Window(isize),
+}
+
+/// Limits applied while taking a snapshot (`docs/03-ACTION-IR.md` §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SnapshotOptions {
+    /// Maximum tree depth to descend (root window = 0). Clamped to 64 internally.
+    pub max_depth: u16,
+    /// Maximum number of nodes kept in the resulting [`UiTree`].
+    pub max_nodes: usize,
+}
+
+impl Default for SnapshotOptions {
+    fn default() -> Self {
+        Self {
+            max_depth: 12,
+            max_nodes: 400,
+        }
+    }
+}
+
+/// Handle to the dedicated UI Automation thread.
+///
+/// Clones share the same thread; the thread stops when the last handle is dropped.
+#[derive(Debug, Clone)]
+pub struct Uia {
+    tx: mpsc::Sender<worker::Request>,
+}
+
+impl Uia {
+    /// Starts the UIA thread and waits until COM and the cache request are ready.
+    pub fn spawn() -> Result<Self, UiaError> {
+        let (tx, rx) = mpsc::channel(16);
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("jarvis-uia".to_owned())
+            .spawn(move || worker::run(rx, ready_tx))
+            .map_err(|err| UiaError::ThreadSpawn(err.to_string()))?;
+        match ready_rx.recv() {
+            Ok(Ok(())) => Ok(Self { tx }),
+            Ok(Err(err)) => Err(err),
+            Err(_) => Err(UiaError::WorkerStopped),
+        }
+    }
+
+    /// Takes a snapshot, blocking the calling thread until the UIA thread answers.
+    ///
+    /// Do not call this from an async runtime worker thread; use [`Uia::snapshot_async`]
+    /// or `tokio::task::spawn_blocking` there.
+    pub fn snapshot(
+        &self,
+        target: SnapshotTarget,
+        opts: &SnapshotOptions,
+    ) -> Result<UiTree, UiaError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .blocking_send(worker::Request::Snapshot {
+                target,
+                opts: *opts,
+                reply: reply_tx,
+            })
+            .map_err(|_| UiaError::WorkerStopped)?;
+        reply_rx
+            .blocking_recv()
+            .map_err(|_| UiaError::WorkerStopped)?
+    }
+
+    /// Takes a snapshot without blocking an async runtime worker thread.
+    pub async fn snapshot_async(
+        &self,
+        target: SnapshotTarget,
+        opts: &SnapshotOptions,
+    ) -> Result<UiTree, UiaError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(worker::Request::Snapshot {
+                target,
+                opts: *opts,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| UiaError::WorkerStopped)?;
+        reply_rx.await.map_err(|_| UiaError::WorkerStopped)?
+    }
+}

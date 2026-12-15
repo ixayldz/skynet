@@ -1,6 +1,10 @@
 //! Observation types: UI trees, frames and the observation envelope.
 //!
-//! Rendering to the text the model sees lives in `jarvis-core::obs::render` (T0.4).
+//! Rendering to the text the model sees lives in [`render`] (`docs/03-ACTION-IR.md` §5).
+
+pub mod render;
+
+pub use render::{RenderOptions, render_observation};
 
 use std::time::Instant;
 

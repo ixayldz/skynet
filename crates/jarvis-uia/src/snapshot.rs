@@ -1,0 +1,295 @@
+//! Snapshot of one window into a [`UiTree`] using a pre-built UIA cache request.
+//!
+//! All element reads go through cached properties; no live UIA calls are made during
+//! the tree walk (`docs/05-WINDOWS-PLATFORM.md` §2).
+
+use std::time::Duration;
+
+use jarvis_core::ir::{ElRef, Rect};
+use jarvis_core::obs::{Pattern, UiNode, UiTree};
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Variant::{
+    VariantToBoolean, VariantToInt32ArrayAlloc, VariantToStringAlloc,
+};
+use windows::Win32::UI::Accessibility::{
+    IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement,
+    UIA_IsExpandCollapsePatternAvailablePropertyId, UIA_IsInvokePatternAvailablePropertyId,
+    UIA_IsScrollPatternAvailablePropertyId, UIA_IsSelectionItemPatternAvailablePropertyId,
+    UIA_IsTogglePatternAvailablePropertyId, UIA_IsValuePatternAvailablePropertyId, UIA_PROPERTY_ID,
+    UIA_RuntimeIdPropertyId, UIA_ValueValuePropertyId,
+};
+use windows::core::{BOOL, BSTR};
+
+use crate::SnapshotOptions;
+use crate::com::OwnedVariant;
+use crate::control_type::control_type_name;
+use crate::error::UiaError;
+use crate::tree::{CollectedNode, flatten, prune};
+use crate::win::WindowInfo;
+
+/// Captures `hwnd` into a [`UiTree`] and returns the live elements in node order.
+pub(crate) fn snapshot_window(
+    automation: &IUIAutomation,
+    cache: &IUIAutomationCacheRequest,
+    hwnd: HWND,
+    opts: &SnapshotOptions,
+) -> Result<(UiTree, Vec<IUIAutomationElement>), UiaError> {
+    let info = WindowInfo::from_hwnd(hwnd);
+    let mut result = capture_once(automation, cache, hwnd, &info, opts)?;
+    // Chromium/Electron only turns on its accessibility tree once it notices a UIA client.
+    if info.class_name == "Chrome_WidgetWin_1" && result.0.nodes.len() < 10 {
+        std::thread::sleep(Duration::from_millis(300));
+        let retry_info = WindowInfo::from_hwnd(hwnd);
+        result = capture_once(automation, cache, hwnd, &retry_info, opts)?;
+    }
+    Ok(result)
+}
+
+fn capture_once(
+    automation: &IUIAutomation,
+    cache: &IUIAutomationCacheRequest,
+    hwnd: HWND,
+    info: &WindowInfo,
+    opts: &SnapshotOptions,
+) -> Result<(UiTree, Vec<IUIAutomationElement>), UiaError> {
+    // SAFETY: `hwnd` is a valid window and `cache` belongs to this thread's automation client;
+    // ElementFromHandleBuildCache fills the cache in one cross-process call.
+    let root = unsafe { automation.ElementFromHandleBuildCache(hwnd, cache) }
+        .map_err(|err| UiaError::Snapshot(err.to_string()))?;
+
+    let max_depth = opts.max_depth.min(64);
+    // Bound the raw walk so deeply nested or huge trees cannot blow up memory before pruning.
+    let mut budget = opts.max_nodes.saturating_mul(4).max(1);
+    let root_node = extract_node(&root, 0);
+    let children = if root_node.offscreen || max_depth == 0 {
+        Vec::new()
+    } else {
+        collect_children(&root, 1, max_depth, &mut budget)
+    };
+    let raw = vec![CollectedNode {
+        node: root_node,
+        element: Some(root),
+        children,
+    }];
+    let (nodes, elements) = flatten(prune(raw), opts.max_nodes);
+    let focus = nodes.iter().position(|node| node.focused);
+    let tree = UiTree {
+        nodes,
+        focus,
+        window_title: info.title.clone(),
+        process_name: info.process_name.clone(),
+        pid: info.pid,
+        hwnd: hwnd.0 as isize,
+    };
+    Ok((tree, elements))
+}
+
+fn collect_children(
+    parent: &IUIAutomationElement,
+    depth: u16,
+    max_depth: u16,
+    budget: &mut usize,
+) -> Vec<CollectedNode> {
+    if depth > max_depth || *budget == 0 {
+        return Vec::new();
+    }
+    // SAFETY: `parent` is a live UIA element on this COM thread; GetCachedChildren, Length and
+    // GetElement read the cache filled by the cache request and make no live cross-process calls.
+    let (children, count) = unsafe {
+        let Ok(children) = parent.GetCachedChildren() else {
+            return Vec::new();
+        };
+        let count = children.Length().unwrap_or(0).max(0);
+        (children, count)
+    };
+
+    let mut out = Vec::new();
+    for index in 0..count {
+        if *budget == 0 {
+            break;
+        }
+        // SAFETY: `index` is in `0..count` where `count` is the length of the cached array.
+        let Ok(element) = (unsafe { children.GetElement(index) }) else {
+            continue;
+        };
+        *budget -= 1;
+        let node = extract_node(&element, depth);
+        // Offscreen subtrees are skipped entirely, without reading their children.
+        if node.offscreen {
+            continue;
+        }
+        let child_nodes = if depth < max_depth {
+            collect_children(&element, depth + 1, max_depth, budget)
+        } else {
+            Vec::new()
+        };
+        out.push(CollectedNode {
+            node,
+            element: Some(element),
+            children: child_nodes,
+        });
+    }
+    out
+}
+
+fn extract_node(element: &IUIAutomationElement, depth: u16) -> UiNode {
+    // SAFETY: `element` is a live UIA element on this COM thread and every property read below
+    // was added to the cache request, so these calls only read cached values.
+    let cached = unsafe {
+        (
+            element.CachedControlType(),
+            element.CachedName(),
+            element.CachedAutomationId(),
+            element.CachedClassName(),
+            element.CachedIsPassword(),
+            element.CachedIsEnabled(),
+            element.CachedIsKeyboardFocusable(),
+            element.CachedHasKeyboardFocus(),
+            element.CachedIsOffscreen(),
+            element.CachedBoundingRectangle(),
+        )
+    };
+    let (
+        control_type_id,
+        name,
+        automation_id,
+        class_name,
+        is_password,
+        enabled,
+        focusable,
+        focused,
+        offscreen,
+        bounds_raw,
+    ) = cached;
+
+    let control_type = control_type_id.map_or_else(
+        |_| "custom".to_owned(),
+        |id| control_type_name(id.0).to_owned(),
+    );
+    let is_password = flag_or(is_password, false);
+    let enabled = flag_or(enabled, true);
+    let focusable = flag_or(focusable, false);
+    let focused = flag_or(focused, false);
+    let offscreen = flag_or(offscreen, false);
+    let bounds = bounds_raw.ok().and_then(rect_to_bounds);
+
+    let value = if is_password {
+        // Password rule: never read ValueValue for password fields.
+        None
+    } else {
+        cached_value(element).filter(|text| !text.is_empty())
+    };
+
+    let mut patterns = Vec::new();
+    if cached_flag(element, UIA_IsInvokePatternAvailablePropertyId) {
+        patterns.push(Pattern::Invoke);
+    }
+    if cached_flag(element, UIA_IsValuePatternAvailablePropertyId) {
+        patterns.push(Pattern::Set);
+    }
+    if cached_flag(element, UIA_IsTogglePatternAvailablePropertyId) {
+        patterns.push(Pattern::Toggle);
+    }
+    if cached_flag(element, UIA_IsExpandCollapsePatternAvailablePropertyId) {
+        patterns.push(Pattern::Expand);
+    }
+    if cached_flag(element, UIA_IsSelectionItemPatternAvailablePropertyId) {
+        patterns.push(Pattern::Select);
+    }
+    if cached_flag(element, UIA_IsScrollPatternAvailablePropertyId) {
+        patterns.push(Pattern::Scroll);
+    }
+    if focusable {
+        patterns.push(Pattern::Focus);
+    }
+
+    let mut node = UiNode::new(placeholder_el(), control_type, bstr_string(name));
+    node.depth = depth;
+    node.runtime_id = cached_runtime_id(element);
+    node.value = value;
+    node.is_password = is_password;
+    node.patterns = patterns;
+    node.bounds = bounds;
+    node.enabled = enabled;
+    node.focusable = focusable;
+    node.focused = focused;
+    node.offscreen = offscreen;
+    node.automation_id = bstr_string(automation_id);
+    node.class_name = bstr_string(class_name);
+    node
+}
+
+fn placeholder_el() -> ElRef {
+    // invariant: 1 is a positive integer, so ElRef::new(1) is always Some; the real element
+    // reference is assigned in tree::flatten.
+    ElRef::new(1).unwrap()
+}
+
+fn flag_or(result: windows::core::Result<BOOL>, default: bool) -> bool {
+    match result {
+        Ok(flag) => flag.as_bool(),
+        Err(_) => default,
+    }
+}
+
+fn bstr_string(result: windows::core::Result<BSTR>) -> String {
+    result.map_or_else(|_| String::new(), |bstr| String::from_utf16_lossy(&bstr))
+}
+
+fn rect_to_bounds(rect: RECT) -> Option<Rect> {
+    let width = rect.right.saturating_sub(rect.left);
+    let height = rect.bottom.saturating_sub(rect.top);
+    (width > 0 && height > 0).then_some(Rect::new(rect.left, rect.top, width, height))
+}
+
+fn cached_flag(element: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> bool {
+    // SAFETY: reads a cached boolean VARIANT; OwnedVariant clears it when done.
+    unsafe {
+        let Ok(variant) = element.GetCachedPropertyValue(property) else {
+            return false;
+        };
+        let variant = OwnedVariant(variant);
+        flag_or(VariantToBoolean(&variant.0), false)
+    }
+}
+
+fn cached_value(element: &IUIAutomationElement) -> Option<String> {
+    // SAFETY: reads a cached VARIANT (cleared by OwnedVariant) and converts it to a
+    // CoTaskMem-allocated UTF-16 string, which is copied and then freed.
+    unsafe {
+        let variant = element
+            .GetCachedPropertyValue(UIA_ValueValuePropertyId)
+            .ok()?;
+        let variant = OwnedVariant(variant);
+        let pwstr = VariantToStringAlloc(&variant.0).ok()?;
+        let text = pwstr.to_string().ok();
+        CoTaskMemFree(Some(pwstr.0.cast()));
+        text
+    }
+}
+
+fn cached_runtime_id(element: &IUIAutomationElement) -> Vec<i32> {
+    // SAFETY: reads a cached VARIANT (cleared by OwnedVariant), copies the CoTaskMem-allocated
+    // i32 array into a Vec, and frees it with CoTaskMemFree.
+    unsafe {
+        let Ok(variant) = element.GetCachedPropertyValue(UIA_RuntimeIdPropertyId) else {
+            return Vec::new();
+        };
+        let variant = OwnedVariant(variant);
+        let mut pointer: *mut i32 = std::ptr::null_mut();
+        let mut count: u32 = 0;
+        if VariantToInt32ArrayAlloc(&variant.0, &mut pointer, &mut count).is_err()
+            || pointer.is_null()
+        {
+            return Vec::new();
+        }
+        let ids = if count == 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(pointer, count as usize).to_vec()
+        };
+        CoTaskMemFree(Some(pointer.cast()));
+        ids
+    }
+}

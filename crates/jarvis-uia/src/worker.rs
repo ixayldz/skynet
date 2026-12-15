@@ -1,0 +1,177 @@
+//! The dedicated UI Automation thread and its request loop.
+//!
+//! The thread owns the COM MTA apartment and every UIA object; callers only send
+//! requests over a bounded channel and wait on a oneshot reply.
+
+use std::sync::mpsc::SyncSender;
+use std::time::Instant;
+
+use jarvis_core::obs::UiTree;
+use tokio::sync::{mpsc, oneshot};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::UI::Accessibility::{
+    AutomationElementMode_Full, CUIAutomation, CUIAutomation8, IUIAutomation,
+    IUIAutomationCacheRequest, IUIAutomationElement, TreeScope_Subtree, UIA_AutomationIdPropertyId,
+    UIA_BoundingRectanglePropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
+    UIA_ExpandCollapseExpandCollapseStatePropertyId, UIA_HasKeyboardFocusPropertyId,
+    UIA_IsEnabledPropertyId, UIA_IsExpandCollapsePatternAvailablePropertyId,
+    UIA_IsInvokePatternAvailablePropertyId, UIA_IsKeyboardFocusablePropertyId,
+    UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_IsScrollPatternAvailablePropertyId,
+    UIA_IsSelectionItemPatternAvailablePropertyId, UIA_IsTogglePatternAvailablePropertyId,
+    UIA_IsValuePatternAvailablePropertyId, UIA_LocalizedControlTypePropertyId, UIA_NamePropertyId,
+    UIA_PROPERTY_ID, UIA_RuntimeIdPropertyId, UIA_ToggleToggleStatePropertyId,
+    UIA_ValueValuePropertyId,
+};
+
+use crate::com::ComApartment;
+use crate::error::UiaError;
+use crate::snapshot::snapshot_window;
+use crate::win::resolve_hwnd;
+use crate::{SnapshotOptions, SnapshotTarget};
+
+/// Every property the cache request fetches (`docs/05-WINDOWS-PLATFORM.md` §2).
+const CACHED_PROPERTIES: [UIA_PROPERTY_ID; 21] = [
+    UIA_RuntimeIdPropertyId,
+    UIA_NamePropertyId,
+    UIA_ControlTypePropertyId,
+    UIA_LocalizedControlTypePropertyId,
+    UIA_BoundingRectanglePropertyId,
+    UIA_IsOffscreenPropertyId,
+    UIA_IsEnabledPropertyId,
+    UIA_HasKeyboardFocusPropertyId,
+    UIA_IsKeyboardFocusablePropertyId,
+    UIA_IsPasswordPropertyId,
+    UIA_AutomationIdPropertyId,
+    UIA_ClassNamePropertyId,
+    UIA_ValueValuePropertyId,
+    UIA_IsInvokePatternAvailablePropertyId,
+    UIA_IsValuePatternAvailablePropertyId,
+    UIA_IsTogglePatternAvailablePropertyId,
+    UIA_IsExpandCollapsePatternAvailablePropertyId,
+    UIA_IsSelectionItemPatternAvailablePropertyId,
+    UIA_IsScrollPatternAvailablePropertyId,
+    UIA_ToggleToggleStatePropertyId,
+    UIA_ExpandCollapseExpandCollapseStatePropertyId,
+];
+
+pub(crate) enum Request {
+    Snapshot {
+        target: SnapshotTarget,
+        opts: SnapshotOptions,
+        reply: oneshot::Sender<Result<UiTree, UiaError>>,
+    },
+}
+
+/// Entry point of the UIA thread: sets up COM, the automation client and the
+/// cache request, reports readiness, then serves requests until the handle drops.
+pub(crate) fn run(mut rx: mpsc::Receiver<Request>, ready: SyncSender<Result<(), UiaError>>) {
+    // Field order matters: `state` holds COM objects and must drop before `com` uninitializes COM.
+    let com = match ComApartment::init_mta() {
+        Ok(com) => com,
+        Err(err) => {
+            let _ = ready.send(Err(err));
+            return;
+        }
+    };
+    let mut state = match WorkerState::new() {
+        Ok(state) => state,
+        Err(err) => {
+            let _ = ready.send(Err(err));
+            return;
+        }
+    };
+    if ready.send(Ok(())).is_err() {
+        return;
+    }
+
+    while let Some(request) = rx.blocking_recv() {
+        match request {
+            Request::Snapshot {
+                target,
+                opts,
+                reply,
+            } => {
+                let result = state.snapshot(target, &opts);
+                let _ = reply.send(result);
+            }
+        }
+    }
+    drop(state);
+    drop(com);
+}
+
+struct WorkerState {
+    automation: IUIAutomation,
+    cache: IUIAutomationCacheRequest,
+    /// Live elements of the most recent snapshot, in `UiTree::nodes` order (for T0.7 actions).
+    _retained: Vec<IUIAutomationElement>,
+}
+
+impl WorkerState {
+    fn new() -> Result<Self, UiaError> {
+        let automation = create_automation()?;
+        let cache = create_cache(&automation)?;
+        Ok(Self {
+            automation,
+            cache,
+            _retained: Vec::new(),
+        })
+    }
+
+    fn snapshot(
+        &mut self,
+        target: SnapshotTarget,
+        opts: &SnapshotOptions,
+    ) -> Result<UiTree, UiaError> {
+        let hwnd = resolve_hwnd(target)?;
+        let started = Instant::now();
+        let (tree, elements) = snapshot_window(&self.automation, &self.cache, hwnd, opts)?;
+        tracing::debug!(
+            elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+            nodes = tree.nodes.len(),
+            pid = tree.pid,
+            "uia snapshot"
+        );
+        // Keep the elements of the latest snapshot alive for later element actions.
+        self._retained = elements;
+        Ok(tree)
+    }
+}
+
+fn create_automation() -> Result<IUIAutomation, UiaError> {
+    // SAFETY: both classes are registered in-process COM classes; no outer unknown is needed.
+    let created = unsafe {
+        CoCreateInstance::<_, IUIAutomation>(
+            &CUIAutomation8,
+            None::<&windows::core::IUnknown>,
+            CLSCTX_INPROC_SERVER,
+        )
+        .or_else(|_| {
+            CoCreateInstance::<_, IUIAutomation>(
+                &CUIAutomation,
+                None::<&windows::core::IUnknown>,
+                CLSCTX_INPROC_SERVER,
+            )
+        })
+    };
+    created.map_err(|err| UiaError::CreateClient { code: err.code().0 })
+}
+
+fn create_cache(automation: &IUIAutomation) -> Result<IUIAutomationCacheRequest, UiaError> {
+    let setup = |err: windows::core::Error| UiaError::Setup(err.to_string());
+    // SAFETY: `automation` is a live IUIAutomation on this thread; all calls configure a new
+    // cache request before it is used.
+    unsafe {
+        let cache = automation.CreateCacheRequest().map_err(setup)?;
+        cache.SetTreeScope(TreeScope_Subtree).map_err(setup)?;
+        cache
+            .SetAutomationElementMode(AutomationElementMode_Full)
+            .map_err(setup)?;
+        let condition = automation.ControlViewCondition().map_err(setup)?;
+        cache.SetTreeFilter(&condition).map_err(setup)?;
+        for property in CACHED_PROPERTIES {
+            cache.AddProperty(property).map_err(setup)?;
+        }
+        Ok(cache)
+    }
+}

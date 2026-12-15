@@ -3,7 +3,7 @@
 The coding agent updates this file after **every** task. Legend: `[ ]` todo · `[~]` in progress ·
 `[x]` done · `[m]` needs manual check (steps written below) · `[!]` blocked (reason below).
 
-**Current phase:** 0 · **Next task:** T0.4
+**Current phase:** 0 · **Next task:** T0.5
 
 ## Environment
 - Rust: rustc 1.100.1, cargo 1.100.1, rustup 1.29.3, toolchain stable-x86_64-pc-windows-msvc
@@ -17,7 +17,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [x] T0.1 Workspace scaffold + CI
 - [x] T0.2 Core types
 - [x] T0.3 Config + paths + logging
-- [ ] T0.4 UIA snapshot
+- [m] T0.4 UIA snapshot
 - [ ] T0.5 Input injection
 - [ ] T0.6 Guard: hooks + kill switch
 - [ ] T0.7 UIA element actions
@@ -90,11 +90,22 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 
 - T0.3 — `jarvis-core`: `config` (typed `Config` with every `jarvis.toml` key and defaults, TOML loading via `figment::providers::Toml`, `JARVIS_<SECTION>_<KEY>` env overrides, validation collecting all errors as `ConfigError::Invalid`), `paths` (`Paths`, `JARVIS_HOME` override, `directories` crate), `logging` (`init_logging` with stderr + daily-rotated file layer keeping 7 files, `parse_level`, `LoggingGuard`). Env overrides are applied with an explicit key→env-name map instead of figment's `Env` provider because keys contain underscores (`JARVIS_PERCEPTION_PRIVATE_MODE`) and single-underscore splitting cannot tell section from key. `directories` 6 `ProjectDirs::config_dir()/data_local_dir()` append `config`/`data` on Windows, so `Paths` combines `BaseDirs` with `ProjectDirs::from("", "", "Jarvis").project_path()` to match the `%APPDATA%\Jarvis` / `%LOCALAPPDATA%\Jarvis` table.
 
+- T0.4 — `jarvis-core::obs::render` (`render_observation`/`RenderOptions`: header, `screen`/`no frame`, 1-space indentation from tree depth, `value` capped at 200 chars with escapes, password always `value=<hidden>`, canonical `[patterns]`, `@ x,y,w,h` mapped through `FrameGeometry`, max depth/max elements with `… N more under eX`, notes/errors/user footer; pruning mirrored from snapshot) with 11 inline-snapshot integration tests in `tests/observation_render.rs`; `jarvis-uia` (dedicated COM MTA thread `jarvis-uia`, `Uia` handle with blocking `snapshot` + `snapshot_async`, one `IUIAutomationCacheRequest` with `TreeScope_Subtree` + `AutomationElementMode_Full` + `ControlViewCondition` + all 21 properties, `ElementFromHandleBuildCache`, cached-only walk with offscreen-subtree skipping, password rule never reads `ValueValue`, 21→canonical control-type names, pruning/collapsing/flatten in pure `tree.rs` with unit tests, live elements retained for T0.7, Chromium `Chrome_WidgetWin_1` <10 nodes re-snapshots once after 300 ms); CLI `jarvis uia dump [--hwnd H] [--json]` with 3 s countdown on stderr, timing `snapshot: X ms (N nodes)` on stderr, observation text (or JSON) on stdout, exit code 3 on `UiaError`. Deviations: `jarvis-uia` enables `Win32_System_Threading` (not in the spec table) to read `process_name` via `QueryFullProcessImageNameW`; the `focus` pattern is `IsKeyboardFocusable` (only focus-related cached property available), so buttons report `[invoke,focus]`; spec's "tree filter" is `IUIAutomationCacheRequest::SetTreeFilter`; `ValueValue` and `RuntimeId` are read with `GetCachedPropertyValue` + `windows` variant helpers because the typed `Cached*` wrappers do not exist for arrays/value.
+
 ## Manual checks pending
 <!-- For [m] tasks: exact steps a human should perform and the expected result. -->
+- **T0.4 UIA snapshot**
+  1. Build the CLI in release mode: `cargo build --release -p jarvis-cli`. Open Notepad and click inside its text area.
+  2. Run `.\target\release\jarvis.exe uia dump`. During the 3 s countdown click back into Notepad.
+  3. Expected: stderr shows `starting in 3s...` / `2s...` / `1s...` then `snapshot: <N> ms (<M> nodes)`; stdout shows `[obs 1 ...] mode=background target="notepad.exe" window="..." focus=...`, `no frame`, then a `window` line and an indented `document "..." [set,scroll,focus]` line (the edit control reports `set` and `focus`, plus `scroll` because it is a multiline edit; wording/localization of names comes from Windows). Close Notepad.
+  4. Optional: `.\target\release\jarvis.exe uia dump --hwnd 0x<handle>` (handle from `(Get-Process notepad).MainWindowHandle`) targets that window directly; `--json` prints the raw `UiTree` JSON instead of the text.
+  5. Check the printed snapshot time on the target machine against the < 30 ms target (see Open questions for timings measured here).
+  6. Platform test (ignored): with a normal window in the foreground run `cargo test -p jarvis-uia -- --ignored --nocapture`; it prints the node count and window/process of the foreground snapshot.
 
 ## Open questions
 <!-- Problems found in the specs, with the default you chose. -->
 - `windows` 0.101: `BSTR` does not implement `Display`/`ToString`. Convert with `String::from_utf16_lossy(&bstr)` (BSTR derefs to `[u16]`).
 - T0.1: `[workspace.dependencies]` starts with only `anyhow` and `clap` (needed now) because Cargo warns on unused workspace dependencies; more approved deps are added to the table by the tasks that use them. `apps/jarvis-desktop` and `apps/fixture-app` are added as workspace members by T3.4 and T0.10.
 - T0.3: `figment` 0.10.19 needs its implicit `toml` feature enabled (`features = ["toml"]`) for the `Toml` provider; `logging.level` accepts `warning` as an alias but normalises it to `warn`. Config validation rejects unknown keys and invalid cross-field ordering (`settle` min ≤ quiet ≤ max, `task_timeout_s` ≥ `turn_timeout_s`). `models.overrides` values are parsed into `OverrideValue` (bool/int/float/string) because the capability registry lands in T1.6.
+- T0.4: `05-WINDOWS-PLATFORM.md` §2 lists `LocalizedControlTypePropertyId`, `ToggleToggleStatePropertyId` and `ExpandCollapseExpandCollapseStatePropertyId` in the cache request; they are cached but not yet mapped to `UiNode` fields (the canonical control type id already gives the type name). `IUIAutomationCacheRequest` has `SetTreeFilter` (not `SetFilteredTreeCondition`).
+- T0.4 timing: NFR-4/task target is a Notepad snapshot < 30 ms. Measured here (release, Windows 10 19045): a fresh CLI process prints 52–75 ms; inside one process, runs are 52–58 ms cold, then 28–37 ms warm. Profiling shows `ElementFromHandleBuildCache` is 28–51 ms of that while the cached walk + extraction + pruning + flatten is ~0.4 ms for 26 nodes. `FindAllBuildCache` is slower (~80 ms), `CUIAutomation` (v2) is the same as `CUIAutomation8`, and fewer cached properties only save ~7 ms, so the cost appears to be UIA's cross-process call to Notepad on this machine. Kept the spec'd single-cache-request design; revisit in Phase 4 (speed) if the target machine also misses 30 ms.
