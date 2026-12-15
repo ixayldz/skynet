@@ -5,6 +5,10 @@
 
 mod actuator;
 mod executor;
+mod settle;
 
 pub use actuator::WindowsActuator;
 pub use executor::{Executor, KillCheck, drive_only};
+pub use settle::{
+    OPEN_MAX_MS, SettleParams, SettleResult, SettleState, SettleTracker, wait_settle,
+};

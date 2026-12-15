@@ -18,6 +18,7 @@ mod action;
 mod com;
 mod control_type;
 mod error;
+mod events;
 mod snapshot;
 mod tree;
 mod win;
@@ -28,7 +29,11 @@ pub use error::UiaError;
 
 use jarvis_core::ir::ElRef;
 use jarvis_core::obs::UiTree;
-use tokio::sync::{mpsc, oneshot};
+use jarvis_core::traits::UiChange;
+use tokio::sync::{broadcast, mpsc, oneshot};
+
+/// Capacity of the UI change broadcast channel.
+const CHANGE_CHANNEL_CAPACITY: usize = 256;
 
 /// Which window a snapshot should capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,19 +68,22 @@ impl Default for SnapshotOptions {
 #[derive(Debug, Clone)]
 pub struct Uia {
     tx: mpsc::Sender<worker::Request>,
+    changes: broadcast::Sender<UiChange>,
 }
 
 impl Uia {
     /// Starts the UIA thread and waits until COM and the cache request are ready.
     pub fn spawn() -> Result<Self, UiaError> {
         let (tx, rx) = mpsc::channel(16);
+        let (changes, _) = broadcast::channel(CHANGE_CHANNEL_CAPACITY);
+        let worker_changes = changes.clone();
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("jarvis-uia".to_owned())
-            .spawn(move || worker::run(rx, ready_tx))
+            .spawn(move || worker::run(rx, ready_tx, worker_changes))
             .map_err(|err| UiaError::ThreadSpawn(err.to_string()))?;
         match ready_rx.recv() {
-            Ok(Ok(())) => Ok(Self { tx }),
+            Ok(Ok(())) => Ok(Self { tx, changes }),
             Ok(Err(err)) => Err(err),
             Err(_) => Err(UiaError::WorkerStopped),
         }
@@ -166,6 +174,14 @@ impl Uia {
             .await
             .map_err(|_| UiaError::WorkerStopped)?;
         reply_rx.await.map_err(|_| UiaError::WorkerStopped)?
+    }
+
+    /// UI change events (focus, structure, watched properties, new windows) of the latest
+    /// snapshot target, for the settle detector. Handlers are registered on each snapshot
+    /// of a new window.
+    #[must_use]
+    pub fn subscribe_changes(&self) -> broadcast::Receiver<UiChange> {
+        self.changes.subscribe()
     }
 
     /// The node `el` was captured as in the latest snapshot (bounds, name, patterns), used

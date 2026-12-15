@@ -10,6 +10,7 @@ jarvis-core = { path = "../jarvis-core" }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
+windows-core.workspace = true
 windows = { workspace = true, features = [
     "Win32_UI_Accessibility",
     "Win32_System_Com",

@@ -11,7 +11,7 @@ jarvis-core = { path = "../jarvis-core" }
 jarvis-input = { path = "../jarvis-input" }
 jarvis-safety = { path = "../jarvis-safety" }
 jarvis-uia = { path = "../jarvis-uia" }
-tokio = { workspace = true, features = ["rt", "sync"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]

@@ -9,7 +9,8 @@ use std::time::Instant;
 
 use jarvis_core::ir::ElRef;
 use jarvis_core::obs::{UiNode, UiTree};
-use tokio::sync::{mpsc, oneshot};
+use jarvis_core::traits::UiChange;
+use tokio::sync::{broadcast, mpsc, oneshot};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
     AutomationElementMode_Full, CUIAutomation, CUIAutomation8, IUIAutomation,
@@ -30,6 +31,7 @@ use crate::SnapshotTarget;
 use crate::action::{self, ActOutcome, ElementAction};
 use crate::com::ComApartment;
 use crate::error::UiaError;
+use crate::events::EventWatch;
 use crate::snapshot::snapshot_window;
 use crate::win::resolve_hwnd;
 
@@ -77,7 +79,11 @@ pub(crate) enum Request {
 
 /// Entry point of the UIA thread: sets up COM, the automation client and the
 /// cache request, reports readiness, then serves requests until the handle drops.
-pub(crate) fn run(mut rx: mpsc::Receiver<Request>, ready: SyncSender<Result<(), UiaError>>) {
+pub(crate) fn run(
+    mut rx: mpsc::Receiver<Request>,
+    ready: SyncSender<Result<(), UiaError>>,
+    changes: broadcast::Sender<UiChange>,
+) {
     // Field order matters: `state` holds COM objects and must drop before `com` uninitializes COM.
     let com = match ComApartment::init_mta() {
         Ok(com) => com,
@@ -86,7 +92,7 @@ pub(crate) fn run(mut rx: mpsc::Receiver<Request>, ready: SyncSender<Result<(), 
             return;
         }
     };
-    let mut state = match WorkerState::new() {
+    let mut state = match WorkerState::new(changes) {
         Ok(state) => state,
         Err(err) => {
             let _ = ready.send(Err(err));
@@ -117,6 +123,7 @@ pub(crate) fn run(mut rx: mpsc::Receiver<Request>, ready: SyncSender<Result<(), 
             }
         }
     }
+    state.events.clear(&state.automation);
     drop(state);
     drop(com);
 }
@@ -132,16 +139,19 @@ struct WorkerState {
     cache: IUIAutomationCacheRequest,
     /// Live elements of the most recent snapshot, keyed by element reference for actions.
     retained: HashMap<ElRef, RetainedElement>,
+    /// UIA change-event registrations for the latest snapshot target.
+    events: EventWatch,
 }
 
 impl WorkerState {
-    fn new() -> Result<Self, UiaError> {
+    fn new(changes: broadcast::Sender<UiChange>) -> Result<Self, UiaError> {
         let automation = create_automation()?;
         let cache = create_cache(&automation)?;
         Ok(Self {
             automation,
             cache,
             retained: HashMap::new(),
+            events: EventWatch::new(changes),
         })
     }
 
@@ -159,6 +169,9 @@ impl WorkerState {
             pid = tree.pid,
             "uia snapshot"
         );
+        if let Some(Some(root)) = elements.first() {
+            self.events.watch(&self.automation, hwnd.0 as isize, root);
+        }
         // Keep the elements of the latest snapshot alive for element actions.
         self.retained = tree
             .nodes

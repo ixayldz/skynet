@@ -12,7 +12,7 @@ use jarvis_core::mode::Mode;
 use jarvis_core::paths::Paths;
 use jarvis_core::traits::{Actuator, ExecContext};
 use jarvis_guard::Guard;
-use jarvis_runtime::{Executor, KillCheck, WindowsActuator};
+use jarvis_runtime::{Executor, KillCheck, SettleParams, WindowsActuator, wait_settle};
 use jarvis_safety::{AuditLog, GateContext, Policy, SafetyGate, VerdictKind};
 use jarvis_uia::{SnapshotOptions, SnapshotTarget, Uia};
 
@@ -137,6 +137,8 @@ pub fn act(args: &ActArgs<'_>) -> anyhow::Result<()> {
         VerdictKind::Allow => {}
     }
 
+    let mut changes = uia.subscribe_changes();
+    let is_open = matches!(gated.action(), Action::Open { .. });
     let actuator: Arc<dyn Actuator> = Arc::new(WindowsActuator::new(uia, Arc::clone(&killed)));
     let executor = Executor::new(actuator, killed);
     let exec_ctx = ExecContext {
@@ -147,6 +149,14 @@ pub fn act(args: &ActArgs<'_>) -> anyhow::Result<()> {
         .enable_all()
         .build()?;
     let outcome = runtime.block_on(executor.execute(&gated, &exec_ctx));
+    if live && outcome == ActionOutcome::Ok {
+        let mut params = SettleParams::from_config(&config.settle);
+        if is_open {
+            params = params.after_open();
+        }
+        let settle = runtime.block_on(wait_settle(&mut changes, None, params, Instant::now()));
+        eprintln!("settle: {settle}");
+    }
     drop(guard);
     match outcome {
         ActionOutcome::Ok => {
