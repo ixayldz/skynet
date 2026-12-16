@@ -23,6 +23,7 @@ mod eval_cmd;
 mod listen_cmd;
 mod mic_cmd;
 mod models_cmd;
+mod overlay_cmd;
 mod prefetch;
 mod run_cmd;
 mod runs;
@@ -168,6 +169,11 @@ enum Command {
         #[arg(long)]
         no_trim: bool,
     },
+    /// Overlay commands.
+    Overlay {
+        #[command(subcommand)]
+        command: OverlayCommand,
+    },
     /// Microphone commands (the mic is open only while recording).
     Mic {
         #[command(subcommand)]
@@ -273,6 +279,12 @@ impl fmt::Display for EnvironmentError {
 }
 
 impl std::error::Error for EnvironmentError {}
+
+#[derive(Debug, Subcommand)]
+enum OverlayCommand {
+    /// Show every overlay element for ~15 s (draws only, sends no input).
+    Demo,
+}
 
 #[derive(Debug, Subcommand)]
 enum MicCommand {
@@ -402,6 +414,9 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             lang,
             no_trim,
         }) => stt_cmd::stt(&file, stt.as_deref(), lang.as_deref(), !no_trim),
+        Some(Command::Overlay {
+            command: OverlayCommand::Demo,
+        }) => overlay_cmd::demo(),
         Some(Command::Mic { command }) => match command {
             MicCommand::List => mic_cmd::list(),
             MicCommand::Record {

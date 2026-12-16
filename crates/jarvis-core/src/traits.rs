@@ -173,7 +173,7 @@ pub enum Ink {
     Circle {
         /// What to circle.
         target: Target,
-        /// Radius in frame pixels.
+        /// Radius (frame pixels from the model; the brain scales it to screen pixels).
         radius: u32,
     },
     /// Arrow between two points.
@@ -204,13 +204,14 @@ pub enum ToastKind {
     Error,
 }
 
-/// A command for the overlay window (`docs/09-UI.md` §1).
+/// A command for the overlay window (`docs/09-UI.md` §1). All positions are physical
+/// screen pixels; the brain resolves element and frame-pixel targets before sending.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum OverlayCmd {
     /// Move/update the companion cursor.
     Companion {
-        /// Frame-pixel position.
+        /// Screen position (ignored for `Idle`/`Listening`, which follow the pointer).
         at: Point,
         /// Visual state.
         state: CompanionState,
@@ -225,7 +226,7 @@ pub enum OverlayCmd {
     },
     /// Show the confirmation pill.
     Confirm {
-        /// Frame-pixel rectangle of the target.
+        /// Screen rectangle of the target.
         rect: Rect,
         /// Text such as `Press Send in 10 s`.
         text: String,

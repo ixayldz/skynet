@@ -16,7 +16,8 @@ use jarvis_core::mode::Mode;
 use jarvis_core::model::{ModelAdapter, ModelError, StreamEvent};
 use jarvis_core::obs::{Frame, Observation};
 use jarvis_core::traits::{
-    Actuator, ExecContext, ObserveRequest, Overlay, OverlayCmd, Perceiver, ToastKind,
+    Actuator, CompanionState, ExecContext, ObserveRequest, Overlay, OverlayCmd, Perceiver,
+    ToastKind,
 };
 use jarvis_safety::{GateContext, GatedAction, SafetyGate};
 use tokio::sync::watch;
@@ -24,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::decider::{Decider, Decision, DecisionContext, DecisionQuestion, HeuristicDecider};
 use crate::executor::{Executor, KillCheck};
-use crate::highlight::action_screen_rect;
+use crate::highlight::{action_screen_rect, screen_ink, window_center};
 use crate::prompt::PromptBuilder;
 use crate::runlog::{RunEvent, RunRecorder};
 use crate::settle::{SettleParams, SettleResult, wait_settle};
@@ -112,6 +113,7 @@ pub struct Planner {
     target_hwnd: Option<isize>,
     initial_hwnd: Option<isize>,
     prefetched: Option<Observation>,
+    companion_at: Option<jarvis_core::ir::Point>,
     target_lead: Duration,
     config: PlannerConfig,
     machine: TaskMachine,
@@ -158,6 +160,7 @@ impl Planner {
             target_hwnd: None,
             initial_hwnd: None,
             prefetched: None,
+            companion_at: None,
             target_lead: Duration::ZERO,
             config,
             machine,
@@ -273,7 +276,14 @@ impl Planner {
             mode,
             provider: self.adapter.id().0.clone(),
         });
+        self.companion_at = None;
         let outcome = self.drive().await;
+        let finished = match &outcome {
+            TaskOutcome::Done { .. } => CompanionState::Done,
+            TaskOutcome::Failed { .. } => CompanionState::Error,
+            TaskOutcome::NeedsUser { .. } | TaskOutcome::Stopped => CompanionState::Paused,
+        };
+        self.companion(finished, None);
         self.record(RunEvent::Finished {
             outcome: outcome.clone(),
         });
@@ -308,6 +318,7 @@ impl Planner {
             match effect {
                 Effect::Finish(outcome) => return outcome,
                 Effect::CallModel => {
+                    self.companion(CompanionState::Thinking, None);
                     let effects = self.run_turn(&run_cancel).await;
                     queue.extend(effects);
                 }
@@ -538,8 +549,10 @@ impl Planner {
                     queue.extend(self.machine.on_event(TaskEvent::Waited { ok, note }));
                 }
                 Effect::Overlay(cmd) => {
-                    if let Some(overlay) = &self.overlay {
-                        overlay.show(cmd);
+                    if let Some(cmd) = self.screen_cmd(cmd) {
+                        if let Some(overlay) = &self.overlay {
+                            overlay.show(cmd);
+                        }
                     }
                 }
                 Effect::Speak(text) => {
@@ -588,8 +601,8 @@ impl Planner {
 
     /// Highlights where `action` lands, then waits the target lead in acting modes.
     /// The wait is a fixed UX lead for the user to see the target, not a wait for the UI.
-    async fn show_target(&self, action: &Action) {
-        let Some(overlay) = &self.overlay else {
+    async fn show_target(&mut self, action: &Action) {
+        let Some(overlay) = self.overlay.clone() else {
             return;
         };
         let Some(observation) = self.machine.observation() else {
@@ -603,12 +616,42 @@ impl Planner {
             rect,
             label: Some(target_label(action)),
         });
+        self.companion(CompanionState::Working, Some(rect.center()));
         let acting = matches!(self.machine.mode(), Mode::Drive | Mode::Background);
         if acting && !self.target_lead.is_zero() && !(self.killed)() {
             tokio::select! {
                 () = tokio::time::sleep(self.target_lead) => {}
                 () = self.cancel.cancelled() => {}
             }
+        }
+    }
+
+    /// Moves/updates the companion orb: at `at`, else where it was, else the center of the
+    /// observed window. Nothing is sent before there is a position.
+    fn companion(&mut self, state: CompanionState, at: Option<jarvis_core::ir::Point>) {
+        let Some(overlay) = &self.overlay else {
+            return;
+        };
+        let at = at.or(self.companion_at).or_else(|| {
+            self.machine
+                .observation()
+                .and_then(|observation| window_center(&observation.tree))
+        });
+        if let Some(at) = at {
+            self.companion_at = Some(at);
+            overlay.show(OverlayCmd::Companion { at, state });
+        }
+    }
+
+    /// Overlay commands from the model in screen pixels (guide ink targets resolved).
+    fn screen_cmd(&self, cmd: OverlayCmd) -> Option<OverlayCmd> {
+        match cmd {
+            OverlayCmd::Ink(ink) => {
+                let observation = self.machine.observation()?;
+                let geometry = observation.frame.as_ref().map(Frame::geometry);
+                screen_ink(ink, &observation.tree, geometry.as_ref()).map(OverlayCmd::Ink)
+            }
+            other => Some(other),
         }
     }
 

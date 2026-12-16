@@ -724,3 +724,45 @@ async fn a_prefetch_for_another_window_is_not_used() {
         "{events:?}"
     );
 }
+
+#[tokio::test]
+async fn companion_thinks_works_at_the_target_and_finishes() {
+    use jarvis_core::fakes::FakeOverlay;
+    use jarvis_core::ir::Point;
+    use jarvis_core::traits::{CompanionState, OverlayCmd};
+
+    let script = "invoke e2\ndone \"saved\"";
+    let mut framed = observation();
+    framed.tree.nodes[0].bounds = Some(Rect::new(0, 0, 400, 300));
+    let h = harness_with(
+        script,
+        vec![framed; 8],
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let overlay = Arc::new(FakeOverlay::new());
+    let mut planner = h.planner.with_overlay(overlay.clone());
+    let outcome = planner.run("save", Mode::Background).await;
+    assert!(matches!(outcome, TaskOutcome::Done { .. }), "{outcome:?}");
+    let states: Vec<(CompanionState, Point)> = overlay
+        .commands()
+        .into_iter()
+        .filter_map(|cmd| match cmd {
+            OverlayCmd::Companion { at, state } => Some((state, at)),
+            _ => None,
+        })
+        .collect();
+    let save_center = Rect::new(10, 10, 80, 30).center();
+    assert!(
+        states
+            .first()
+            .is_some_and(|(s, _)| *s == CompanionState::Thinking),
+        "{states:?}"
+    );
+    assert!(
+        states.contains(&(CompanionState::Working, save_center)),
+        "{states:?}"
+    );
+    assert_eq!(states.last(), Some(&(CompanionState::Done, save_center)));
+}

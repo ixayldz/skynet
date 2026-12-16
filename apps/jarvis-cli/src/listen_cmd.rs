@@ -6,8 +6,9 @@ use std::sync::Arc;
 use jarvis_audio::{LangHint, MicSource, PttSignal, PushToTalk, SileroVad, VoiceEvent};
 use jarvis_brain::{Speaker, first_observe_request};
 use jarvis_core::config::Language;
+use jarvis_core::ir::Point;
 use jarvis_core::mode::Mode;
-use jarvis_core::traits::{OverlayCmd, ToastKind};
+use jarvis_core::traits::{CompanionState, OverlayCmd, ToastKind};
 use jarvis_guard::GuardEvent;
 use jarvis_runtime::WindowsPerceiver;
 use jarvis_uia::Uia;
@@ -175,15 +176,27 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
             };
             match event {
                 VoiceEvent::Listening => {
+                    overlay.show(OverlayCmd::Companion {
+                        at: Point::new(0, 0),
+                        state: CompanionState::Listening,
+                    });
                     overlay.show(OverlayCmd::MicIndicator { on: true });
                     eprintln!("listening…");
                 }
                 VoiceEvent::Tap => {
                     overlay.show(OverlayCmd::MicIndicator { on: false });
+                    overlay.show(OverlayCmd::Companion {
+                        at: Point::new(0, 0),
+                        state: CompanionState::Idle,
+                    });
                     eprintln!("tap (hold longer to speak; the panel arrives in Phase 3)");
                 }
                 VoiceEvent::NoSpeech => {
                     overlay.show(OverlayCmd::MicIndicator { on: false });
+                    overlay.show(OverlayCmd::Companion {
+                        at: Point::new(0, 0),
+                        state: CompanionState::Idle,
+                    });
                     eprintln!("no speech heard");
                 }
                 VoiceEvent::Transcribing { seconds } => {
