@@ -1,15 +1,20 @@
 //! Microphone capture, VAD, STT adapters and TTS adapters (`docs/08-AUDIO.md`).
 //!
 //! T2.1: microphone capture to 16 kHz mono f32 in a 30 s ring buffer.
+//! T2.2: Silero VAD v5 (ONNX Runtime, embedded model) and the speech segmenter.
 
 #![warn(clippy::pedantic)]
 
 mod mic;
 mod resample;
 mod ring;
+mod vad;
 mod wav;
 
 pub use mic::{Mic, MicError, RING_SECONDS, SAMPLE_RATE, input_devices};
 pub use resample::{Resampler, to_mono};
 pub use ring::RingBuffer;
-pub use wav::encode_wav;
+pub use vad::{
+    FRAME, Segmenter, SileroVad, SpeechModel, VadConfig, VadError, VadEvent, speech_span,
+};
+pub use wav::{decode_wav, encode_wav};
