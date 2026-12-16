@@ -81,6 +81,8 @@ pub struct PlannerConfig {
     pub system_prompt: String,
     /// Optional model-specific static notes.
     pub model_notes: Option<String>,
+    /// Countdown shown on the confirmation pill (`[safety] confirm_timeout_s`).
+    pub confirm_seconds: u32,
 }
 
 impl Default for PlannerConfig {
@@ -90,6 +92,7 @@ impl Default for PlannerConfig {
             settle: SettleConfig::default(),
             system_prompt: crate::prompt::PLANNER_PROMPT.to_owned(),
             model_notes: None,
+            confirm_seconds: 10,
         }
     }
 }
@@ -530,7 +533,16 @@ impl Planner {
                     );
                 }
                 Effect::Confirm(gated) => {
+                    let pill = self.show_confirm(&gated);
                     let approved = self.confirmer.confirm(&gated).await;
+                    self.gate.record_confirmation(&gated, approved, "user");
+                    if let (Some(rect), Some(overlay)) = (pill, &self.overlay) {
+                        overlay.show(OverlayCmd::Confirm {
+                            rect,
+                            text: String::new(),
+                            seconds: 0,
+                        });
+                    }
                     queue.extend(self.machine.on_event(TaskEvent::Confirm(approved)));
                 }
                 Effect::Settle { after_open, max_ms } => {
@@ -641,6 +653,22 @@ impl Planner {
             self.companion_at = Some(at);
             overlay.show(OverlayCmd::Companion { at, state });
         }
+    }
+
+    /// Shows the confirmation pill at the action's target; returns its rectangle.
+    fn show_confirm(&self, gated: &GatedAction) -> Option<jarvis_core::ir::Rect> {
+        let overlay = self.overlay.as_ref()?;
+        let observation = self.machine.observation()?;
+        let geometry = observation.frame.as_ref().map(Frame::geometry);
+        let action = gated.action();
+        let rect = action_screen_rect(action, &observation.tree, geometry.as_ref())
+            .or_else(|| observation.tree.nodes.first().and_then(|node| node.bounds))?;
+        overlay.show(OverlayCmd::Confirm {
+            rect,
+            text: confirm_text(action, &observation.tree),
+            seconds: self.config.confirm_seconds.max(1),
+        });
+        Some(rect)
     }
 
     /// Overlay commands from the model in screen pixels (guide ink targets resolved).
@@ -808,6 +836,29 @@ impl Planner {
 }
 
 /// The line a set of effects came from, for the run recorder.
+/// Pill text such as `Press Delete` or `Type into Search`: a verb and the element's name
+/// (never typed text).
+fn confirm_text(action: &Action, tree: &jarvis_core::obs::UiTree) -> String {
+    let verb = match action {
+        Action::Invoke { .. } | Action::Keys { .. } => "Press",
+        Action::Set { .. } | Action::Type { .. } => "Type into",
+        Action::Toggle { .. } => "Toggle",
+        Action::Select { .. } => "Select",
+        Action::Click { .. } => "Click",
+        Action::Open { .. } => "Open",
+        _ => "Do",
+    };
+    let element = crate::actions::element_of(action)
+        .and_then(|el| tree.nodes.iter().find(|node| node.el == el))
+        .map(|node| node.name.trim())
+        .filter(|name| !name.is_empty());
+    match (element, action) {
+        (Some(name), _) => format!("{verb} {name}"),
+        (None, Action::Open { target }) => format!("Open {target}"),
+        _ => target_label(action),
+    }
+}
+
 /// Short highlight label: the verb and its target, never typed text.
 fn target_label(action: &Action) -> String {
     let line = jarvis_ir::serialize_line(action);

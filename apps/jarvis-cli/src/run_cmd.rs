@@ -22,8 +22,9 @@ use jarvis_safety::{AuditLog, Policy, SafetyGate};
 use jarvis_uia::Uia;
 use tokio_util::sync::CancellationToken;
 
+use crate::confirm::{ConfirmHub, HubConfirmer};
 use crate::runs::{RunRecord, RunWriter, new_session_name};
-use crate::terminal::{Terminal, TerminalConfirmer, TerminalOverlay, TerminalResponder};
+use crate::terminal::{Terminal, TerminalOverlay, TerminalResponder};
 use crate::{EnvironmentError, TaskStopped, UsageError, countdown};
 
 /// How long the target highlight shows before each action (`docs/09-UI.md` §1).
@@ -180,16 +181,30 @@ pub(crate) struct TaskContext {
     pub killed: KillCheck,
     pub screen: Option<Arc<dyn Overlay>>,
     pub speaker: Option<Arc<dyn jarvis_brain::Speaker>>,
+    /// Pending confirmations, answered by the pill, the terminal or voice.
+    pub confirm: Arc<ConfirmHub>,
+    /// Whether spoken yes/no answers are heard (`jarvis listen`).
+    pub voice_answers: bool,
 }
 
 impl TaskContext {
-    /// Starts the screen overlay unless `no_overlay` (falls back to terminal-only output).
-    pub(crate) fn screen_overlay(no_overlay: bool) -> Option<Arc<dyn Overlay>> {
+    /// Starts the screen overlay unless `no_overlay` (falls back to terminal-only output);
+    /// pill clicks answer `confirm`.
+    pub(crate) fn screen_overlay(
+        no_overlay: bool,
+        confirm: &Arc<ConfirmHub>,
+    ) -> Option<Arc<dyn Overlay>> {
         if no_overlay {
             return None;
         }
         match WindowsOverlay::start() {
-            Ok(overlay) => Some(overlay as Arc<dyn Overlay>),
+            Ok(overlay) => {
+                let hub = Arc::clone(confirm);
+                overlay.on_confirm(move |choice| {
+                    hub.answer(choice == jarvis_runtime::ConfirmChoice::Now);
+                });
+                Some(overlay as Arc<dyn Overlay>)
+            }
             Err(err) => {
                 eprintln!("warning: no screen overlay ({err}); highlights are off");
                 None
@@ -261,6 +276,8 @@ impl TaskContext {
         let planner_config = PlannerConfig {
             limits: jarvis_brain::TaskLimits::from_config(&self.config.brain),
             settle: self.config.settle.clone(),
+            confirm_seconds: u32::try_from(self.config.safety.confirm_timeout_s)
+                .unwrap_or(u32::MAX),
             ..PlannerConfig::default()
         };
         let target_lead = if self.screen.is_some() {
@@ -276,8 +293,12 @@ impl TaskContext {
             Arc::clone(&self.killed),
             planner_config,
         )
-        .with_confirmer(Arc::new(TerminalConfirmer::new(
+        .with_confirmer(Arc::new(HubConfirmer::new(
+            Arc::clone(&self.confirm),
             Arc::clone(&self.terminal),
+            self.speaker.clone(),
+            self.config.language,
+            self.voice_answers,
             confirm_timeout,
         )))
         .with_responder(Arc::new(TerminalResponder::new(
@@ -366,6 +387,7 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
         (None, Arc::new(|| false))
     };
     let speaker = TaskContext::speaker(&config, &runtime, &cancel);
+    let confirm = ConfirmHub::new();
     let context = TaskContext {
         paths,
         config,
@@ -374,8 +396,10 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
         terminal,
         uia: Uia::spawn()?,
         killed,
-        screen: TaskContext::screen_overlay(args.no_overlay),
+        screen: TaskContext::screen_overlay(args.no_overlay, &confirm),
         speaker,
+        confirm,
+        voice_answers: false,
     };
     if !args.no_wait {
         eprintln!("click the window Jarvis should work in (or leave the desktop as is)");

@@ -15,6 +15,7 @@ use jarvis_uia::Uia;
 use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
+use crate::confirm::{ConfirmHub, parse_yes_no};
 use crate::prefetch::Prefetcher;
 use crate::run_cmd::{
     Prepared, TaskContext, check_drive_allowed, prepare, report_outcome, start_guard,
@@ -82,6 +83,11 @@ async fn bridge(
     }
 }
 
+/// A spoken task in flight.
+type TaskFuture<'a> = std::pin::Pin<
+    Box<dyn std::future::Future<Output = anyhow::Result<jarvis_brain::TaskOutcome>> + 'a>,
+>;
+
 pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
     let Prepared {
         paths,
@@ -144,6 +150,7 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
     let ptt = PushToTalk::new(source, Arc::new(stt), Box::new(vad), lang);
     runtime.spawn(async move { ptt.run(signals, events_tx).await });
 
+    let confirm = ConfirmHub::new();
     let context = TaskContext {
         paths,
         config,
@@ -152,8 +159,10 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
         terminal,
         uia,
         killed: Arc::clone(&killed),
-        screen: TaskContext::screen_overlay(args.no_overlay),
+        screen: TaskContext::screen_overlay(args.no_overlay, &confirm),
         speaker,
+        confirm,
+        voice_answers: true,
     };
     let overlay = context.overlay();
     eprintln!(
@@ -166,9 +175,29 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
     );
 
     let result: anyhow::Result<()> = runtime.block_on(async {
+        // The running task; voice events keep flowing meanwhile, so a spoken yes/no can
+        // answer its confirmation (docs/06-SAFETY.md §4).
+        let mut running: Option<TaskFuture<'_>> = None;
         loop {
             let event = tokio::select! {
                 () = stop.cancelled() => return Err(TaskStopped.into()),
+                outcome = async {
+                    match running.as_mut() {
+                        Some(task) => task.await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    running = None;
+                    let outcome = outcome?;
+                    if killed() {
+                        return Err(TaskStopped.into());
+                    }
+                    if let Err(err) = report_outcome(outcome) {
+                        eprintln!("{err}");
+                    }
+                    eprintln!("hold {hotkey} for the next task");
+                    continue;
+                }
                 event = events.recv() => event,
             };
             let Some(event) = event else {
@@ -211,25 +240,37 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                 }
                 VoiceEvent::Transcript { text, lang } => {
                     println!("[{lang}] {text}");
+                    if context.confirm.is_waiting() {
+                        match parse_yes_no(&text) {
+                            Some(approved) => {
+                                context.confirm.answer(approved);
+                                eprintln!(
+                                    "{}",
+                                    if approved {
+                                        "confirmed by voice"
+                                    } else {
+                                        "cancelled by voice"
+                                    }
+                                );
+                            }
+                            None => eprintln!("say yes or no (evet / hayır)"),
+                        }
+                        continue;
+                    }
                     if !args.run {
                         continue;
                     }
-                    let outcome = context
-                        .run_task(
-                            &text,
-                            args.mode,
-                            args.hwnd,
-                            stop.child_token(),
-                            prefetch.as_ref().map(|p| p.take()),
-                        )
-                        .await?;
-                    if killed() {
-                        return Err(TaskStopped.into());
+                    if running.is_some() {
+                        eprintln!("a task is still running; wait, or press Esc twice to stop it");
+                        continue;
                     }
-                    if let Err(err) = report_outcome(outcome) {
-                        eprintln!("{err}");
-                    }
-                    eprintln!("hold {hotkey} for the next task");
+                    let ctx = &context;
+                    let token = stop.child_token();
+                    let voice = prefetch.as_ref().map(|p| p.take());
+                    let (mode, hwnd) = (args.mode, args.hwnd);
+                    running = Some(Box::pin(async move {
+                        ctx.run_task(&text, mode, hwnd, token, voice).await
+                    }));
                 }
             }
         }

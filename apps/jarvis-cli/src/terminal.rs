@@ -6,10 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use jarvis_brain::{Confirmer, UserResponder};
+use jarvis_brain::UserResponder;
 use jarvis_core::traits::{Overlay, OverlayCmd};
-use jarvis_ir::serialize_line;
-use jarvis_safety::GatedAction;
 use tokio::sync::{Mutex, mpsc};
 
 /// One stdin reader shared by confirmations and `ask` answers.
@@ -83,44 +81,6 @@ fn is_yes(answer: &str) -> bool {
 
 fn deadline(timeout: Duration) -> Option<Duration> {
     (!timeout.is_zero()).then_some(timeout)
-}
-
-/// Terminal confirmations with the `[safety] confirm_timeout_s` deadline.
-pub struct TerminalConfirmer {
-    terminal: Arc<Terminal>,
-    timeout: Option<Duration>,
-}
-
-impl TerminalConfirmer {
-    /// Uses `terminal`; a zero `timeout` means no timeout.
-    #[must_use]
-    pub fn new(terminal: Arc<Terminal>, timeout: Duration) -> Self {
-        Self {
-            terminal,
-            timeout: deadline(timeout),
-        }
-    }
-}
-
-#[async_trait]
-impl Confirmer for TerminalConfirmer {
-    async fn confirm(&self, gated: &GatedAction) -> bool {
-        let line = serialize_line(gated.action());
-        let limit = self
-            .timeout
-            .map_or_else(String::new, |timeout| format!(" ({} s)", timeout.as_secs()));
-        let approved = self
-            .terminal
-            .confirm(
-                &format!("confirm `{line}`: {}{limit} [y/N]", gated.verdict().reason),
-                self.timeout,
-            )
-            .await;
-        if !approved {
-            eprintln!("skipped `{line}`");
-        }
-        approved
-    }
 }
 
 /// Reads answers to `ask` lines from the terminal.

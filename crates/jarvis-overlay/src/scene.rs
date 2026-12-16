@@ -130,6 +130,7 @@ impl Scene {
             OverlayCmd::Target { rect, label } => {
                 self.target = Some((rect, label, now + TARGET_TTL));
             }
+            OverlayCmd::Confirm { seconds: 0, .. } => self.confirm = None,
             OverlayCmd::Confirm {
                 rect,
                 text,
@@ -454,5 +455,22 @@ mod tests {
         assert!(scene.confirm.is_some());
         scene.tick(t0 + Duration::from_secs(3));
         assert!(scene.confirm.is_none());
+        scene.apply(
+            OverlayCmd::Confirm {
+                rect: Rect::new(0, 0, 10, 10),
+                text: "Press Delete".to_owned(),
+                seconds: 9,
+            },
+            t0,
+        );
+        scene.apply(
+            OverlayCmd::Confirm {
+                rect: Rect::new(0, 0, 10, 10),
+                text: String::new(),
+                seconds: 0,
+            },
+            t0,
+        );
+        assert!(scene.confirm.is_none(), "seconds 0 dismisses the pill");
     }
 }

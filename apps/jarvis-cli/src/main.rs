@@ -17,6 +17,7 @@ use jarvis_uia::{SnapshotOptions, SnapshotTarget, Uia, UiaError};
 use tokio::sync::broadcast;
 
 mod act;
+mod confirm;
 mod desktop;
 mod doctor;
 mod eval_cmd;

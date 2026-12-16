@@ -44,3 +44,4 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+jarvis-core = { path = "../../crates/jarvis-core", features = ["fakes"] }

@@ -196,6 +196,31 @@ impl SafetyGate {
         GatedAction::new(envelope, verdict, simulated)
     }
 
+    /// Writes the user's answer to a `Confirm` verdict to the audit log
+    /// (`docs/06-SAFETY.md` §4.4): verdict `confirmed` or `cancelled`, reason `by <via>`.
+    pub fn record_confirmation(&self, gated: &GatedAction, approved: bool, via: &str) {
+        let Some(audit) = &self.audit else {
+            return;
+        };
+        let envelope = gated.envelope();
+        let entry = AuditEntry {
+            t: utc_timestamp(SystemTime::now()),
+            session: self.session.clone(),
+            task_id: self.task_id.clone(),
+            source: source_text(&envelope.source),
+            line: redact(&jarvis_ir::serialize_line(&envelope.action)),
+            verdict: if approved { "confirmed" } else { "cancelled" }.to_owned(),
+            reason: format!("by {via}"),
+            rule_id: gated.verdict().rule_id.clone(),
+            risk: gated.verdict().risk,
+            outcome: None,
+            ms: 0.0,
+        };
+        if let Err(err) = audit.record(&entry) {
+            tracing::warn!(%err, "could not write the audit log");
+        }
+    }
+
     fn write_audit(&self, envelope: &ActionEnvelope, verdict: &Verdict, started: Instant) {
         let Some(audit) = &self.audit else {
             return;

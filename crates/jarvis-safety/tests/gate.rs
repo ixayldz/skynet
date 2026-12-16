@@ -682,3 +682,31 @@ fn every_verdict_is_audited_with_redacted_lines() {
         "secrets must be redacted"
     );
 }
+
+#[test]
+fn confirmation_answers_are_audited() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut gate = new_gate().with_audit(AuditLog::new(dir.path()), "s2");
+    gate.start_task("t1");
+    let tree = fixture_tree("mail.exe", "Mail");
+    let ctx = context(Mode::Background, &tree);
+    let gated = check(&mut gate, Action::Invoke { el: el(3) }, &ctx);
+    gate.record_confirmation(&gated, false, "voice");
+    gate.record_confirmation(&gated, true, "pill");
+    let file = std::fs::read_dir(dir.path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let lines: Vec<serde_json::Value> = std::fs::read_to_string(file)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[1]["verdict"], "cancelled");
+    assert_eq!(lines[1]["reason"], "by voice");
+    assert_eq!(lines[2]["verdict"], "confirmed");
+    assert_eq!(lines[2]["rule_id"], "send");
+}

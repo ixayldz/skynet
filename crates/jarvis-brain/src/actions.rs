@@ -23,6 +23,21 @@ pub(crate) fn outcome_text(outcome: &ActionOutcome) -> &str {
     }
 }
 
+/// The element an element action targets.
+pub(crate) fn element_of(action: &Action) -> Option<jarvis_core::ir::ElRef> {
+    match action {
+        Action::Invoke { el }
+        | Action::Set { el, .. }
+        | Action::Focus { el }
+        | Action::Toggle { el }
+        | Action::Expand { el }
+        | Action::Collapse { el }
+        | Action::Select { el }
+        | Action::ScrollEl { el, .. } => Some(*el),
+        _ => None,
+    }
+}
+
 pub(crate) fn target_key(action: &Action) -> String {
     match action {
         Action::Invoke { el }

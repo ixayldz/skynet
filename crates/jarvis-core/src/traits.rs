@@ -230,7 +230,7 @@ pub enum OverlayCmd {
         rect: Rect,
         /// Text such as `Press Send in 10 s`.
         text: String,
-        /// Countdown seconds.
+        /// Countdown seconds; `0` removes the pill (the user answered).
         seconds: u32,
     },
     /// Draw a guide-mode ink shape.

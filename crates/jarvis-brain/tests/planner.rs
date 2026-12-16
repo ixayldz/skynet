@@ -766,3 +766,42 @@ async fn companion_thinks_works_at_the_target_and_finishes() {
     );
     assert_eq!(states.last(), Some(&(CompanionState::Done, save_center)));
 }
+
+#[tokio::test]
+async fn the_confirm_pill_is_shown_at_the_target_and_dismissed_after_the_answer() {
+    use jarvis_core::fakes::FakeOverlay;
+    use jarvis_core::traits::OverlayCmd;
+
+    let script = "invoke e3\n---\ndone \"cancelled\"";
+    let h = harness(
+        script,
+        8,
+        TaskLimits::default(),
+        ScriptedConfirmer::with_answers([false]),
+        ScriptedResponder::default(),
+    );
+    let overlay = Arc::new(FakeOverlay::new());
+    let mut planner = h.planner.with_overlay(overlay.clone());
+    planner.run("send it", Mode::Background).await;
+    let pills: Vec<(Rect, String, u32)> = overlay
+        .commands()
+        .into_iter()
+        .filter_map(|cmd| match cmd {
+            OverlayCmd::Confirm {
+                rect,
+                text,
+                seconds,
+            } => Some((rect, text, seconds)),
+            _ => None,
+        })
+        .collect();
+    let send = Rect::new(100, 10, 80, 30);
+    assert_eq!(
+        pills,
+        vec![
+            (send, "Press Send".to_owned(), 10),
+            (send, String::new(), 0),
+        ]
+    );
+    assert!(h.actuator.executed().is_empty(), "cancelled, nothing ran");
+}

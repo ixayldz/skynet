@@ -14,5 +14,5 @@ pub use jarvis_brain::{
     Confirmer, Executor, KillCheck, OPEN_MAX_MS, Planner, PlannerConfig, RunEvent, RunRecorder,
     SettleParams, SettleResult, SettleState, SettleTracker, UserResponder, drive_only, wait_settle,
 };
-pub use jarvis_overlay::WindowsOverlay;
+pub use jarvis_overlay::{ConfirmChoice, WindowsOverlay};
 pub use perceiver::WindowsPerceiver;
