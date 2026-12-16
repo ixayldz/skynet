@@ -552,17 +552,45 @@ pub fn replay(path: &Path) -> anyhow::Result<()> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| UsageError(format!("cannot read {}: {e}", path.display())))?;
     let mut records = Vec::new();
+    let mut usage = Vec::new();
     for (index, line) in text
         .lines()
         .enumerate()
         .filter(|(_, l)| !l.trim().is_empty())
     {
+        if line.contains("\"kind\":\"usage\"") {
+            let turn: crate::runs::TurnUsage = serde_json::from_str(line)
+                .map_err(|e| UsageError(format!("line {}: {e}", index + 1)))?;
+            usage.push(turn);
+            continue;
+        }
         let record: RunRecord = serde_json::from_str(line)
             .map_err(|e| UsageError(format!("line {}: {e}", index + 1)))?;
         records.push(record);
     }
     print!("{}", render_replay(&records));
+    print!("{}", render_cache(&usage));
     Ok(())
+}
+
+/// Per-turn input/cached tokens and the share served from the prompt cache on turns ≥ 2
+/// (T4.5: a cache-friendly prompt shows cached input from the second turn on).
+fn render_cache(usage: &[crate::runs::TurnUsage]) -> String {
+    if usage.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("prompt cache:");
+    for turn in usage {
+        let _ = write!(out, " t{} {}/{}", turn.turn, turn.cached_input, turn.input);
+    }
+    let later: Vec<&crate::runs::TurnUsage> = usage.iter().filter(|u| u.turn >= 2).collect();
+    let input: u64 = later.iter().map(|u| u64::from(u.input)).sum();
+    let cached: u64 = later.iter().map(|u| u64::from(u.cached_input)).sum();
+    if let Some(share) = (cached * 100).checked_div(input) {
+        let _ = write!(out, "; turns ≥ 2: {share}% of input from the cache");
+    }
+    out.push('\n');
+    out
 }
 
 fn span(from: Option<u64>, to: Option<u64>) -> Option<u64> {
@@ -721,6 +749,28 @@ mod tests {
             speech_end_at: None,
             final_transcript_at: None,
         }
+    }
+
+    #[test]
+    fn replay_reports_the_prompt_cache_share_after_the_first_turn() {
+        let usage = |turn, input, cached| crate::runs::TurnUsage {
+            kind: "usage".to_owned(),
+            session: "s".to_owned(),
+            turn,
+            input,
+            output: 20,
+            cached_input: cached,
+        };
+        let text = render_cache(&[
+            usage(1, 2000, 0),
+            usage(2, 2200, 1800),
+            usage(3, 2400, 2000),
+        ]);
+        assert_eq!(
+            text,
+            "prompt cache: t1 0/2000 t2 1800/2200 t3 2000/2400; turns ≥ 2: 82% of input from the cache\n"
+        );
+        assert_eq!(render_cache(&[]), "");
     }
 
     #[test]

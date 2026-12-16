@@ -53,6 +53,23 @@ pub struct RunRecord {
     pub final_transcript_at: Option<u64>,
 }
 
+/// Token usage of one planner turn (a separate run-log line, `kind = "usage"`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnUsage {
+    /// Always `usage`.
+    pub kind: String,
+    /// Run file stem.
+    pub session: String,
+    /// Planner turn.
+    pub turn: u32,
+    /// Input tokens.
+    pub input: u32,
+    /// Output tokens.
+    pub output: u32,
+    /// Input tokens served from the provider's prompt cache.
+    pub cached_input: u32,
+}
+
 /// Voice clocks of a spoken task (Unix epoch milliseconds).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VoiceClocks {
@@ -215,7 +232,22 @@ impl RunRecorder for RunWriter {
                 inner.flush_record(turn, line);
             }
             RunEvent::Finished { .. } => inner.flush_all(),
-            RunEvent::Usage { .. } => {}
+            RunEvent::Usage {
+                turn,
+                input,
+                output,
+                cached_input,
+            } => {
+                let usage = TurnUsage {
+                    kind: "usage".to_owned(),
+                    session: inner.session.clone(),
+                    turn,
+                    input,
+                    output,
+                    cached_input,
+                };
+                inner.write_line(&usage);
+            }
         }
     }
 }
@@ -245,6 +277,10 @@ impl Inner {
     }
 
     fn write(&mut self, record: &RunRecord) {
+        self.write_line(record);
+    }
+
+    fn write_line(&mut self, record: &impl Serialize) {
         let json = match serde_json::to_string(record) {
             Ok(json) => json,
             Err(error) => {

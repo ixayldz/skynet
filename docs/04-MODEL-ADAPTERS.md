@@ -207,11 +207,16 @@ detected capabilities.
 Order is fixed and must not change between turns of a session:
 1. System: role + rules + grammar reference + safety rules (static, ~1.5k tokens) ← **cache breakpoint 1**
 2. System: model-specific notes (static per model)
-3. Session messages: task, previous turns (assistant action lines + compact outcome notes) ← **cache breakpoint 2**
-   placed on the last turn
-4. Newest user message: observation text (+ image) — always last.
+3. Session messages, append-only (T4.2): `Task + screen₀`, assistant `lines₀`, `screen₁`, `lines₁`, … Each turn keeps
+   the exact screen text it was sent with (full first, `+/~/-` diffs after; outcome notes in each screen's `notes:`
+   footer), so every request is a byte-identical prefix of the next ← **cache breakpoint 2** on the last assistant
+   message before the newest screen.
+4. Newest user message: screen text (+ image) — always last.
 
-Old images are replaced with the text `[image from obs N omitted]` after 1 turn to keep context small.
+Images are only attached to the newest message; earlier turns carry text only. Verification (T4.5): the run log
+records each turn's `input`/`cached_input` tokens and `jarvis replay` prints the share of input served from the cache
+on turns ≥ 2; `jarvis eval` reports cached input per task. Measured with DeepSeek on the fixture suite: 81 % of input
+from the cache (Anthropic/OpenAI/Gemini parse `cache_read_input_tokens` / `cached_tokens` / `cachedContentTokenCount`).
 
 ## 7. Decider (tier 1) interface
 ```rust
