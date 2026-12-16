@@ -173,6 +173,7 @@ pub(crate) struct TaskContext {
     pub uia: Uia,
     pub killed: KillCheck,
     pub screen: Option<Arc<dyn Overlay>>,
+    pub speaker: Option<Arc<dyn jarvis_brain::Speaker>>,
 }
 
 impl TaskContext {
@@ -185,6 +186,25 @@ impl TaskContext {
             Ok(overlay) => Some(overlay as Arc<dyn Overlay>),
             Err(err) => {
                 eprintln!("warning: no screen overlay ({err}); highlights are off");
+                None
+            }
+        }
+    }
+
+    /// The TTS speaker for `say` lines, or `None` when speech output is off or fails.
+    pub(crate) fn speaker(
+        config: &Config,
+        runtime: &tokio::runtime::Runtime,
+    ) -> Option<Arc<dyn jarvis_brain::Speaker>> {
+        match crate::say_cmd::build_tts(config) {
+            Ok(Some(tts)) => Some(Arc::new(crate::say_cmd::TtsSpeaker::new(
+                tts,
+                config.language,
+                runtime.handle().clone(),
+            ))),
+            Ok(None) => None,
+            Err(err) => {
+                eprintln!("warning: speech output is off ({err})");
                 None
             }
         }
@@ -262,6 +282,9 @@ impl TaskContext {
         .with_target_elevated(Arc::new(jarvis_input::window_is_elevated))
         .with_initial_target(hwnd)
         .with_cancel(cancel);
+        if let Some(speaker) = &self.speaker {
+            planner = planner.with_speaker(Arc::clone(speaker));
+        }
         let outcome = planner.run(task, mode).await;
         if let Err(err) = recorder.finish() {
             eprintln!("warning: could not write the run log: {err}");
@@ -328,6 +351,7 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
     } else {
         (None, Arc::new(|| false))
     };
+    let speaker = TaskContext::speaker(&config, &runtime);
     let context = TaskContext {
         paths,
         config,
@@ -337,6 +361,7 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
         uia: Uia::spawn()?,
         killed,
         screen: TaskContext::screen_overlay(args.no_overlay),
+        speaker,
     };
     if !args.no_wait {
         eprintln!("click the window Jarvis should work in (or leave the desktop as is)");

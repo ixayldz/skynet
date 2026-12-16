@@ -45,6 +45,14 @@ pub trait UserResponder: Send + Sync {
     async fn answer(&self, question: &str) -> Option<String>;
 }
 
+/// Speaks `say` lines aloud (TTS). Must not block: start speaking and return.
+pub trait Speaker: Send + Sync {
+    /// Starts speaking `text`, replacing anything still being spoken.
+    fn speak(&self, text: &str);
+    /// Stops speaking at once (barge-in, kill switch).
+    fn stop(&self);
+}
+
 /// Planner configuration (`[brain]`, `[settle]`).
 #[derive(Debug, Clone)]
 pub struct PlannerConfig {
@@ -78,6 +86,7 @@ pub struct Planner {
     decider: Arc<dyn Decider>,
     confirmer: Arc<dyn Confirmer>,
     responder: Arc<dyn UserResponder>,
+    speaker: Option<Arc<dyn Speaker>>,
     overlay: Option<Arc<dyn Overlay>>,
     killed: KillCheck,
     cancel: CancellationToken,
@@ -122,6 +131,7 @@ impl Planner {
             decider: Arc::new(HeuristicDecider),
             confirmer: Arc::new(DenyConfirmer),
             responder: Arc::new(NoResponder),
+            speaker: None,
             overlay: None,
             killed,
             cancel: CancellationToken::new(),
@@ -154,6 +164,13 @@ impl Planner {
     #[must_use]
     pub fn with_responder(mut self, responder: Arc<dyn UserResponder>) -> Self {
         self.responder = responder;
+        self
+    }
+
+    /// Speaks `say` lines with `speaker` (they are also shown as toasts).
+    #[must_use]
+    pub fn with_speaker(mut self, speaker: Arc<dyn Speaker>) -> Self {
+        self.speaker = Some(speaker);
         self
     }
 
@@ -491,6 +508,9 @@ impl Planner {
                     }
                 }
                 Effect::Speak(text) => {
+                    if let Some(speaker) = &self.speaker {
+                        speaker.speak(&text);
+                    }
                     if let Some(overlay) = &self.overlay {
                         overlay.show(OverlayCmd::Toast {
                             text,

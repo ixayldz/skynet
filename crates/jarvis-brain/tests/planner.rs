@@ -600,3 +600,31 @@ async fn target_highlight_is_shown_before_each_element_action() {
     );
     assert_eq!(h.actuator.executed().len(), 2);
 }
+
+#[tokio::test]
+async fn say_lines_go_to_the_speaker() {
+    #[derive(Default)]
+    struct RecordingSpeaker(Mutex<Vec<String>>);
+
+    impl jarvis_brain::Speaker for RecordingSpeaker {
+        fn speak(&self, text: &str) {
+            self.0.lock().expect("spoken").push(text.to_owned());
+        }
+
+        fn stop(&self) {}
+    }
+
+    let script = "say \"Arıyorum\"\nfocus e2\ndone \"tamam\"";
+    let h = harness(
+        script,
+        8,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let speaker = Arc::new(RecordingSpeaker::default());
+    let mut planner = h.planner.with_speaker(speaker.clone());
+    let outcome = planner.run("ara", Mode::Background).await;
+    assert!(matches!(outcome, TaskOutcome::Done { .. }), "{outcome:?}");
+    assert_eq!(*speaker.0.lock().expect("spoken"), ["Arıyorum"]);
+}

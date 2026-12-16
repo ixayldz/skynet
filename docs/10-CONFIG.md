@@ -94,6 +94,7 @@ Use `figment` (TOML + env) or `config` crate; validate on load and print **all**
 | `jarvis run "<task>" [--mode dry-run\|background\|drive\|guide] [--planner p] [--decider d] [--hwnd H] [--no-overlay]` | run a task | 1 |
 | `jarvis listen [--run] [--mode m] [--planner p] [--stt s] [--lang auto\|tr\|en] [--hwnd H]` | push-to-talk: hold `[hotkeys] push_to_talk`, speak, release → transcript (and a task with `--run`); replaces the planned `run --voice` | 2 |
 | `jarvis stt <file.wav> [--stt s] [--lang l] [--no-trim]` | transcribe a recording (VAD-trimmed) | 2 |
+| `jarvis say "<text>" [--lang tr\|en\|auto] [--stop-after ms]` / `jarvis say --voices` | speak with a Windows voice / list voices; `--stop-after` prints how fast playback stops | 2 |
 | `jarvis mic list` / `jarvis mic record [--seconds n] [--out f.wav] [--device d]` | list microphones / record a 16 kHz WAV | 2 |
 | `jarvis keys set <provider>` / `jarvis keys list` | store key in Credential Manager (hidden prompt) / list names | 1 |
 | `jarvis models [<vendor>]` | list catalog vendors, or a vendor's curated + live models with the recommended one marked | 1 |

@@ -4,6 +4,7 @@
 //! T2.2: Silero VAD v5 (ONNX Runtime, embedded model) and the speech segmenter.
 //! T2.3: the `Stt` trait and the OpenAI-compatible transcription adapter.
 //! T2.4: the push-to-talk flow (hold → record → trim → transcribe).
+//! T2.5: text to speech with Windows voices and cancellable playback.
 
 #![warn(clippy::pedantic)]
 
@@ -12,6 +13,7 @@ mod ptt;
 mod resample;
 mod ring;
 mod stt;
+mod tts;
 mod vad;
 mod wav;
 
@@ -21,6 +23,11 @@ pub use resample::{Resampler, to_mono};
 pub use ring::RingBuffer;
 pub use stt::{
     LangHint, MAX_UTTERANCE_SECONDS, OpenAiCompatibleStt, Stt, SttError, SttEvent, SttSession,
+};
+#[cfg(windows)]
+pub use tts::WindowsSynth;
+pub use tts::{
+    CpalPlayer, Pcm, Player, SpeechPipeline, Synth, Tts, TtsError, guess_lang, split_sentences,
 };
 pub use vad::{
     FRAME, Segmenter, SileroVad, SpeechModel, VadConfig, VadError, VadEvent, speech_span,

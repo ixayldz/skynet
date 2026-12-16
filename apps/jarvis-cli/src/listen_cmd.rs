@@ -103,6 +103,7 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
     let ptt = PushToTalk::new(source, Arc::new(stt), Box::new(vad), lang);
     runtime.spawn(async move { ptt.run(signals, events_tx).await });
 
+    let speaker = TaskContext::speaker(&config, &runtime);
     let context = TaskContext {
         paths,
         config,
@@ -112,6 +113,7 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
         uia: Uia::spawn()?,
         killed: Arc::clone(&killed),
         screen: TaskContext::screen_overlay(args.no_overlay),
+        speaker,
     };
     let overlay = context.overlay();
     eprintln!(

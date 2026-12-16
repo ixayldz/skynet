@@ -25,6 +25,7 @@ mod mic_cmd;
 mod models_cmd;
 mod run_cmd;
 mod runs;
+mod say_cmd;
 mod stt_cmd;
 mod terminal;
 
@@ -137,6 +138,20 @@ enum Command {
         /// Do not draw highlights and toasts on screen.
         #[arg(long)]
         no_overlay: bool,
+    },
+    /// Speak text with a Windows voice.
+    Say {
+        /// Text to speak.
+        text: Option<String>,
+        /// Language: tr, en or auto (default: the `language` setting).
+        #[arg(long)]
+        lang: Option<String>,
+        /// Stop after this many milliseconds and print how fast playback stopped.
+        #[arg(long)]
+        stop_after: Option<u64>,
+        /// List installed voices.
+        #[arg(long)]
+        voices: bool,
     },
     /// Transcribe a WAV recording with the configured speech recognition (models.stt).
     Stt {
@@ -374,6 +389,12 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             yes,
             no_overlay,
         }),
+        Some(Command::Say {
+            text,
+            lang,
+            stop_after,
+            voices,
+        }) => say_cmd::say(text.as_deref(), lang.as_deref(), stop_after, voices),
         Some(Command::Stt {
             file,
             stt,
