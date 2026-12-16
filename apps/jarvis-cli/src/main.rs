@@ -24,6 +24,7 @@ mod mic_cmd;
 mod models_cmd;
 mod run_cmd;
 mod runs;
+mod stt_cmd;
 mod terminal;
 
 /// Jarvis: a fast, model-agnostic voice + screen agent for Windows.
@@ -105,6 +106,20 @@ enum Command {
     Models {
         /// Vendor id, e.g. deepseek, qwen, zai.
         vendor: Option<String>,
+    },
+    /// Transcribe a WAV recording with the configured speech recognition (models.stt).
+    Stt {
+        /// 16-bit PCM WAV file (e.g. from `jarvis mic record`).
+        file: PathBuf,
+        /// STT provider string (default: models.stt).
+        #[arg(long)]
+        stt: Option<String>,
+        /// Language hint: auto, tr or en (default: the `language` setting).
+        #[arg(long)]
+        lang: Option<String>,
+        /// Send the whole file instead of trimming silence with the VAD.
+        #[arg(long)]
+        no_trim: bool,
     },
     /// Microphone commands (the mic is open only while recording).
     Mic {
@@ -307,6 +322,12 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command {
+        Some(Command::Stt {
+            file,
+            stt,
+            lang,
+            no_trim,
+        }) => stt_cmd::stt(&file, stt.as_deref(), lang.as_deref(), !no_trim),
         Some(Command::Mic { command }) => match command {
             MicCommand::List => mic_cmd::list(),
             MicCommand::Record {

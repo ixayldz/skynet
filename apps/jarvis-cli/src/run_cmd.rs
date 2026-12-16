@@ -58,13 +58,13 @@ fn build_adapter(
     })
 }
 
-fn catalog(paths: &Paths) -> anyhow::Result<Catalog> {
+pub(crate) fn catalog(paths: &Paths) -> anyhow::Result<Catalog> {
     Catalog::load(&paths.config_dir().join("vendors.toml"))
         .map_err(|e| UsageError(e.to_string()).into())
 }
 
 /// The key for `vendor`: its environment variable first, then the Credential Manager.
-fn resolve_key(
+pub(crate) fn resolve_key(
     catalog: &Catalog,
     vendor: &str,
     store: &dyn SecretStore,
