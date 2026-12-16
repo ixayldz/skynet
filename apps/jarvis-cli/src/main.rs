@@ -20,6 +20,7 @@ mod act;
 mod desktop;
 mod doctor;
 mod eval_cmd;
+mod listen_cmd;
 mod mic_cmd;
 mod models_cmd;
 mod run_cmd;
@@ -106,6 +107,36 @@ enum Command {
     Models {
         /// Vendor id, e.g. deepseek, qwen, zai.
         vendor: Option<String>,
+    },
+    /// Push-to-talk: hold the hotkey (default Ctrl+Space), speak, release.
+    Listen {
+        /// Run each transcript as a task (otherwise only print it).
+        #[arg(long)]
+        run: bool,
+        /// dry-run (default), background or drive (with --run).
+        #[arg(long, default_value = "dry-run")]
+        mode: Mode,
+        /// Planner provider string (default: models.planner).
+        #[arg(long)]
+        planner: Option<String>,
+        /// Decider: `heuristic` or a provider string (default: models.decider).
+        #[arg(long)]
+        decider: Option<String>,
+        /// STT provider string (default: models.stt).
+        #[arg(long)]
+        stt: Option<String>,
+        /// Language hint: auto, tr or en (default: the `language` setting).
+        #[arg(long)]
+        lang: Option<String>,
+        /// Window to work in first (decimal or 0x hex).
+        #[arg(long, value_parser = parse_hwnd)]
+        hwnd: Option<isize>,
+        /// Skip the "act on this computer?" question.
+        #[arg(long)]
+        yes: bool,
+        /// Do not draw highlights and toasts on screen.
+        #[arg(long)]
+        no_overlay: bool,
     },
     /// Transcribe a WAV recording with the configured speech recognition (models.stt).
     Stt {
@@ -322,6 +353,27 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command {
+        Some(Command::Listen {
+            run,
+            mode,
+            planner,
+            decider,
+            stt,
+            lang,
+            hwnd,
+            yes,
+            no_overlay,
+        }) => listen_cmd::listen(&listen_cmd::ListenArgs {
+            run,
+            mode,
+            planner: planner.as_deref(),
+            decider: decider.as_deref(),
+            stt: stt.as_deref(),
+            lang: lang.as_deref(),
+            hwnd,
+            yes,
+            no_overlay,
+        }),
         Some(Command::Stt {
             file,
             stt,

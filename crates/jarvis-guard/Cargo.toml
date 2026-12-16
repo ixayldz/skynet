@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 jarvis-core = { path = "../jarvis-core" }
+thiserror.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 windows = { workspace = true, features = [

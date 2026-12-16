@@ -21,7 +21,9 @@ use tokio::sync::broadcast;
 
 pub use classify::{InputSource, classify_keyboard, classify_mouse};
 pub use kill::{KILL_WINDOW_MS, KillDetector, KillSwitch};
-pub use ptt::{PttOutcome, PttState, button_name, key_name};
+pub use ptt::{
+    PttHotkey, PttHotkeyError, PttModifier, PttOutcome, PttState, button_name, key_name,
+};
 pub use tolerance::{ASSISTIVE_TOLERANCE_PX, MoveTolerance, NORMAL_TOLERANCE_PX};
 
 use crate::hook::{HookContext, HookThread};
@@ -143,9 +145,20 @@ impl Guard {
     /// The push-to-talk hotkey is the default `Ctrl+Space`.
     #[must_use]
     pub fn start(tolerance: PointerTolerance) -> Self {
+        Self::start_with_hotkey(tolerance, PttHotkey::DEFAULT)
+    }
+
+    /// Starts the guard with a push-to-talk `hotkey` (`[hotkeys] push_to_talk`).
+    #[must_use]
+    pub fn start_with_hotkey(tolerance: PointerTolerance, hotkey: PttHotkey) -> Self {
         let (events, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
         let kill = Arc::new(KillSwitch::new());
-        let ctx = Arc::new(HookContext::new(events, kill, tolerance_px(tolerance)));
+        let ctx = Arc::new(HookContext::new(
+            events,
+            kill,
+            tolerance_px(tolerance),
+            hotkey,
+        ));
         let (status, thread) = hook::spawn(Arc::clone(&ctx));
         Self {
             ctx,

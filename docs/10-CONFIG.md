@@ -58,7 +58,7 @@ pointer_tolerance = "normal"      # normal (8 px) | assistive (40 px)
 allow_drive_mode = false
 
 [hotkeys]
-push_to_talk = "ctrl+space"
+push_to_talk = "ctrl+space"       # [ctrl|alt|shift|win+]key; key = a-z, 0-9, space, f1-f24 (a bare key only for f1-f24)
 kill = "esc esc"                  # fixed, shown for documentation; not changeable
 
 [audio]
@@ -91,7 +91,10 @@ Use `figment` (TOML + env) or `config` crate; validate on load and print **all**
 | `jarvis input type "<text>"` / `jarvis input keys <chord>` / `jarvis input click X Y` | raw input test (3 s countdown) | 0 |
 | `jarvis act "<line>" [--mode m]` | snapshot foreground window, run one IR line through gate + executor | 0/1 |
 | `jarvis guard test` | shows hook events live; Esc×2 prints KILL | 0 |
-| `jarvis run "<task>" [--mode dry-run\|background\|drive\|guide] [--planner p] [--decider d] [--voice]` | run a task | 1/2 |
+| `jarvis run "<task>" [--mode dry-run\|background\|drive\|guide] [--planner p] [--decider d] [--hwnd H] [--no-overlay]` | run a task | 1 |
+| `jarvis listen [--run] [--mode m] [--planner p] [--stt s] [--lang auto\|tr\|en] [--hwnd H]` | push-to-talk: hold `[hotkeys] push_to_talk`, speak, release → transcript (and a task with `--run`); replaces the planned `run --voice` | 2 |
+| `jarvis stt <file.wav> [--stt s] [--lang l] [--no-trim]` | transcribe a recording (VAD-trimmed) | 2 |
+| `jarvis mic list` / `jarvis mic record [--seconds n] [--out f.wav] [--device d]` | list microphones / record a 16 kHz WAV | 2 |
 | `jarvis keys set <provider>` / `jarvis keys list` | store key in Credential Manager (hidden prompt) / list names | 1 |
 | `jarvis models [<vendor>]` | list catalog vendors, or a vendor's curated + live models with the recommended one marked | 1 |
 | `jarvis replay <runs.jsonl>` | latency table | 1 |

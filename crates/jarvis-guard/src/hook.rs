@@ -28,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::classify::{InputSource, classify_keyboard, classify_mouse};
 use crate::kill::{KillDetector, KillSwitch};
 use crate::liveness::hooks_look_dead;
-use crate::ptt::PttState;
+use crate::ptt::{PttHotkey, PttState};
 use crate::tolerance::exceeds_tolerance;
 use crate::{GuardEvent, GuardStatus};
 
@@ -52,6 +52,7 @@ pub(crate) struct HookContext {
     events: broadcast::Sender<GuardEvent>,
     kill: Arc<KillSwitch>,
     tolerance_px: i32,
+    hotkey: PttHotkey,
     started: Instant,
     heartbeat_ms: AtomicU64,
     last_esc_ms: AtomicU64,
@@ -72,11 +73,13 @@ impl HookContext {
         events: broadcast::Sender<GuardEvent>,
         kill: Arc<KillSwitch>,
         tolerance_px: i32,
+        hotkey: PttHotkey,
     ) -> Self {
         Self {
             events,
             kill,
             tolerance_px,
+            hotkey,
             started: Instant::now(),
             heartbeat_ms: AtomicU64::new(0),
             last_esc_ms: AtomicU64::new(NO_TIME),
@@ -206,7 +209,7 @@ impl HookContext {
         } else {
             let bits = self.ptt_bits.load(Ordering::Relaxed);
             let mut ptt = PttState::from_bits(bits);
-            let outcome = ptt.on_key(vk, down);
+            let outcome = ptt.on_key_for(&self.hotkey, vk, down);
             self.ptt_bits.store(ptt.bits(), Ordering::Relaxed);
             if let Some(event) = outcome.event {
                 self.publish(event);

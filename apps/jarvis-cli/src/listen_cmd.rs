@@ -1,0 +1,206 @@
+//! `jarvis listen`: hold the push-to-talk hotkey, speak, release; the transcript is printed
+//! and, with `--run`, runs as a task (`docs/08-AUDIO.md` §5, T2.4).
+
+use std::sync::Arc;
+
+use jarvis_audio::{LangHint, MicSource, PttSignal, PushToTalk, SileroVad, VoiceEvent};
+use jarvis_core::config::Language;
+use jarvis_core::mode::Mode;
+use jarvis_core::traits::{OverlayCmd, ToastKind};
+use jarvis_guard::GuardEvent;
+use jarvis_uia::Uia;
+use tokio::sync::{broadcast, mpsc};
+use tokio_util::sync::CancellationToken;
+
+use crate::run_cmd::{
+    Prepared, TaskContext, check_drive_allowed, prepare, report_outcome, start_guard,
+};
+use crate::stt_cmd::build_stt;
+use crate::terminal::Terminal;
+use crate::{EnvironmentError, TaskStopped};
+
+/// Options of `jarvis listen`.
+pub struct ListenArgs<'a> {
+    pub run: bool,
+    pub mode: Mode,
+    pub planner: Option<&'a str>,
+    pub decider: Option<&'a str>,
+    pub stt: Option<&'a str>,
+    pub lang: Option<&'a str>,
+    pub hwnd: Option<isize>,
+    pub yes: bool,
+    pub no_overlay: bool,
+}
+
+fn lang_hint(lang: Option<&str>, config: Language) -> LangHint {
+    match lang {
+        Some(lang) => LangHint::parse(lang),
+        None => match config {
+            Language::Tr => LangHint::Tr,
+            Language::En => LangHint::En,
+            Language::Auto => LangHint::Auto,
+        },
+    }
+}
+
+/// Forwards the guard's push-to-talk events as [`PttSignal`]s.
+async fn bridge(
+    mut guard_events: broadcast::Receiver<GuardEvent>,
+    signals: mpsc::Sender<PttSignal>,
+) {
+    loop {
+        let signal = match guard_events.recv().await {
+            Ok(GuardEvent::PttDown) => PttSignal::Down,
+            Ok(GuardEvent::PttUp) => PttSignal::Up,
+            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Closed) => return,
+        };
+        if signals.send(signal).await.is_err() {
+            return;
+        }
+    }
+}
+
+pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
+    let Prepared {
+        paths,
+        config,
+        provider,
+        adapter,
+        decider,
+    } = prepare(args.planner, args.decider)?;
+    check_drive_allowed(&config, args.mode)?;
+    let stt = build_stt(
+        args.stt.unwrap_or(&config.models.stt),
+        &crate::run_cmd::catalog(&paths)?,
+    )?;
+    let lang = lang_hint(args.lang, config.language);
+    let vad = SileroVad::new().map_err(|e| EnvironmentError(e.to_string()))?;
+    let source = Arc::new(MicSource::new(&config.audio.input_device));
+    let hotkey = config.hotkeys.push_to_talk.clone();
+
+    let terminal = Terminal::start()?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let live = args.run && matches!(args.mode, Mode::Background | Mode::Drive);
+    if live && !args.yes {
+        let question = format!(
+            "Run spoken tasks in {} mode with {provider}? They will act on this computer. [y/N]",
+            args.mode
+        );
+        if !runtime.block_on(terminal.confirm(&question, None)) {
+            anyhow::bail!("cancelled before starting");
+        }
+    }
+    // Push-to-talk needs the keyboard hook in every mode; it also arms the kill switch.
+    let stop = CancellationToken::new();
+    let (guard, killed) = start_guard(&config, &runtime, &stop)?;
+    let (signals_tx, signals) = mpsc::channel(8);
+    let (events_tx, mut events) = mpsc::channel(8);
+    runtime.spawn(bridge(guard.subscribe(), signals_tx));
+    let ptt = PushToTalk::new(source, Arc::new(stt), Box::new(vad), lang);
+    runtime.spawn(async move { ptt.run(signals, events_tx).await });
+
+    let context = TaskContext {
+        paths,
+        config,
+        adapter,
+        decider,
+        terminal,
+        uia: Uia::spawn()?,
+        killed: Arc::clone(&killed),
+        screen: TaskContext::screen_overlay(args.no_overlay),
+    };
+    let overlay = context.overlay();
+    eprintln!(
+        "hold {hotkey} and speak; release to {}. Esc twice stops.",
+        if args.run {
+            "run the task"
+        } else {
+            "see the transcript"
+        }
+    );
+
+    let result: anyhow::Result<()> = runtime.block_on(async {
+        loop {
+            let event = tokio::select! {
+                () = stop.cancelled() => return Err(TaskStopped.into()),
+                event = events.recv() => event,
+            };
+            let Some(event) = event else {
+                return Err(EnvironmentError("the push-to-talk flow stopped".to_owned()).into());
+            };
+            match event {
+                VoiceEvent::Listening => {
+                    overlay.show(OverlayCmd::MicIndicator { on: true });
+                    eprintln!("listening…");
+                }
+                VoiceEvent::Tap => {
+                    overlay.show(OverlayCmd::MicIndicator { on: false });
+                    eprintln!("tap (hold longer to speak; the panel arrives in Phase 3)");
+                }
+                VoiceEvent::NoSpeech => {
+                    overlay.show(OverlayCmd::MicIndicator { on: false });
+                    eprintln!("no speech heard");
+                }
+                VoiceEvent::Transcribing { seconds } => {
+                    overlay.show(OverlayCmd::MicIndicator { on: false });
+                    eprintln!("transcribing {seconds:.1} s…");
+                }
+                VoiceEvent::Failed(message) => {
+                    overlay.show(OverlayCmd::Toast {
+                        text: message.clone(),
+                        kind: ToastKind::Error,
+                    });
+                }
+                VoiceEvent::Transcript { text, lang } => {
+                    println!("[{lang}] {text}");
+                    if !args.run {
+                        continue;
+                    }
+                    let outcome = context
+                        .run_task(&text, args.mode, args.hwnd, stop.child_token())
+                        .await?;
+                    if killed() {
+                        return Err(TaskStopped.into());
+                    }
+                    if let Err(err) = report_outcome(outcome) {
+                        eprintln!("{err}");
+                    }
+                    eprintln!("hold {hotkey} for the next task");
+                }
+            }
+        }
+    });
+    drop(guard);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_flag_overrides_the_setting() {
+        assert_eq!(lang_hint(Some("tr"), Language::En), LangHint::Tr);
+        assert_eq!(lang_hint(None, Language::En), LangHint::En);
+        assert_eq!(lang_hint(None, Language::Auto), LangHint::Auto);
+    }
+
+    #[tokio::test]
+    async fn guard_ptt_events_become_signals() {
+        let (guard_tx, guard_rx) = broadcast::channel(8);
+        let (signals_tx, mut signals) = mpsc::channel(8);
+        let task = tokio::spawn(bridge(guard_rx, signals_tx));
+        guard_tx.send(GuardEvent::KeyDown { vk: 0x11 }).unwrap();
+        guard_tx.send(GuardEvent::PttDown).unwrap();
+        guard_tx.send(GuardEvent::PttUp).unwrap();
+        drop(guard_tx);
+        assert_eq!(signals.recv().await, Some(PttSignal::Down));
+        assert_eq!(signals.recv().await, Some(PttSignal::Up));
+        task.await.unwrap();
+        assert_eq!(signals.recv().await, None);
+    }
+}

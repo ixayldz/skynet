@@ -3,10 +3,12 @@
 //! T2.1: microphone capture to 16 kHz mono f32 in a 30 s ring buffer.
 //! T2.2: Silero VAD v5 (ONNX Runtime, embedded model) and the speech segmenter.
 //! T2.3: the `Stt` trait and the OpenAI-compatible transcription adapter.
+//! T2.4: the push-to-talk flow (hold → record → trim → transcribe).
 
 #![warn(clippy::pedantic)]
 
 mod mic;
+mod ptt;
 mod resample;
 mod ring;
 mod stt;
@@ -14,6 +16,7 @@ mod vad;
 mod wav;
 
 pub use mic::{Mic, MicError, RING_SECONDS, SAMPLE_RATE, input_devices};
+pub use ptt::{AudioSource, MicSource, PttSignal, PushToTalk, Recording, TAP_MS, VoiceEvent};
 pub use resample::{Resampler, to_mono};
 pub use ring::RingBuffer;
 pub use stt::{

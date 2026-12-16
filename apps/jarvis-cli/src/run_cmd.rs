@@ -139,7 +139,12 @@ pub(crate) fn start_guard(
     runtime: &tokio::runtime::Runtime,
     cancel: &CancellationToken,
 ) -> anyhow::Result<(Guard, KillCheck)> {
-    let guard = Guard::start(config.safety.pointer_tolerance);
+    let hotkey: jarvis_guard::PttHotkey = config
+        .hotkeys
+        .push_to_talk
+        .parse()
+        .map_err(|e: jarvis_guard::PttHotkeyError| UsageError(e.to_string()))?;
+    let guard = Guard::start_with_hotkey(config.safety.pointer_tolerance, hotkey);
     if !guard.status().is_healthy() {
         return Err(EnvironmentError(format!(
             "live modes need the Esc×2 kill switch, but {}",
@@ -158,6 +163,139 @@ pub(crate) fn start_guard(
     Ok((guard, Arc::new(move || kill.is_killed())))
 }
 
+/// Everything a task needs that outlives one task (`jarvis run`, `jarvis listen`).
+pub(crate) struct TaskContext {
+    pub paths: Paths,
+    pub config: Config,
+    pub adapter: Arc<dyn ModelAdapter>,
+    pub decider: Option<Arc<dyn Decider>>,
+    pub terminal: Arc<Terminal>,
+    pub uia: Uia,
+    pub killed: KillCheck,
+    pub screen: Option<Arc<dyn Overlay>>,
+}
+
+impl TaskContext {
+    /// Starts the screen overlay unless `no_overlay` (falls back to terminal-only output).
+    pub(crate) fn screen_overlay(no_overlay: bool) -> Option<Arc<dyn Overlay>> {
+        if no_overlay {
+            return None;
+        }
+        match WindowsOverlay::start() {
+            Ok(overlay) => Some(overlay as Arc<dyn Overlay>),
+            Err(err) => {
+                eprintln!("warning: no screen overlay ({err}); highlights are off");
+                None
+            }
+        }
+    }
+
+    /// Terminal toasts plus the screen overlay.
+    pub(crate) fn overlay(&self) -> Arc<dyn Overlay> {
+        Arc::new(TerminalOverlay::new(self.screen.clone()))
+    }
+
+    /// Runs one planner task with a fresh gate, perceiver, recorder and run log.
+    pub(crate) async fn run_task(
+        &self,
+        task: &str,
+        mode: Mode,
+        hwnd: Option<isize>,
+        cancel: CancellationToken,
+    ) -> anyhow::Result<TaskOutcome> {
+        let policy = Policy::load_or_create(&self.paths.policy_file())
+            .map_err(|e| UsageError(e.to_string()))?;
+        let session = new_session_name();
+        let mut gate = SafetyGate::new(policy, &self.config.safety)
+            .with_audit(AuditLog::new(self.paths.audit_dir()), session.clone());
+        if let Some(decider) = &self.decider {
+            gate = gate.with_risk(Arc::new(DeciderRisk::new(Arc::clone(decider))));
+        }
+        let perceiver = Arc::new(WindowsPerceiver::new(
+            self.uia.clone(),
+            mode,
+            &self.config.perception,
+        ));
+        let actuator = Arc::new(WindowsActuator::new(
+            self.uia.clone(),
+            Arc::clone(&self.killed),
+        ));
+        let recorder = Arc::new(RunWriter::new(
+            &self.paths.run_file(&session),
+            session.clone(),
+        )?);
+        let confirm_timeout = Duration::from_secs(self.config.safety.confirm_timeout_s);
+        let planner_config = PlannerConfig {
+            limits: jarvis_brain::TaskLimits::from_config(&self.config.brain),
+            settle: self.config.settle.clone(),
+            ..PlannerConfig::default()
+        };
+        let target_lead = if self.screen.is_some() {
+            TARGET_LEAD
+        } else {
+            Duration::ZERO
+        };
+        let mut planner = Planner::new(
+            perceiver,
+            Arc::clone(&self.adapter),
+            actuator,
+            gate,
+            Arc::clone(&self.killed),
+            planner_config,
+        )
+        .with_confirmer(Arc::new(TerminalConfirmer::new(
+            Arc::clone(&self.terminal),
+            confirm_timeout,
+        )))
+        .with_responder(Arc::new(TerminalResponder::new(
+            Arc::clone(&self.terminal),
+            Duration::ZERO,
+        )))
+        .with_overlay(self.overlay())
+        .with_target_lead(target_lead)
+        .with_recorder(recorder.clone())
+        .with_decider(
+            self.decider
+                .clone()
+                .unwrap_or_else(|| Arc::new(HeuristicDecider)),
+        )
+        .with_target_elevated(Arc::new(jarvis_input::window_is_elevated))
+        .with_initial_target(hwnd)
+        .with_cancel(cancel);
+        let outcome = planner.run(task, mode).await;
+        if let Err(err) = recorder.finish() {
+            eprintln!("warning: could not write the run log: {err}");
+        }
+        eprintln!("run log: {}", self.paths.run_file(&session).display());
+        Ok(outcome)
+    }
+}
+
+/// Prints a task outcome; `Err` for anything but `done`.
+pub(crate) fn report_outcome(outcome: TaskOutcome) -> anyhow::Result<()> {
+    match outcome {
+        TaskOutcome::Done { summary, verified } => {
+            let note = if verified { "" } else { " (not verified)" };
+            println!("done{note}: {summary}");
+            Ok(())
+        }
+        TaskOutcome::Failed { reason } => anyhow::bail!("failed: {reason}"),
+        TaskOutcome::NeedsUser { question } => anyhow::bail!("needs your answer: {question}"),
+        TaskOutcome::Stopped => Err(TaskStopped.into()),
+    }
+}
+
+/// Refuses Drive mode unless `[safety] allow_drive_mode` is on.
+pub(crate) fn check_drive_allowed(config: &Config, mode: Mode) -> anyhow::Result<()> {
+    if mode == Mode::Drive && !config.safety.allow_drive_mode {
+        return Err(UsageError(
+            "Drive mode is off; set `[safety] allow_drive_mode = true` in jarvis.toml".to_owned(),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
     let Prepared {
         paths,
@@ -168,12 +306,7 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
     } = prepare(args.planner, args.decider)?;
 
     let live = matches!(args.mode, Mode::Background | Mode::Drive);
-    if args.mode == Mode::Drive && !config.safety.allow_drive_mode {
-        return Err(UsageError(
-            "Drive mode is off; set `[safety] allow_drive_mode = true` in jarvis.toml".to_owned(),
-        )
-        .into());
-    }
+    check_drive_allowed(&config, args.mode)?;
     let terminal = Terminal::start()?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -195,62 +328,16 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
     } else {
         (None, Arc::new(|| false))
     };
-
-    let policy =
-        Policy::load_or_create(&paths.policy_file()).map_err(|e| UsageError(e.to_string()))?;
-    let session = new_session_name();
-    let mut gate = SafetyGate::new(policy, &config.safety)
-        .with_audit(AuditLog::new(paths.audit_dir()), session.clone());
-    if let Some(decider) = &decider {
-        gate = gate.with_risk(Arc::new(DeciderRisk::new(Arc::clone(decider))));
-    }
-    let uia = Uia::spawn()?;
-    let perceiver = Arc::new(WindowsPerceiver::new(
-        uia.clone(),
-        args.mode,
-        &config.perception,
-    ));
-    let actuator = Arc::new(WindowsActuator::new(uia, Arc::clone(&killed)));
-    let recorder = Arc::new(RunWriter::new(&paths.run_file(&session), session.clone())?);
-    let confirm_timeout = Duration::from_secs(config.safety.confirm_timeout_s);
-    let planner_config = PlannerConfig {
-        limits: jarvis_brain::TaskLimits::from_config(&config.brain),
-        settle: config.settle.clone(),
-        ..PlannerConfig::default()
+    let context = TaskContext {
+        paths,
+        config,
+        adapter,
+        decider,
+        terminal,
+        uia: Uia::spawn()?,
+        killed,
+        screen: TaskContext::screen_overlay(args.no_overlay),
     };
-    let screen = if args.no_overlay {
-        None
-    } else {
-        match WindowsOverlay::start() {
-            Ok(overlay) => Some(overlay as Arc<dyn Overlay>),
-            Err(err) => {
-                eprintln!("warning: no screen overlay ({err}); highlights are off");
-                None
-            }
-        }
-    };
-    let target_lead = if screen.is_some() {
-        TARGET_LEAD
-    } else {
-        Duration::ZERO
-    };
-    let mut planner = Planner::new(perceiver, adapter, actuator, gate, killed, planner_config)
-        .with_confirmer(Arc::new(TerminalConfirmer::new(
-            Arc::clone(&terminal),
-            confirm_timeout,
-        )))
-        .with_responder(Arc::new(TerminalResponder::new(
-            Arc::clone(&terminal),
-            Duration::ZERO,
-        )))
-        .with_overlay(Arc::new(TerminalOverlay::new(screen)))
-        .with_target_lead(target_lead)
-        .with_recorder(recorder.clone())
-        .with_decider(decider.unwrap_or_else(|| Arc::new(HeuristicDecider)))
-        .with_target_elevated(Arc::new(jarvis_input::window_is_elevated))
-        .with_initial_target(args.hwnd)
-        .with_cancel(cancel);
-
     if !args.no_wait {
         eprintln!("click the window Jarvis should work in (or leave the desktop as is)");
         countdown(3);
@@ -258,22 +345,9 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
     if live {
         eprintln!("mode {}: press Esc twice to stop", args.mode);
     }
-    let outcome = runtime.block_on(planner.run(args.task, args.mode));
+    let outcome = runtime.block_on(context.run_task(args.task, args.mode, args.hwnd, cancel))?;
     drop(guard);
-    if let Err(err) = recorder.finish() {
-        eprintln!("warning: could not write the run log: {err}");
-    }
-    eprintln!("run log: {}", paths.run_file(&session).display());
-    match outcome {
-        TaskOutcome::Done { summary, verified } => {
-            let note = if verified { "" } else { " (not verified)" };
-            println!("done{note}: {summary}");
-            Ok(())
-        }
-        TaskOutcome::Failed { reason } => anyhow::bail!("failed: {reason}"),
-        TaskOutcome::NeedsUser { question } => anyhow::bail!("needs your answer: {question}"),
-        TaskOutcome::Stopped => Err(TaskStopped.into()),
-    }
+    report_outcome(outcome)
 }
 
 /// `jarvis keys set <vendor>`: reads the key without echo and stores it.
