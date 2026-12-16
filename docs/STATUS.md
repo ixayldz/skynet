@@ -140,9 +140,9 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 ## Manual checks pending
 <!-- For [m] tasks: exact steps a human should perform and the expected result. -->
 - **T2.3 STT (live)**
-  1. Store a key: `jarvis keys set openai` (or Groq: `jarvis keys set groq`).
+  1. Store a key: `jarvis keys set openai` (for another OpenAI-compatible server such as Groq: `jarvis keys set openai-compatible`).
   2. Record Turkish: `jarvis mic record --seconds 5 --out tr.wav` and say "Arama kutusuna kedi yaz ve ara". Record English the same way to `en.wav`.
-  3. `jarvis stt tr.wav --lang tr --stt openai:gpt-4o-mini-transcribe` and `jarvis stt en.wav --lang en --stt openai:gpt-4o-mini-transcribe` (Groq: `--stt groq:whisper-large-v3-turbo`). Expected: the spoken sentence printed, language `tr` / `en`, latency shown; with `--lang auto` short Turkish phrases may be misdetected (documented).
+  3. `jarvis stt tr.wav --lang tr --stt openai:gpt-4o-mini-transcribe` and `jarvis stt en.wav --lang en --stt openai:gpt-4o-mini-transcribe` (Groq: `--stt openai-compatible:whisper-large-v3-turbo@https://api.groq.com/openai/v1`). Expected: the spoken sentence printed, language `tr` / `en`, latency shown; with `--lang auto` short Turkish phrases may be misdetected (documented).
 - **T2.1 Mic capture**
   1. `.\target\release\jarvis.exe mic list` lists your microphone(s).
   2. `.\target\release\jarvis.exe mic record --seconds 5 --out mic.wav`, speak during the 5 s. Expected: the level bar moves while you speak, the output says about 5.0 s with a peak above 0.05, and the Windows mic indicator in the taskbar disappears when the command ends.
