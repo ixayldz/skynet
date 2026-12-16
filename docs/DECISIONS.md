@@ -45,7 +45,9 @@ Accepted. `docs/12-CODING-STANDARDS.md` lists `image` (jpeg/png) and optional `t
 this machine (release): `image` 0.25.10 encoder ≈40 ms on a real 1080p desktop frame and ≈100 ms on synthetic noise;
 `jpeg-encoder` 0.7.1 with the `simd` feature ≈10 ms and ≈20 ms respectively. `turbojpeg` 1.6.0 builds libjpeg-turbo
 through CMake/NASM, neither of which is available in this toolchain, so it was not chosen. Decision: add
-`jpeg-encoder = { version = "0.7.1", features = ["simd"] }` to `jarvis-capture` (and the workspace dependency list);
-`image` stays as a dev-dependency only, used by capture tests to decode and verify the produced JPEG. Consequences:
-one extra pure-Rust dependency; quality <90 defaults to 4:2:0; revisit turbojpeg in the Phase 4 latency pass if a CMake
-toolchain is available.
+`jpeg-encoder = { version = "0.7.1", features = ["simd"] }` to `jarvis-capture` (and the workspace dependency list).
+T4.3 made `image` 0.25.10 (jpeg feature only, already a dev-dependency for capture tests) a regular dependency of
+`jarvis-capture` too, because `draw_marks` decodes the captured JPEG before drawing Set-of-Marks boxes and labels;
+`jpeg-encoder` still does every encode. Consequences: one extra pure-Rust dependency at runtime (already in the tree);
+each attached frame pays one JPEG decode + re-encode for the marks; quality <90 defaults to 4:2:0; revisit turbojpeg
+or a GPU path in the Phase 4 latency pass if that cost shows up.

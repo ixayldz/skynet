@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures::StreamExt;
-use jarvis_core::config::SettleConfig;
+use jarvis_core::config::{ImagePolicy, SettleConfig};
 use jarvis_core::ir::{Action, ActionEnvelope, ActionOutcome, ActionSource, ObsId, WaitCond};
 use jarvis_core::mode::Mode;
 use jarvis_core::model::{ModelAdapter, ModelError, StreamEvent};
@@ -51,15 +51,18 @@ pub trait UserResponder: Send + Sync {
 const PREFETCH_MAX_AGE: Duration = Duration::from_secs(30);
 
 /// What the first turn will observe: the planner's own rule (a frame only when the model
-/// has vision), so a prefetch taken while the user speaks can replace it.
+/// has vision and `image_policy` allows images; the first turn counts as an unknown app),
+/// so a prefetch taken while the user speaks can replace it.
 #[must_use]
 pub fn first_observe_request(
     caps: &jarvis_core::model::Capabilities,
+    image_policy: ImagePolicy,
     hwnd: Option<isize>,
 ) -> ObserveRequest {
     ObserveRequest {
         hwnd,
-        include_frame: caps.vision == jarvis_core::model::Vision::Yes,
+        include_frame: caps.vision == jarvis_core::model::Vision::Yes
+            && image_policy != ImagePolicy::Never,
     }
 }
 
@@ -84,6 +87,8 @@ pub struct PlannerConfig {
     pub model_notes: Option<String>,
     /// Countdown shown on the confirmation pill (`[safety] confirm_timeout_s`).
     pub confirm_seconds: u32,
+    /// When frames are attached to observations (`[perception] image_policy`).
+    pub image_policy: ImagePolicy,
 }
 
 impl Default for PlannerConfig {
@@ -94,6 +99,7 @@ impl Default for PlannerConfig {
             system_prompt: crate::prompt::PLANNER_PROMPT.to_owned(),
             model_notes: None,
             confirm_seconds: 10,
+            image_policy: ImagePolicy::Auto,
         }
     }
 }
@@ -137,12 +143,14 @@ impl Planner {
         let executor = Executor::new(actuator, Arc::clone(&killed));
         let prompt = PromptBuilder::new()
             .with_system(config.system_prompt.clone())
-            .with_model_notes(config.model_notes.clone());
+            .with_model_notes(config.model_notes.clone())
+            .with_image_policy(config.image_policy);
         let machine = TaskMachine::new(
             "",
             Mode::DryRun,
             adapter.id().0.clone(),
             adapter.caps().clone(),
+            config.image_policy,
             config.limits,
             prompt,
         );
@@ -271,12 +279,13 @@ impl Planner {
         pointer: Option<jarvis_core::ir::Point>,
     ) -> TaskOutcome {
         let started = Instant::now();
-        let prompt = PromptBuilder::new();
+        let prompt = PromptBuilder::new().with_image_policy(self.config.image_policy);
         self.machine = TaskMachine::new(
             text,
             mode,
             "reflex".to_owned(),
             self.adapter.caps().clone(),
+            self.config.image_policy,
             self.config.limits,
             prompt,
         );
@@ -459,12 +468,14 @@ impl Planner {
     pub async fn run(&mut self, task: &str, mode: Mode) -> TaskOutcome {
         let prompt = PromptBuilder::new()
             .with_system(self.config.system_prompt.clone())
-            .with_model_notes(self.config.model_notes.clone());
+            .with_model_notes(self.config.model_notes.clone())
+            .with_image_policy(self.config.image_policy);
         self.machine = TaskMachine::new(
             task,
             mode,
             self.adapter.id().0.clone(),
             self.adapter.caps().clone(),
+            self.config.image_policy,
             self.config.limits,
             prompt,
         );

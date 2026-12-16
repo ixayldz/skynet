@@ -4,7 +4,9 @@
 
 pub mod render;
 
-pub use render::{RenderOptions, render_observation, render_observation_diff};
+pub use render::{
+    FrameMark, RenderOptions, frame_marks, render_observation, render_observation_diff,
+};
 
 use std::time::Instant;
 

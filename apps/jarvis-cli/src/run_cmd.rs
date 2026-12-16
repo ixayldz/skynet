@@ -304,6 +304,7 @@ impl TaskContext {
             settle: self.config.settle.clone(),
             confirm_seconds: u32::try_from(self.config.safety.confirm_timeout_s)
                 .unwrap_or(u32::MAX),
+            image_policy: self.config.perception.image_policy,
             ..PlannerConfig::default()
         };
         // Reflexes skip the highlight lead: they aim at < 15 ms to the OS event (NFR-1).

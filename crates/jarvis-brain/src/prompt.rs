@@ -6,6 +6,7 @@
 //! against the previous one (`docs/03-ACTION-IR.md` §5); outcome notes are in each screen's
 //! `notes:` footer.
 
+use jarvis_core::config::ImagePolicy;
 use jarvis_core::model::{
     Block, CacheBreakpoint, Capabilities, ChatRequest, Message, Role, Vision,
 };
@@ -32,6 +33,7 @@ pub struct TurnRecord {
 pub struct PromptBuilder {
     system: String,
     model_notes: Option<String>,
+    image_policy: ImagePolicy,
 }
 
 impl PromptBuilder {
@@ -41,7 +43,15 @@ impl PromptBuilder {
         Self {
             system: PLANNER_PROMPT.to_owned(),
             model_notes: None,
+            image_policy: ImagePolicy::Auto,
         }
+    }
+
+    /// Sets when attached frames are sent to the model (`[perception] image_policy`).
+    #[must_use]
+    pub fn with_image_policy(mut self, policy: ImagePolicy) -> Self {
+        self.image_policy = policy;
+        self
     }
 
     /// Replaces the static system prompt (tests, or a future localized prompt).
@@ -72,7 +82,7 @@ impl PromptBuilder {
         turns: &[TurnRecord],
         caps: &Capabilities,
     ) -> ChatRequest {
-        let image = image_block(observation, caps);
+        let image = image_block(observation, caps, self.image_policy);
         let mut messages = Vec::with_capacity(turns.len() * 2 + 1);
         let task_line = format!("Task: {task}");
         for (index, turn) in turns.iter().enumerate() {
@@ -171,8 +181,12 @@ pub(crate) fn render(observation: &Observation, elapsed_secs: f64) -> String {
     )
 }
 
-fn image_block(observation: &Observation, caps: &Capabilities) -> Option<Block> {
-    if caps.vision != Vision::Yes {
+fn image_block(
+    observation: &Observation,
+    caps: &Capabilities,
+    policy: ImagePolicy,
+) -> Option<Block> {
+    if caps.vision != Vision::Yes || policy == ImagePolicy::Never {
         return None;
     }
     let frame = observation.frame.as_ref()?;
@@ -319,6 +333,15 @@ mod tests {
             ..Capabilities::default()
         };
         let request = PromptBuilder::new().build("x", "screen", &obs, &[], &caps);
+        assert!(
+            !request.messages[0]
+                .content
+                .iter()
+                .any(|b| matches!(b, Block::Image { .. }))
+        );
+        let request = PromptBuilder::new()
+            .with_image_policy(ImagePolicy::Never)
+            .build("x", "screen", &obs, &[], &Capabilities::default());
         assert!(
             !request.messages[0]
                 .content

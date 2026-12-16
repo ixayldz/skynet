@@ -8,15 +8,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use jarvis_brain::{Confirmer, Planner, PlannerConfig, TaskLimits, TaskOutcome, UserResponder};
-use jarvis_core::config::{SafetyConfig, SettleConfig};
+use jarvis_brain::{
+    Confirmer, Planner, PlannerConfig, TaskLimits, TaskOutcome, UserResponder,
+    first_observe_request,
+};
+use jarvis_core::config::{ImagePolicy, SafetyConfig, SettleConfig};
 use jarvis_core::fakes::{FakeActuator, FakePerceiver};
 use jarvis_core::ir::{Action, ActionOutcome, ElRef, ObsId, Rect};
 use jarvis_core::mode::Mode;
 use jarvis_core::model::{
-    Block, Capabilities, ChatRequest, EventStream, ModelAdapter, ModelError, ModelId,
+    Block, Capabilities, ChatRequest, EventStream, ModelAdapter, ModelError, ModelId, Vision,
 };
-use jarvis_core::obs::{Observation, Pattern, UiNode, UiTree};
+use jarvis_core::obs::{Frame, Observation, Pattern, UiNode, UiTree};
 use jarvis_models::FakeAdapter;
 use jarvis_safety::{GatedAction, Policy, SafetyGate};
 use tokio_util::sync::CancellationToken;
@@ -198,6 +201,7 @@ fn request_text(request: &ChatRequest) -> String {
 
 struct Harness {
     planner: Planner,
+    perceiver: Arc<FakePerceiver>,
     adapter: Arc<RecordingAdapter>,
     actuator: Arc<FakeActuator>,
     confirmer: Arc<ScriptedConfirmer>,
@@ -229,6 +233,24 @@ fn harness_with(
     confirmer: ScriptedConfirmer,
     responder: ScriptedResponder,
 ) -> Harness {
+    harness_configured(
+        script,
+        observations,
+        limits,
+        confirmer,
+        responder,
+        ImagePolicy::Auto,
+    )
+}
+
+fn harness_configured(
+    script: &str,
+    observations: Vec<Observation>,
+    limits: TaskLimits,
+    confirmer: ScriptedConfirmer,
+    responder: ScriptedResponder,
+    image_policy: ImagePolicy,
+) -> Harness {
     let adapter = Arc::new(RecordingAdapter::new(script));
     let actuator = Arc::new(FakeActuator::new());
     let confirmer = Arc::new(confirmer);
@@ -239,14 +261,15 @@ fn harness_with(
     let config = PlannerConfig {
         limits,
         settle: fast_settle(),
+        image_policy,
         ..PlannerConfig::default()
     };
-    let perceiver = FakePerceiver::new();
+    let perceiver = Arc::new(FakePerceiver::new());
     for observation in observations {
         perceiver.push_observation(observation);
     }
     let planner = Planner::new(
-        Arc::new(perceiver),
+        perceiver.clone(),
         adapter.clone(),
         actuator.clone(),
         gate(),
@@ -258,6 +281,7 @@ fn harness_with(
     .with_cancel(cancel.clone());
     Harness {
         planner,
+        perceiver,
         adapter,
         actuator,
         confirmer,
@@ -265,6 +289,59 @@ fn harness_with(
         killed,
         cancel,
     }
+}
+
+fn rich_observation(obs_id: u64) -> Observation {
+    let mut nodes = vec![UiNode::new(el(1), "window", "App")];
+    for index in 0..5u32 {
+        let mut button = UiNode::new(el(index + 2), "button", format!("Button {index}"));
+        button.depth = 1;
+        button.patterns.push(Pattern::Invoke);
+        button.bounds = Some(Rect::new(
+            10 + i32::try_from(index).unwrap() * 90,
+            10,
+            80,
+            30,
+        ));
+        nodes.push(button);
+    }
+    Observation::new(
+        ObsId(obs_id),
+        Mode::Background,
+        UiTree {
+            nodes,
+            focus: Some(0),
+            window_title: "App".to_owned(),
+            process_name: "app.exe".to_owned(),
+            pid: 1,
+            hwnd: 1,
+        },
+    )
+}
+
+fn with_frame(mut observation: Observation) -> Observation {
+    observation.frame = Some(Frame {
+        id: observation.obs_id.0,
+        captured_at: std::time::Instant::now(),
+        width: 640,
+        height: 360,
+        scale_x: 1.0,
+        scale_y: 1.0,
+        origin_x: 0,
+        origin_y: 0,
+        jpeg: bytes::Bytes::from_static(&[0xFF, 0xD8, 0xFF, 0xD9]),
+        dirty: true,
+    });
+    observation
+}
+
+fn request_has_image(request: &ChatRequest) -> bool {
+    request.messages.iter().any(|message| {
+        message
+            .content
+            .iter()
+            .any(|block| matches!(block, Block::Image { .. }))
+    })
 }
 
 #[tokio::test]
@@ -1118,4 +1195,152 @@ async fn later_turns_send_a_diff_and_keep_the_first_screen_in_history() {
     {
         assert_eq!(message, &requests[1].messages[i]);
     }
+}
+
+#[test]
+fn first_observe_request_follows_vision_and_image_policy() {
+    let vision = Capabilities::default();
+    let text_only = Capabilities {
+        vision: Vision::No,
+        ..Capabilities::default()
+    };
+    let probe = Capabilities {
+        vision: Vision::Probe,
+        ..Capabilities::default()
+    };
+    for policy in [ImagePolicy::Auto, ImagePolicy::Always, ImagePolicy::Never] {
+        let request = first_observe_request(&vision, policy, Some(9));
+        assert_eq!(request.hwnd, Some(9));
+        assert_eq!(
+            request.include_frame,
+            policy != ImagePolicy::Never,
+            "{policy:?}"
+        );
+        assert!(!first_observe_request(&text_only, policy, Some(9)).include_frame);
+        assert!(!first_observe_request(&probe, policy, None).include_frame);
+    }
+}
+
+#[tokio::test]
+async fn image_policy_never_requests_no_frames_and_sends_no_images() {
+    let script = "focus e2\n---\ndone \"ok\"";
+    let observations = (1..=4).map(|n| with_frame(rich_observation(n))).collect();
+    let mut h = harness_configured(
+        script,
+        observations,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+        ImagePolicy::Never,
+    );
+    let outcome = h.planner.run("press", Mode::Background).await;
+    assert!(
+        matches!(outcome, TaskOutcome::Done { verified: true, .. }),
+        "{outcome:?}"
+    );
+    let requests = h.perceiver.requests();
+    assert!(!requests.is_empty());
+    assert!(
+        requests.iter().all(|request| !request.include_frame),
+        "{requests:?}"
+    );
+    let model_requests = h.adapter.requests();
+    assert!(!model_requests.is_empty());
+    assert!(
+        model_requests
+            .iter()
+            .all(|request| !request_has_image(request)),
+        "ImagePolicy::Never must strip frames even if an observation has one"
+    );
+}
+
+#[tokio::test]
+async fn image_policy_always_requests_a_frame_on_every_planner_turn() {
+    let script = "focus e2\n---\ndone \"ok\"";
+    let observations = (1..=4).map(|n| with_frame(rich_observation(n))).collect();
+    let mut h = harness_configured(
+        script,
+        observations,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+        ImagePolicy::Always,
+    );
+    let outcome = h.planner.run("press", Mode::Background).await;
+    assert!(
+        matches!(outcome, TaskOutcome::Done { verified: true, .. }),
+        "{outcome:?}"
+    );
+    let requests = h.perceiver.requests();
+    assert!(requests.len() >= 2, "{requests:?}");
+    assert!(requests[0].include_frame, "{requests:?}");
+    assert!(requests[1].include_frame, "{requests:?}");
+    let model_requests = h.adapter.requests();
+    assert_eq!(model_requests.len(), 2);
+    assert!(
+        model_requests.iter().all(request_has_image),
+        "Always should send the attached image with each turn"
+    );
+}
+
+#[tokio::test]
+async fn image_policy_auto_asks_for_the_image_only_on_the_first_turn_for_a_rich_tree() {
+    let script = "focus e2\n---\ndone \"ok\"";
+    let observations = (1..=4).map(|n| with_frame(rich_observation(n))).collect();
+    let mut h = harness_configured(
+        script,
+        observations,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+        ImagePolicy::Auto,
+    );
+    let outcome = h.planner.run("press", Mode::Background).await;
+    assert!(
+        matches!(outcome, TaskOutcome::Done { verified: true, .. }),
+        "{outcome:?}"
+    );
+    let requests = h.perceiver.requests();
+    assert!(requests.len() >= 2, "{requests:?}");
+    assert!(
+        requests[0].include_frame,
+        "turn 1 counts as an unknown app: {requests:?}"
+    );
+    assert!(
+        !requests[1].include_frame,
+        "five actionable elements are enough without an image: {requests:?}"
+    );
+    let model_requests = h.adapter.requests();
+    assert_eq!(model_requests.len(), 2);
+    assert!(request_has_image(&model_requests[0]));
+}
+
+#[tokio::test]
+async fn image_policy_auto_requests_a_frame_after_look_even_for_a_rich_tree() {
+    let script = "look\n---\nfocus e2\n---\ndone \"ok\"";
+    let observations = (1..=5).map(rich_observation).collect();
+    let mut h = harness_configured(
+        script,
+        observations,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+        ImagePolicy::Auto,
+    );
+    let outcome = h.planner.run("look then press", Mode::Background).await;
+    assert!(
+        matches!(outcome, TaskOutcome::Done { verified: true, .. }),
+        "{outcome:?}"
+    );
+    let requests = h.perceiver.requests();
+    assert!(requests.len() >= 3, "{requests:?}");
+    assert!(requests[0].include_frame, "{requests:?}");
+    assert!(
+        requests[1].include_frame,
+        "look must ask for an image on the next observation: {requests:?}"
+    );
+    assert!(
+        !requests[2].include_frame,
+        "the look request is consumed by one observation: {requests:?}"
+    );
 }

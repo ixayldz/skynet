@@ -6,6 +6,7 @@
 
 use std::time::Instant;
 
+use jarvis_core::config::ImagePolicy;
 use jarvis_core::ir::{Action, ActionEnvelope, ActionOutcome, ActionSource, ObsId};
 use jarvis_core::mode::Mode;
 use jarvis_core::model::{Capabilities, ModelError, Vision};
@@ -27,6 +28,7 @@ pub struct TaskMachine {
     mode: Mode,
     model_id: String,
     caps: Capabilities,
+    image_policy: ImagePolicy,
     limits: TaskLimits,
     prompt: PromptBuilder,
     started: Instant,
@@ -66,6 +68,7 @@ impl TaskMachine {
         mode: Mode,
         model_id: impl Into<String>,
         caps: Capabilities,
+        image_policy: ImagePolicy,
         limits: TaskLimits,
         prompt: PromptBuilder,
     ) -> Self {
@@ -75,6 +78,7 @@ impl TaskMachine {
             mode,
             model_id: model_id.into(),
             caps,
+            image_policy,
             limits,
             prompt,
             started: Instant::now(),
@@ -334,8 +338,13 @@ impl TaskMachine {
                 Vec::new()
             }
             Action::Look { .. } => {
-                self.look_requested = true;
-                self.notes.push("the planner asked for an image".to_owned());
+                if self.image_policy == ImagePolicy::Never || self.caps.vision != Vision::Yes {
+                    self.notes
+                        .push("images are disabled for this model or image_policy".to_owned());
+                } else {
+                    self.look_requested = true;
+                    self.notes.push("the planner asked for an image".to_owned());
+                }
                 Vec::new()
             }
             Action::Wait { cond, timeout_ms } => vec![Effect::Wait { cond, timeout_ms }],
@@ -583,12 +592,20 @@ impl TaskMachine {
         if self.caps.vision != Vision::Yes {
             return false;
         }
-        if self.look_requested || self.last_action_pixel {
-            return true;
+        match self.image_policy {
+            ImagePolicy::Never => false,
+            ImagePolicy::Always => true,
+            ImagePolicy::Auto => {
+                if self.look_requested || self.last_action_pixel {
+                    return true;
+                }
+                // First turn of a task is treated as an unknown app; later turns only when
+                // UIA has fewer than 5 actionable elements (`docs/07-BRAIN.md` §4).
+                self.observation
+                    .as_ref()
+                    .is_none_or(|observation| actionable_count(&observation.tree) < 5)
+            }
         }
-        self.observation
-            .as_ref()
-            .is_none_or(|observation| actionable_count(&observation.tree) < 5)
     }
 
     fn fail(&mut self, reason: &str) -> Vec<Effect> {
@@ -610,6 +627,56 @@ impl TaskMachine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jarvis_core::ir::ElRef;
+    use jarvis_core::obs::{Pattern, UiNode, UiTree};
+
+    fn el(n: u32) -> ElRef {
+        ElRef::new(n).expect("element")
+    }
+
+    fn tree_with_actions(count: usize) -> UiTree {
+        let mut nodes = vec![UiNode::new(el(1), "window", "App")];
+        for index in 0..count {
+            let number = u32::try_from(index).expect("index fits") + 2;
+            let mut button = UiNode::new(el(number), "button", format!("Button {index}"));
+            button.depth = 1;
+            button.patterns.push(Pattern::Invoke);
+            nodes.push(button);
+        }
+        UiTree {
+            nodes,
+            ..UiTree::default()
+        }
+    }
+
+    fn observation_with_actions(count: usize) -> Observation {
+        Observation::new(ObsId(2), Mode::Background, tree_with_actions(count))
+    }
+
+    fn machine(policy: ImagePolicy, vision: Vision) -> TaskMachine {
+        TaskMachine::new(
+            "test",
+            Mode::Background,
+            "fake:test",
+            Capabilities {
+                vision,
+                ..Capabilities::default()
+            },
+            policy,
+            TaskLimits::default(),
+            PromptBuilder::new().with_image_policy(policy),
+        )
+    }
+
+    fn observe_frame(effects: &[Effect]) -> bool {
+        effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::Observe { include_frame } => Some(*include_frame),
+                _ => None,
+            })
+            .expect("expected an observe effect")
+    }
 
     #[test]
     fn limits_come_from_the_config() {
@@ -617,5 +684,93 @@ mod tests {
         let limits = TaskLimits::from_config(&config);
         assert_eq!(limits.max_turns, 15);
         assert_eq!(limits.max_actions, 120);
+    }
+
+    #[test]
+    fn auto_image_policy_requests_frames_only_when_the_rule_says_so() {
+        let mut machine = machine(ImagePolicy::Auto, Vision::Yes);
+        assert!(
+            observe_frame(&machine.start()),
+            "the first turn is treated as an unknown app"
+        );
+
+        let effects = machine.on_event(TaskEvent::Observation(observation_with_actions(5)));
+        assert!(
+            matches!(effects.as_slice(), [Effect::CallModel]),
+            "{effects:?}"
+        );
+        assert!(
+            !machine.include_frame(),
+            "five actionable elements are enough without an image"
+        );
+
+        machine.look_requested = true;
+        assert!(machine.include_frame(), "a requested look attaches a frame");
+        machine.look_requested = false;
+        machine.last_action_pixel = true;
+        assert!(
+            machine.include_frame(),
+            "a pixel action asks for a picture of the result"
+        );
+        machine.last_action_pixel = false;
+        machine.observation = Some(observation_with_actions(4));
+        assert!(
+            machine.include_frame(),
+            "fewer than five actionable elements needs the image"
+        );
+    }
+
+    #[test]
+    fn always_requests_frames_even_when_uia_has_enough_actions() {
+        let mut machine = machine(ImagePolicy::Always, Vision::Yes);
+        assert!(observe_frame(&machine.start()));
+        machine.observation = Some(observation_with_actions(20));
+        assert!(machine.include_frame());
+    }
+
+    #[test]
+    fn never_and_non_vision_models_never_request_frames() {
+        for (policy, vision) in [
+            (ImagePolicy::Never, Vision::Yes),
+            (ImagePolicy::Auto, Vision::No),
+            (ImagePolicy::Always, Vision::No),
+            (ImagePolicy::Never, Vision::No),
+        ] {
+            let mut machine = machine(policy, vision);
+            assert!(
+                !observe_frame(&machine.start()),
+                "{policy:?}/{vision:?} must not start with a frame"
+            );
+            machine.observation = Some(observation_with_actions(1));
+            machine.look_requested = true;
+            machine.last_action_pixel = true;
+            assert!(
+                !machine.include_frame(),
+                "{policy:?}/{vision:?} must never request a frame"
+            );
+        }
+    }
+
+    #[test]
+    fn look_is_refused_with_a_note_when_images_are_disabled() {
+        let mut machine = machine(ImagePolicy::Never, Vision::Yes);
+        let _ = machine.start();
+        let _ = machine.on_event(TaskEvent::Observation(observation_with_actions(5)));
+        let effects = machine.on_event(TaskEvent::Line {
+            text: "look".to_owned(),
+            line_no: 1,
+        });
+        assert!(effects.is_empty(), "{effects:?}");
+        assert!(!machine.look_requested);
+        assert!(
+            machine
+                .notes
+                .iter()
+                .any(|note| note.contains("images are disabled")),
+            "{:?}",
+            machine.notes
+        );
+        let effects = machine.on_event(TaskEvent::TurnEnded);
+        assert!(!observe_frame(&effects));
     }
 }

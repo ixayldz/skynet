@@ -26,6 +26,16 @@ const PATTERN_ORDER: [Pattern; 7] = [
     Pattern::Focus,
 ];
 
+/// A visible element's box in frame pixels, used for Set-of-Marks images
+/// (`docs/01-PRD.md` FR-14, `docs/03-ACTION-IR.md` §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameMark {
+    /// Element reference (`eN`) drawn next to the box.
+    pub el: ElRef,
+    /// Bounding box in frame pixels.
+    pub rect: Rect,
+}
+
 /// Options for [`render_observation`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct RenderOptions {
@@ -163,6 +173,43 @@ pub fn render_observation_diff(
         let _ = write!(out, "\nuser: \"{}\"", escape(user));
     }
     Some(out)
+}
+
+/// Element boxes to draw on a Set-of-Marks frame (`docs/03-ACTION-IR.md` §5).
+///
+/// Uses the same pruning, depth limit and element cap as the observation text, so a mark
+/// is drawn for every rendered element with bounds and none for hidden or truncated ones.
+/// Boxes are in frame pixels; an empty result means there is no frame or nothing to mark.
+#[must_use]
+pub fn frame_marks(tree: &UiTree, opts: &RenderOptions) -> Vec<FrameMark> {
+    let Some(frame) = &opts.frame else {
+        return Vec::new();
+    };
+    let visible = build_visible(tree);
+    let mut plan = Vec::new();
+    plan_children(&visible, 0, None, opts, &mut plan);
+    let mut marks = Vec::new();
+    let mut rendered_elements = 0usize;
+    for line in &plan {
+        let PlanLine::Elem { vis, .. } = line else {
+            continue;
+        };
+        if rendered_elements >= opts.max_elements {
+            break;
+        }
+        rendered_elements += 1;
+        let Some(bounds) = vis.node.bounds else {
+            continue;
+        };
+        let rect = to_frame_rect(frame, bounds);
+        if rect.w > 0 && rect.h > 0 {
+            marks.push(FrameMark {
+                el: vis.node.el,
+                rect,
+            });
+        }
+    }
+    marks
 }
 
 /// Renders `tree` as compact observation text (`docs/03-ACTION-IR.md` §5).

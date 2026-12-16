@@ -138,7 +138,7 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                 &config.perception,
             )),
             Arc::clone(&adapter),
-            first_observe_request(adapter.caps(), args.hwnd),
+            first_observe_request(adapter.caps(), config.perception.image_policy, args.hwnd),
             runtime.handle().clone(),
         ))
     });

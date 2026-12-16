@@ -4,8 +4,8 @@
 use jarvis_core::ir::{ElRef, ObsId, Rect};
 use jarvis_core::mode::Mode;
 use jarvis_core::obs::{
-    FrameGeometry, Pattern, RenderOptions, UiNode, UiTree, render_observation,
-    render_observation_diff,
+    FrameGeometry, FrameMark, Pattern, RenderOptions, UiNode, UiTree, frame_marks,
+    render_observation, render_observation_diff,
 };
 
 fn el(n: u32) -> ElRef {
@@ -341,6 +341,96 @@ fn no_frame_omits_boxes_and_maps_boxes_through_frame_geometry() {
         framed.ends_with("e1 button \"Go\" @ 50,40,50,25"),
         "{framed}"
     );
+}
+
+#[test]
+fn frame_marks_maps_visible_elements_to_frame_pixels_and_skips_unbounded_or_hidden_ones() {
+    let mut window = node(1, 0, "window", "App");
+    window.bounds = Some(Rect::new(100, 50, 400, 300));
+    let mut button = node(2, 1, "button", "Go");
+    button.bounds = Some(Rect::new(140, 70, 80, 40));
+    let mut offscreen = node(3, 1, "button", "Hidden");
+    offscreen.offscreen = true;
+    offscreen.bounds = Some(Rect::new(140, 200, 80, 40));
+    let text = node(4, 1, "text", "Label");
+    let mut unnamed = node(5, 1, "pane", "");
+    unnamed.bounds = Some(Rect::new(0, 0, 10, 10));
+    let mut disabled = node(6, 1, "button", "");
+    disabled.enabled = false;
+    disabled.bounds = Some(Rect::new(0, 0, 10, 10));
+    let tree = UiTree {
+        nodes: vec![window, button, offscreen, text, unnamed, disabled],
+        ..UiTree::default()
+    };
+
+    // No frame: nothing to mark.
+    assert!(frame_marks(&tree, &RenderOptions::default()).is_empty());
+
+    // Scaled capture: origin (50, 20), half-size frame (2 screen px per frame px).
+    let opts = RenderOptions {
+        frame: Some(FrameGeometry {
+            origin_x: 50,
+            origin_y: 20,
+            scale_x: 2.0,
+            scale_y: 2.0,
+            width: 640,
+            height: 360,
+        }),
+        ..RenderOptions::default()
+    };
+    assert_eq!(
+        frame_marks(&tree, &opts),
+        vec![
+            FrameMark {
+                el: el(1),
+                rect: Rect::new(25, 15, 200, 150),
+            },
+            FrameMark {
+                el: el(2),
+                rect: Rect::new(45, 25, 40, 20),
+            },
+        ]
+    );
+}
+
+#[test]
+fn frame_marks_respects_the_element_cap_like_the_observation_text() {
+    let window = node(1, 0, "window", "App");
+    let mut go = node(2, 1, "button", "Go");
+    go.bounds = Some(Rect::new(10, 10, 20, 20));
+    let unbounded = node(3, 1, "text", "Label");
+    let mut later = node(4, 1, "button", "Later");
+    later.bounds = Some(Rect::new(40, 10, 20, 20));
+    let tree = UiTree {
+        nodes: vec![window, go, unbounded, later],
+        ..UiTree::default()
+    };
+    let opts = RenderOptions {
+        frame: Some(FrameGeometry {
+            origin_x: 0,
+            origin_y: 0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            width: 100,
+            height: 100,
+        }),
+        max_elements: 2,
+        ..RenderOptions::default()
+    };
+    // e1 (no bounds) and e2 (mark) fill the two slots; e3/e4 are truncated like in the text.
+    assert_eq!(
+        frame_marks(&tree, &opts),
+        vec![FrameMark {
+            el: el(2),
+            rect: Rect::new(10, 10, 20, 20),
+        }]
+    );
+    let text = render(&tree, &opts);
+    assert!(text.contains("e1 window \"App\""), "{text}");
+    assert!(text.contains(" e2 button \"Go\""), "{text}");
+    assert!(!text.contains("e3"), "{text}");
+    assert!(!text.contains("e4"), "{text}");
+    assert!(text.contains("… 2 more under e1"), "{text}");
 }
 
 #[test]

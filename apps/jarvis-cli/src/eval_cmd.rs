@@ -163,6 +163,7 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
                 PlannerConfig {
                     limits: jarvis_brain::TaskLimits::from_config(&config.brain),
                     settle: config.settle.clone(),
+                    image_policy: config.perception.image_policy,
                     ..PlannerConfig::default()
                 },
             )

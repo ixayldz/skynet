@@ -59,8 +59,11 @@ Effects are executed by the runtime (`Observe`, `CallModel`, `Execute`, `ShowOve
 Limits (config): `max_turns = 15`, `max_actions = 120`, `turn_timeout = 120 s`, `task_timeout = 10 min`.
 
 ## 4. Planner turn
-1. Build `Observation` (UIA snapshot; frame if `caps.vision` and (`look` requested, or tree has < 5 actionable
-   elements, or the previous action was a pixel action, or turn 1 with an unknown app)).
+1. Build `Observation` (UIA snapshot; frame if `caps.vision` and `[perception] image_policy` allows it: `never`
+   never attaches a frame, `always` attaches on every planner observation, `auto` attaches when `look` was
+   requested, the tree has < 5 actionable elements, the previous action was a pixel action, or turn 1 with an
+   unknown app — taken as the first observation of a task). An attached frame is a Set-of-Marks image
+   (`03-ACTION-IR.md` §5); `vision = false` models never get frames, even with `always`.
 2. Build `ChatRequest` with the fixed prompt layout (`04-MODEL-ADAPTERS.md` §6).
 3. Stream. For each `ActLine`: parse → envelope → gate → enqueue to executor. The executor runs actions **in order**;
    after each, it waits for **settle** before the next one *only if* the next action depends on UI state

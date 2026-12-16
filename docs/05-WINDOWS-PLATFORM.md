@@ -42,6 +42,9 @@ Enable only the features you need in each crate's `Cargo.toml`. Typical features
 4. Encode JPEG quality 70–80 (`turbojpeg` if available, else `image` crate's JPEG encoder; measure both).
 5. Publish `Frame { id, captured_at, width, height, scale_x, scale_y, origin_x, origin_y, jpeg: Bytes, dirty: bool }`
    on a `watch` channel.
+6. Set-of-Marks (T4.3, only for frames attached to an observation): `draw_marks` decodes the JPEG, draws a box and
+   an `eN` label for every rendered element in frame pixels (`jarvis-core::obs::frame_marks`), and re-encodes at
+   `jpeg_quality`; the frame geometry is unchanged.
 
 ### Change detection
 - Keep a 64×36 grayscale thumbnail of each frame; `changed = mean_abs_diff > threshold` (default 2.0/255).

@@ -5,12 +5,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use jarvis_capture::{CaptureOptions, CaptureTarget, capture_once};
+use jarvis_capture::{CaptureOptions, CaptureTarget, capture_once, draw_marks};
 use jarvis_core::CoreError;
 use jarvis_core::config::{ImagePolicy, PerceptionConfig};
 use jarvis_core::ir::ObsId;
 use jarvis_core::mode::Mode;
-use jarvis_core::obs::Observation;
+use jarvis_core::obs::{Observation, RenderOptions, frame_marks};
 use jarvis_core::traits::{ObserveRequest, Perceiver, UiChange};
 use jarvis_uia::{SnapshotOptions, SnapshotTarget, Uia};
 use tokio::sync::broadcast;
@@ -24,6 +24,8 @@ pub struct WindowsPerceiver {
     mode: Mode,
     snapshot: SnapshotOptions,
     capture: CaptureOptions,
+    max_elements: usize,
+    max_depth: u16,
     image_policy: ImagePolicy,
     next_obs: AtomicU64,
 }
@@ -32,18 +34,22 @@ impl WindowsPerceiver {
     /// A perceiver for `uia` using the `[perception]` limits.
     #[must_use]
     pub fn new(uia: Uia, mode: Mode, perception: &PerceptionConfig) -> Self {
+        let max_depth = u16::try_from(perception.max_depth).unwrap_or(u16::MAX);
+        let max_nodes = usize::try_from(perception.max_elements).unwrap_or(usize::MAX);
         Self {
             uia,
             mode,
             snapshot: SnapshotOptions {
-                max_depth: u16::try_from(perception.max_depth).unwrap_or(u16::MAX),
-                max_nodes: usize::try_from(perception.max_elements).unwrap_or(usize::MAX),
+                max_depth,
+                max_nodes,
             },
             capture: CaptureOptions {
                 max_edge: perception.image_max_edge,
                 jpeg_quality: perception.jpeg_quality,
                 ..CaptureOptions::default()
             },
+            max_elements: max_nodes,
+            max_depth,
             image_policy: perception.image_policy,
             next_obs: AtomicU64::new(1),
         }
@@ -73,7 +79,38 @@ impl Perceiver for WindowsPerceiver {
                 tokio::task::spawn_blocking(move || capture_once(target, options, FRAME_TIMEOUT))
                     .await;
             match captured {
-                Ok(Ok(frame)) => observation.frame = Some(frame.frame),
+                Ok(Ok(captured)) => {
+                    let frame = captured.frame;
+                    let options = RenderOptions {
+                        obs_id,
+                        mode: self.mode,
+                        frame: Some(frame.geometry()),
+                        max_elements: self.max_elements,
+                        max_depth: self.max_depth,
+                        ..RenderOptions::default()
+                    };
+                    let marks = frame_marks(&observation.tree, &options);
+                    let quality = self.capture.jpeg_quality;
+                    let fallback = frame.clone();
+                    let marked =
+                        tokio::task::spawn_blocking(move || draw_marks(&frame, &marks, quality))
+                            .await;
+                    match marked {
+                        Ok(Ok(frame)) => observation.frame = Some(frame),
+                        Ok(Err(err)) => {
+                            observation
+                                .errors
+                                .push(format!("Set-of-Marks drawing failed: {err}"));
+                            observation.frame = Some(fallback);
+                        }
+                        Err(err) => {
+                            observation
+                                .errors
+                                .push(format!("Set-of-Marks task failed: {err}"));
+                            observation.frame = Some(fallback);
+                        }
+                    }
+                }
                 Ok(Err(err)) => observation
                     .errors
                     .push(format!("frame capture failed: {err}")),

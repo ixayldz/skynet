@@ -8,6 +8,7 @@
 //! See `docs/05-WINDOWS-PLATFORM.md` §1.
 
 mod error;
+mod marks;
 mod process;
 mod session;
 mod thumbnail;
@@ -22,6 +23,7 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE};
 
 pub use error::CaptureError;
+pub use marks::draw_marks;
 pub use process::{
     CaptureOptions, DEFAULT_JPEG_QUALITY, DEFAULT_MAX_EDGE, FrameMask, apply_mask_bgra,
     fit_max_edge,

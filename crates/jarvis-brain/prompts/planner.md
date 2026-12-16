@@ -41,7 +41,8 @@ previous screen: "+ eN …" new element, "~ eN …" changed element (its full ne
 listed are unchanged and keep their eN. A screen may also be a full list again (e.g. another window).
 
 Coordinates for pixel actions are frame pixels (the attached image's pixels). Element references (eN) are only valid
-for the observation you are answering.
+for the observation you are answering. When an image is attached it is a Set-of-Marks image: visible elements are
+outlined and labelled with their eN id (the same numbers as the element list).
 
 Examples:
 Task: write "hello" in Notepad.
