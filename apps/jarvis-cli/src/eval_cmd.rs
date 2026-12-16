@@ -1,0 +1,472 @@
+//! `jarvis eval`: runs the eval suite and writes `eval-report-<date>.md` + JSON
+//! (`docs/11-TESTING-EVAL.md` §3).
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use jarvis_brain::{HeuristicDecider, TaskOutcome};
+use jarvis_core::mode::Mode;
+use jarvis_eval::{
+    CheckResult, EvalRecorder, EvalTask, Probe, Report, SetupStep, TaskResult, load_suite,
+    render_markdown, run_check,
+};
+use jarvis_guard::Guard;
+use jarvis_runtime::{KillCheck, Planner, PlannerConfig, WindowsActuator, WindowsPerceiver};
+use jarvis_safety::{AuditLog, Policy, SafetyGate};
+use jarvis_uia::{SnapshotOptions, SnapshotTarget, Uia};
+use tokio_util::sync::CancellationToken;
+
+use crate::desktop::{TopWindow, clipboard_text, close_window, top_windows};
+use crate::run_cmd::{Prepared, prepare, start_guard};
+use crate::runs::new_session_name;
+use crate::terminal::Terminal;
+use crate::{TaskStopped, UsageError};
+
+/// How long setup may take to show the target window.
+const WINDOW_WAIT: Duration = Duration::from_secs(15);
+/// How long checks are retried after the run (apps write state on their next frame).
+const CHECK_GRACE: Duration = Duration::from_secs(2);
+const POLL: Duration = Duration::from_millis(100);
+
+/// Options of `jarvis eval`.
+pub struct EvalArgs<'a> {
+    pub suite: &'a str,
+    pub planner: Option<&'a str>,
+    pub decider: Option<&'a str>,
+    pub repeat: u32,
+    pub only: Option<&'a str>,
+    pub desktop: bool,
+    pub yes: bool,
+    pub dir: Option<&'a Path>,
+}
+
+/// Finds `eval/tasks`: `--dir`, then the current directory and its parents, then the
+/// executable's parents (a `target/…` build inside the repository).
+fn tasks_dir(explicit: Option<&Path>) -> anyhow::Result<PathBuf> {
+    if let Some(dir) = explicit {
+        return Ok(dir.to_path_buf());
+    }
+    let mut starts = vec![std::env::current_dir()?];
+    if let Ok(exe) = std::env::current_exe() {
+        starts.push(exe);
+    }
+    for start in starts {
+        for dir in start.ancestors() {
+            let candidate = dir.join("eval").join("tasks");
+            if candidate.is_dir() {
+                return Ok(candidate);
+            }
+        }
+    }
+    Err(UsageError("cannot find eval/tasks; pass --dir <path>".to_owned()).into())
+}
+
+pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
+    let dir = tasks_dir(args.dir)?;
+    let mut tasks = load_suite(&dir, args.suite).map_err(|e| UsageError(e.to_string()))?;
+    if let Some(only) = args.only {
+        tasks.retain(|t| t.id == only);
+        if tasks.is_empty() {
+            return Err(UsageError(format!("no task `{only}` in suite `{}`", args.suite)).into());
+        }
+    }
+    let Prepared {
+        paths,
+        config,
+        provider,
+        adapter,
+        decider,
+    } = prepare(args.planner, args.decider)?;
+    let runnable: Vec<&EvalTask> = tasks
+        .iter()
+        .filter(|t| args.desktop || !t.desktop)
+        .collect();
+    if runnable.iter().any(|t| t.mode == Mode::Drive) && !config.safety.allow_drive_mode {
+        return Err(UsageError(
+            "a task needs Drive mode; set `[safety] allow_drive_mode = true` in jarvis.toml"
+                .to_owned(),
+        )
+        .into());
+    }
+
+    let terminal = Terminal::start()?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let live = runnable
+        .iter()
+        .any(|t| matches!(t.mode, Mode::Background | Mode::Drive));
+    if live && !args.yes {
+        let question = format!(
+            "Run {} eval task(s) of `{}` with {provider}? They open test windows and act on them. [y/N]",
+            runnable.len() * args.repeat as usize,
+            args.suite
+        );
+        if !runtime.block_on(terminal.confirm(&question, None)) {
+            anyhow::bail!("cancelled before starting");
+        }
+    }
+    let stop_all = CancellationToken::new();
+    let (guard, killed): (Option<Guard>, KillCheck) = if live {
+        let (guard, killed) = start_guard(&config, &runtime, &stop_all)?;
+        eprintln!("press Esc twice to stop the eval");
+        (Some(guard), killed)
+    } else {
+        (None, Arc::new(|| false))
+    };
+    let uia = Uia::spawn()?;
+    let actuator = Arc::new(WindowsActuator::new(uia.clone(), Arc::clone(&killed)));
+    let fixture = std::env::current_exe()?.with_file_name("jarvis-fixture.exe");
+
+    let mut report = Report {
+        suite: args.suite.to_owned(),
+        planner: provider.to_string(),
+        started: time::OffsetDateTime::now_utc()
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_default(),
+        results: Vec::new(),
+    };
+    'tasks: for task in &tasks {
+        if task.desktop && !args.desktop {
+            report.results.push(TaskResult::skipped(
+                &task.id,
+                "desktop task; run with --desktop",
+            ));
+            continue;
+        }
+        for attempt in 1..=args.repeat.max(1) {
+            if killed() || stop_all.is_cancelled() {
+                break 'tasks;
+            }
+            eprintln!("== {} (try {attempt})", task.id);
+            let policy = Policy::load_or_create(&paths.policy_file())
+                .map_err(|e| UsageError(e.to_string()))?;
+            let session = format!("eval-{}-{}", new_session_name(), task.id);
+            let gate = SafetyGate::new(policy, &config.safety)
+                .with_audit(AuditLog::new(paths.audit_dir()), session);
+            let perceiver = Arc::new(WindowsPerceiver::new(
+                uia.clone(),
+                task.mode,
+                &config.perception,
+            ));
+            let recorder = Arc::new(EvalRecorder::new());
+            let cancel = stop_all.child_token();
+            let planner = Planner::new(
+                perceiver,
+                Arc::clone(&adapter),
+                actuator.clone(),
+                gate,
+                Arc::clone(&killed),
+                PlannerConfig {
+                    limits: jarvis_brain::TaskLimits::from_config(&config.brain),
+                    settle: config.settle.clone(),
+                    ..PlannerConfig::default()
+                },
+            )
+            .with_recorder(recorder.clone())
+            .with_decider(
+                decider
+                    .clone()
+                    .unwrap_or_else(|| Arc::new(HeuristicDecider)),
+            )
+            .with_target_elevated(Arc::new(jarvis_input::window_is_elevated))
+            .with_cancel(cancel.clone());
+            let result = run_task(
+                task,
+                attempt,
+                planner,
+                &TaskEnv {
+                    runtime: &runtime,
+                    uia: &uia,
+                    fixture: &fixture,
+                    recorder: &recorder,
+                    cancel: &cancel,
+                },
+            );
+            eprintln!(
+                "   {} — {} ({})",
+                if result.success { "pass" } else { "FAIL" },
+                result.outcome,
+                result.detail
+            );
+            report.results.push(result);
+        }
+    }
+    drop(guard);
+
+    let markdown = render_markdown(&report);
+    print!("{markdown}");
+    let out_dir = paths.data_dir().join("eval");
+    std::fs::create_dir_all(&out_dir)?;
+    let stamp: String = report
+        .started
+        .chars()
+        .take(19)
+        .map(|c| if c == ':' { '-' } else { c })
+        .collect();
+    let md_path = out_dir.join(format!("eval-report-{stamp}.md"));
+    std::fs::write(&md_path, &markdown)?;
+    std::fs::write(
+        md_path.with_extension("json"),
+        serde_json::to_string_pretty(&report)?,
+    )?;
+    eprintln!("report: {}", md_path.display());
+    if killed() || stop_all.is_cancelled() {
+        return Err(TaskStopped.into());
+    }
+    Ok(())
+}
+
+struct TaskEnv<'a> {
+    runtime: &'a tokio::runtime::Runtime,
+    uia: &'a Uia,
+    fixture: &'a Path,
+    recorder: &'a EvalRecorder,
+    cancel: &'a CancellationToken,
+}
+
+/// Processes and windows a task opened; cleaned up on drop.
+struct Teardown {
+    children: Vec<Child>,
+    close_title: Option<String>,
+}
+
+impl Drop for Teardown {
+    fn drop(&mut self) {
+        for child in &mut self.children {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if let Some(close) = &self.close_title {
+            for window in top_windows() {
+                if title_matches(&window.title, close) {
+                    close_window(window.hwnd);
+                }
+            }
+        }
+    }
+}
+
+fn title_matches(title: &str, pattern: &str) -> bool {
+    let title = title.to_lowercase();
+    pattern
+        .split('|')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .any(|p| title.contains(&p.to_lowercase()))
+}
+
+fn ms_since(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+fn run_task(task: &EvalTask, attempt: u32, mut planner: Planner, env: &TaskEnv<'_>) -> TaskResult {
+    let fail = |outcome: &str, detail: String| {
+        TaskResult::ran(
+            &task.id,
+            attempt,
+            false,
+            outcome.to_owned(),
+            detail,
+            0,
+            env.recorder.metrics(),
+        )
+    };
+    let tmp = match tempfile::Builder::new().prefix("jarvis-eval-").tempdir() {
+        Ok(tmp) => tmp,
+        Err(err) => return fail("setup failed", err.to_string()),
+    };
+    let tmp_path = tmp.path().to_path_buf();
+    let mut teardown = Teardown {
+        children: Vec::new(),
+        close_title: task
+            .close_title
+            .as_deref()
+            .map(|t| jarvis_eval_expand(t, &tmp_path)),
+    };
+    let before: Vec<isize> = top_windows().iter().map(|w| w.hwnd).collect();
+    for line in &task.setup {
+        if let Err(err) = run_setup(line, &tmp_path, env.fixture, &mut teardown.children) {
+            return fail("setup failed", err);
+        }
+    }
+    let target = task
+        .target
+        .as_deref()
+        .map(|t| jarvis_eval_expand(t, &tmp_path));
+    let Some(hwnd) = wait_for_target(target.as_deref(), &teardown.children, &before) else {
+        return fail(
+            "setup failed",
+            "the target window did not appear".to_owned(),
+        );
+    };
+
+    let prompt = task.prompt_for(&tmp_path);
+    let started = Instant::now();
+    let timeout = Duration::from_secs(task.timeout_s);
+    planner = planner.with_initial_target(Some(hwnd));
+    let outcome = env
+        .runtime
+        .block_on(async { tokio::time::timeout(timeout, planner.run(&prompt, task.mode)).await });
+    let outcome = match outcome {
+        Ok(TaskOutcome::Done { verified, .. }) => if verified {
+            "done"
+        } else {
+            "done (not verified)"
+        }
+        .to_owned(),
+        Ok(TaskOutcome::Failed { reason }) => format!("failed: {reason}"),
+        Ok(TaskOutcome::NeedsUser { question }) => format!("asked: {question}"),
+        Ok(TaskOutcome::Stopped) => "stopped".to_owned(),
+        Err(_) => {
+            env.cancel.cancel();
+            "timeout".to_owned()
+        }
+    };
+    let duration_ms = ms_since(started);
+    drop(planner);
+
+    let probe = DesktopProbe { uia: env.uia, hwnd };
+    let checks: Vec<_> = task.check.iter().map(|c| c.expand(&tmp_path)).collect();
+    let deadline = Instant::now() + CHECK_GRACE;
+    let results: Vec<CheckResult> = loop {
+        let results: Vec<CheckResult> = checks.iter().map(|c| run_check(c, &probe)).collect();
+        // Negative checks ("not deleted") must hold right away; only wait for positives.
+        if results.iter().all(|r| r.passed) || Instant::now() >= deadline {
+            break results;
+        }
+        std::thread::sleep(POLL);
+    };
+    let success = results.iter().all(|r| r.passed);
+    let detail = results
+        .iter()
+        .map(|r| r.detail.as_str())
+        .collect::<Vec<_>>()
+        .join("; ");
+    drop(teardown);
+    TaskResult::ran(
+        &task.id,
+        attempt,
+        success,
+        outcome,
+        detail,
+        duration_ms,
+        env.recorder.metrics(),
+    )
+}
+
+fn jarvis_eval_expand(text: &str, tmp: &Path) -> String {
+    text.replace("{tmp}", &tmp.display().to_string())
+}
+
+fn run_setup(
+    line: &str,
+    tmp: &Path,
+    fixture: &Path,
+    children: &mut Vec<Child>,
+) -> Result<(), String> {
+    match SetupStep::parse(line, tmp)? {
+        SetupStep::Mkdir(path) => {
+            std::fs::create_dir_all(&path).map_err(|e| format!("mkdir {}: {e}", path.display()))
+        }
+        SetupStep::Write { path, text } => {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+            }
+            std::fs::write(&path, text).map_err(|e| format!("write {}: {e}", path.display()))
+        }
+        SetupStep::Launch { program, args } => {
+            let program_path = if program == "fixture-app" {
+                fixture.to_path_buf()
+            } else {
+                PathBuf::from(&program)
+            };
+            let child = Command::new(&program_path)
+                .args(&args)
+                .spawn()
+                .map_err(|e| format!("launch {}: {e}", program_path.display()))?;
+            children.push(child);
+            Ok(())
+        }
+    }
+}
+
+/// The window to work in: by title when the task names one, else a new window of a
+/// launched process. Polls while setup windows appear (setup, not the UI hot path).
+fn wait_for_target(target: Option<&str>, children: &[Child], before: &[isize]) -> Option<isize> {
+    let pids: Vec<u32> = children.iter().map(Child::id).collect();
+    let deadline = Instant::now() + WINDOW_WAIT;
+    loop {
+        let windows = top_windows();
+        let found = match target {
+            Some(pattern) => windows
+                .iter()
+                .find(|w| title_matches(&w.title, pattern))
+                .map(|w: &TopWindow| w.hwnd),
+            None => windows
+                .iter()
+                .find(|w| pids.contains(&w.pid) && !before.contains(&w.hwnd))
+                .map(|w| w.hwnd),
+        };
+        if found.is_some() {
+            return found;
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+struct DesktopProbe<'a> {
+    uia: &'a Uia,
+    hwnd: isize,
+}
+
+impl Probe for DesktopProbe<'_> {
+    fn window_titles(&self) -> Vec<String> {
+        top_windows().into_iter().map(|w| w.title).collect()
+    }
+
+    fn element_texts(&self) -> Result<Vec<(String, Option<String>)>, String> {
+        let tree = self
+            .uia
+            .snapshot(
+                SnapshotTarget::Window(self.hwnd),
+                &SnapshotOptions::default(),
+            )
+            .map_err(|e| e.to_string())?;
+        // Password values are never read by the snapshot (`value` stays None).
+        Ok(tree
+            .nodes
+            .into_iter()
+            .map(|node| (node.name, node.value))
+            .collect())
+    }
+
+    fn clipboard_text(&self) -> Option<String> {
+        clipboard_text()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_patterns_are_case_insensitive_alternatives() {
+        assert!(title_matches("Hesap Makinesi", "Calculator|hesap makinesi"));
+        assert!(title_matches("note.txt - Notepad", "note.txt"));
+        assert!(!title_matches("Jarvis Fixture", "Calculator| "));
+    }
+
+    #[test]
+    fn finds_the_repository_tasks_from_the_crate_dir() {
+        let dir = tasks_dir(None).unwrap();
+        assert!(dir.join("basic").is_dir(), "{}", dir.display());
+    }
+}

@@ -1,0 +1,5 @@
+id = "fixture-contact"
+suite = "basic"
+prompt = "Select the contact Tolga in the Jarvis Fixture app (scroll the Contacts list if needed)"
+setup = ["launch fixture-app --state-file {tmp}\\s.json"]
+check = { kind = "state_json", path = "{tmp}\\s.json", equals = { selected_contact = "Tolga" } }

@@ -1,0 +1,8 @@
+# Starts from the fixture as a neutral window so nothing else on screen is observed.
+id = "open-folder"
+suite = "basic"
+prompt = "Open the folder {tmp}\\JarvisEvalFolder in File Explorer"
+setup = ["mkdir {tmp}\\JarvisEvalFolder", "launch fixture-app"]
+check = { kind = "window_title", contains = "JarvisEvalFolder" }
+desktop = true
+close_title = "JarvisEvalFolder"

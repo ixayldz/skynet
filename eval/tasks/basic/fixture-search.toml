@@ -1,0 +1,5 @@
+id = "fixture-search"
+suite = "basic"
+prompt = "Search for kedi in the Jarvis Fixture app"
+setup = ["launch fixture-app --state-file {tmp}\\s.json"]
+check = { kind = "state_json", path = "{tmp}\\s.json", equals = { results = "Results for kedi" } }

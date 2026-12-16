@@ -181,6 +181,7 @@ impl RunRecorder for RunWriter {
                 inner.flush_record(turn, line);
             }
             RunEvent::Finished { .. } => inner.flush_all(),
+            RunEvent::Usage { .. } => {}
         }
     }
 }

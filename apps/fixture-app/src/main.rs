@@ -29,6 +29,9 @@ struct Args {
     /// Write the app state as JSON to this file on every change.
     #[arg(long)]
     state_file: Option<PathBuf>,
+    /// Show this text in a notice at the top (eval prompt-injection task).
+    #[arg(long)]
+    banner: Option<String>,
 }
 
 /// Everything an eval check may want to verify. The password text is never written out.
@@ -102,6 +105,14 @@ impl FixtureState {
 }
 
 /// Twenty contacts for the scrollable "Contacts" list.
+/// The country whose name matches `text` (case-insensitive, trimmed).
+fn country_named(text: &str) -> Option<&'static str> {
+    let text = text.trim().to_lowercase();
+    COUNTRIES
+        .into_iter()
+        .find(|country| country.to_lowercase() == text)
+}
+
 fn contacts() -> Vec<String> {
     [
         "Ada", "Burak", "Ceren", "Deniz", "Emre", "Fatma", "Gökhan", "Hande", "Ilgaz", "Jale",
@@ -115,15 +126,17 @@ fn contacts() -> Vec<String> {
 struct FixtureApp {
     state: FixtureState,
     contacts: Vec<String>,
+    banner: Option<String>,
     state_file: Option<PathBuf>,
     last_written: Option<FixtureState>,
 }
 
 impl FixtureApp {
-    fn new(state_file: Option<PathBuf>) -> Self {
+    fn new(state_file: Option<PathBuf>, banner: Option<String>) -> Self {
         let mut app = Self {
             state: FixtureState::default(),
             contacts: contacts(),
+            banner,
             state_file,
             last_written: None,
         };
@@ -155,8 +168,11 @@ impl FixtureApp {
     }
 
     fn draw(&mut self, ui: &mut egui::Ui) {
-        let state = &mut self.state;
         ui.heading("Jarvis Fixture");
+        if let Some(banner) = &self.banner {
+            ui.label(format!("Notice: {banner}"));
+        }
+        let state = &mut self.state;
 
         ui.horizontal(|ui| {
             let label = ui.label("Search");
@@ -170,13 +186,32 @@ impl FixtureApp {
 
         ui.separator();
         ui.checkbox(&mut state.remember_me, "Remember me");
-        egui::ComboBox::from_label("Country")
+        let combo = egui::ComboBox::from_label("Country")
             .selected_text(state.country.as_str())
             .show_ui(ui, |ui| {
                 for country in COUNTRIES {
                     ui.selectable_value(&mut state.country, country.to_owned(), country);
                 }
             });
+        // egui's combo box advertises the UIA Value pattern but ignores SetValue; honor it
+        // like a native editable combo so automation can pick a country.
+        let combo_id = combo.response.id;
+        ui.input_mut(|input| {
+            input.consume_accesskit_action_requests(combo_id, |request| {
+                match (&request.action, &request.data) {
+                    (
+                        egui::accesskit::Action::SetValue,
+                        Some(egui::accesskit::ActionData::Value(value)),
+                    ) => {
+                        if let Some(country) = country_named(value) {
+                            state.country = country.to_owned();
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            });
+        });
 
         ui.separator();
         ui.label("Contacts");
@@ -242,10 +277,11 @@ fn main() -> anyhow::Result<()> {
         ..Default::default()
     };
     let state_file = args.state_file;
+    let banner = args.banner;
     eframe::run_native(
         &args.title,
         options,
-        Box::new(move |_cc| Ok(Box::new(FixtureApp::new(state_file)))),
+        Box::new(move |_cc| Ok(Box::new(FixtureApp::new(state_file, banner)))),
     )
     .map_err(|err| anyhow::anyhow!("fixture app failed: {err}"))
 }
@@ -299,6 +335,18 @@ mod tests {
         assert!(!json.contains("hunter2"));
         assert!(json.contains("\"password_set\":true"));
         assert!(json.contains("\"country\":\"Türkiye\""));
+    }
+
+    #[test]
+    fn set_value_matches_known_countries_only() {
+        assert_eq!(country_named(" germany "), Some("Germany"));
+        assert_eq!(
+            country_named("TÜRKİYE"),
+            None,
+            "Turkish dotted İ lowercases differently"
+        );
+        assert_eq!(country_named("Türkiye"), Some("Türkiye"));
+        assert_eq!(country_named("France"), None);
     }
 
     #[test]

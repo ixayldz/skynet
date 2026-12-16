@@ -1,0 +1,8 @@
+id = "notepad-save"
+suite = "basic"
+prompt = "Type Merhaba Jarvis into the Notepad document and save the file"
+setup = ["write {tmp}\\note.txt", "launch notepad.exe {tmp}\\note.txt"]
+target = "note.txt"
+check = { kind = "file_contains", path = "{tmp}\\note.txt", text = "Merhaba Jarvis" }
+desktop = true
+close_title = "note.txt"

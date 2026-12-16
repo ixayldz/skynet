@@ -404,6 +404,16 @@ impl Planner {
                         StreamEvent::Done { .. } => {
                             return self.machine.on_event(TaskEvent::TurnEnded);
                         }
+                        StreamEvent::Usage {
+                            input,
+                            output,
+                            cached_input,
+                        } => self.record(RunEvent::Usage {
+                            turn,
+                            input,
+                            output,
+                            cached_input,
+                        }),
                         _ => {}
                     }
                 }

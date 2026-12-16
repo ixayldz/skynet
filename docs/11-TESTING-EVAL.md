@@ -33,8 +33,15 @@ check = { kind = "state_json", path = "{tmp}/s.json", equals = { result = "Resul
 timeout_s = 60
 mode = "background"
 ```
-Check kinds: `state_json`, `file_exists`, `file_contains`, `window_title`, `uia_value` (element by name has value),
-`clipboard`. Teardown kills launched processes.
+Check kinds: `state_json` (`equals` / `not_equals`), `file_exists` (`absent = true` for "must not exist"),
+`file_contains`, `window_title`, `uia_value` (an element of the target window, optionally filtered by `name`, whose
+value or name contains `value`), `clipboard`. `check` may be one table or an array; all must pass. `|` separates
+alternatives in titles and values (localized UIs). Optional fields: `target` (window title substring; default: the
+first launched process's new window), `close_title` (windows closed at teardown), `desktop = true` (uses the user's
+own apps; only run with `--desktop`). Setup steps: `launch <program> [args]` (`fixture-app` = the fixture next to the
+CLI), `mkdir <path>`, `write <path> [text]`; `{tmp}` is a fresh temp directory per task. The eval confirmer always
+answers no. Teardown kills launched processes and closes `close_title` windows. The fixture's `--banner <text>` shows
+injected screen text for the prompt-injection task.
 
 Suites:
 - `basic` (Phase 1, 10 tasks): fixture search, checkbox, combo, list scroll+select, Notepad type+save to temp file,

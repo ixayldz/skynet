@@ -95,7 +95,7 @@ Use `figment` (TOML + env) or `config` crate; validate on load and print **all**
 | `jarvis keys set <provider>` / `jarvis keys list` | store key in Credential Manager (hidden prompt) / list names | 1 |
 | `jarvis models [<vendor>]` | list catalog vendors, or a vendor's curated + live models with the recommended one marked | 1 |
 | `jarvis replay <runs.jsonl>` | latency table | 1 |
-| `jarvis eval [--suite s] [--planner p] [--repeat n]` | run eval tasks, write report | 1/5 |
+| `jarvis eval [--suite s] [--planner p] [--decider d] [--repeat n] [--only id] [--desktop] [--yes] [--dir path]` | run eval tasks, write report (`<data>/eval/eval-report-<date>.md` + `.json`); `--desktop` also runs tasks that use your own Notepad/Calculator/Explorer | 1/5 |
 | `jarvis mcp [--http]` | MCP server | 5 |
 | `jarvis recipes list\|show\|rm` | manage recipes | 4 |
 

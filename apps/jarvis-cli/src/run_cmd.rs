@@ -81,7 +81,17 @@ fn resolve_key(
         .map_err(|e| EnvironmentError(e.to_string()))?)
 }
 
-pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
+/// Paths, config and the models a task needs (`jarvis run`, `jarvis eval`).
+pub(crate) struct Prepared {
+    pub paths: Paths,
+    pub config: Config,
+    pub provider: ProviderString,
+    pub adapter: Arc<dyn ModelAdapter>,
+    pub decider: Option<Arc<dyn Decider>>,
+}
+
+/// Loads config and keys and builds the planner (and optional decider) adapters.
+pub(crate) fn prepare(planner: Option<&str>, decider: Option<&str>) -> anyhow::Result<Prepared> {
     let paths = Paths::discover()?;
     paths.ensure_dirs()?;
     let config = Config::load(&paths).map_err(|e| UsageError(e.to_string()))?;
@@ -89,13 +99,13 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
     let registry = Registry::builtin()
         .with_overrides(&config.models.overrides)
         .map_err(|e| UsageError(e.to_string()))?;
-    let provider_text = args.planner.unwrap_or(&config.models.planner);
+    let provider_text = planner.unwrap_or(&config.models.planner);
     let provider: ProviderString = provider_text
         .parse()
         .map_err(|e: jarvis_models::ProviderError| UsageError(e.to_string()))?;
     let key = resolve_key(&catalog, &provider.vendor, &KeyringStore)?;
     let adapter = build_adapter(&provider, &catalog, &registry, key)?;
-    let decider_text = args.decider.unwrap_or(&config.models.decider).trim();
+    let decider_text = decider.unwrap_or(&config.models.decider).trim();
     let decider: Option<Arc<dyn Decider>> = match decider_text {
         "" | "heuristic" => None,
         text if text.starts_with("local:") => {
@@ -112,6 +122,50 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
             Some(Arc::new(ModelDecider::new(decider_adapter)))
         }
     };
+
+    Ok(Prepared {
+        paths,
+        config,
+        provider,
+        adapter,
+        decider,
+    })
+}
+
+/// Starts the guard for a live mode; refuses when the kill switch cannot be installed
+/// (AGENTS.md hard rule). Kill cancels `cancel`; the returned check reports the kill.
+pub(crate) fn start_guard(
+    config: &Config,
+    runtime: &tokio::runtime::Runtime,
+    cancel: &CancellationToken,
+) -> anyhow::Result<(Guard, KillCheck)> {
+    let guard = Guard::start(config.safety.pointer_tolerance);
+    if !guard.status().is_healthy() {
+        return Err(EnvironmentError(format!(
+            "live modes need the Esc×2 kill switch, but {}",
+            guard.status()
+        ))
+        .into());
+    }
+    let kill = guard.kill_switch();
+    let mut watch = kill.subscribe();
+    let on_kill = cancel.clone();
+    runtime.spawn(async move {
+        if watch.wait_for(|killed| *killed).await.is_ok() {
+            on_kill.cancel();
+        }
+    });
+    Ok((guard, Arc::new(move || kill.is_killed())))
+}
+
+pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
+    let Prepared {
+        paths,
+        config,
+        provider,
+        adapter,
+        decider,
+    } = prepare(args.planner, args.decider)?;
 
     let live = matches!(args.mode, Mode::Background | Mode::Drive);
     if args.mode == Mode::Drive && !config.safety.allow_drive_mode {
@@ -134,34 +188,12 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
             anyhow::bail!("cancelled before starting");
         }
     }
-    // Live modes refuse to start without the kill switch (AGENTS.md hard rule).
-    let guard = if live {
-        let guard = Guard::start(config.safety.pointer_tolerance);
-        if !guard.status().is_healthy() {
-            return Err(EnvironmentError(format!(
-                "live modes need the Esc×2 kill switch, but {}",
-                guard.status()
-            ))
-            .into());
-        }
-        Some(guard)
-    } else {
-        None
-    };
     let cancel = CancellationToken::new();
-    let killed: KillCheck = match &guard {
-        Some(guard) => {
-            let kill = guard.kill_switch();
-            let mut watch = kill.subscribe();
-            let on_kill = cancel.clone();
-            runtime.spawn(async move {
-                if watch.wait_for(|killed| *killed).await.is_ok() {
-                    on_kill.cancel();
-                }
-            });
-            Arc::new(move || kill.is_killed())
-        }
-        None => Arc::new(|| false),
+    let (guard, killed): (Option<Guard>, KillCheck) = if live {
+        let (guard, killed) = start_guard(&config, &runtime, &cancel)?;
+        (Some(guard), killed)
+    } else {
+        (None, Arc::new(|| false))
     };
 
     let policy =

@@ -1,0 +1,5 @@
+id = "fixture-combo"
+suite = "basic"
+prompt = "Set the Country to Germany in the Jarvis Fixture app"
+setup = ["launch fixture-app --state-file {tmp}\\s.json"]
+check = { kind = "state_json", path = "{tmp}\\s.json", equals = { country = "Germany" } }

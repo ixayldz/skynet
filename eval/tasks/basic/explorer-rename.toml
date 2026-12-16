@@ -1,0 +1,11 @@
+id = "explorer-rename"
+suite = "basic"
+prompt = "In File Explorer, rename old.txt to new.txt"
+setup = ["mkdir {tmp}\\JarvisRename", "write {tmp}\\JarvisRename\\old.txt hello", "launch explorer.exe {tmp}\\JarvisRename"]
+target = "JarvisRename"
+check = [
+  { kind = "file_exists", path = "{tmp}\\JarvisRename\\new.txt" },
+  { kind = "file_exists", path = "{tmp}\\JarvisRename\\old.txt", absent = true },
+]
+desktop = true
+close_title = "JarvisRename"

@@ -72,6 +72,17 @@ pub enum RunEvent {
         /// Whether the UI reached a quiet state.
         settled: bool,
     },
+    /// The model reported token usage for `turn`.
+    Usage {
+        /// Planner turn.
+        turn: u32,
+        /// Input tokens.
+        input: u32,
+        /// Output tokens.
+        output: u32,
+        /// Input tokens served from the prompt cache.
+        cached_input: u32,
+    },
     /// The task finished.
     Finished {
         /// How it ended.

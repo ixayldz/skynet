@@ -17,7 +17,9 @@ use jarvis_uia::{SnapshotOptions, SnapshotTarget, Uia, UiaError};
 use tokio::sync::broadcast;
 
 mod act;
+mod desktop;
 mod doctor;
+mod eval_cmd;
 mod models_cmd;
 mod run_cmd;
 mod runs;
@@ -60,6 +62,33 @@ enum Command {
         /// Do not draw the target highlight and toasts on screen.
         #[arg(long)]
         no_overlay: bool,
+    },
+    /// Run an eval suite and write a report (`eval/tasks/<suite>/*.toml`).
+    Eval {
+        /// Suite name.
+        #[arg(long, default_value = "basic")]
+        suite: String,
+        /// Planner provider string (default: models.planner).
+        #[arg(long)]
+        planner: Option<String>,
+        /// Decider: `heuristic` or a provider string (default: models.decider).
+        #[arg(long)]
+        decider: Option<String>,
+        /// Runs per task.
+        #[arg(long, default_value_t = 1)]
+        repeat: u32,
+        /// Run only this task id.
+        #[arg(long)]
+        only: Option<String>,
+        /// Also run tasks that use your own apps (Notepad, Calculator, Explorer).
+        #[arg(long)]
+        desktop: bool,
+        /// Skip the "act on this computer?" question.
+        #[arg(long)]
+        yes: bool,
+        /// Tasks directory (default: the nearest `eval/tasks`).
+        #[arg(long)]
+        dir: Option<PathBuf>,
     },
     /// Manage API keys in Windows Credential Manager (values are never shown).
     Keys {
@@ -304,6 +333,25 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             hwnd,
             decider: decider.as_deref(),
             no_overlay,
+        }),
+        Some(Command::Eval {
+            suite,
+            planner,
+            decider,
+            repeat,
+            only,
+            desktop,
+            yes,
+            dir,
+        }) => eval_cmd::eval(&eval_cmd::EvalArgs {
+            suite: &suite,
+            planner: planner.as_deref(),
+            decider: decider.as_deref(),
+            repeat,
+            only: only.as_deref(),
+            desktop,
+            yes,
+            dir: dir.as_deref(),
         }),
         Some(Command::Keys { command }) => match command {
             KeysCommand::Set { vendor } => run_cmd::keys_set(&vendor),

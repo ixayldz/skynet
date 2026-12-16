@@ -1921,6 +1921,7 @@ dependencies = [
  "jarvis-brain",
  "jarvis-capture",
  "jarvis-core",
+ "jarvis-eval",
  "jarvis-guard",
  "jarvis-input",
  "jarvis-ir",
@@ -1962,6 +1963,15 @@ dependencies = [
 [[package]]
 name = "jarvis-eval"
 version = "0.1.0"
+dependencies = [
+ "jarvis-brain",
+ "jarvis-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+]
 
 [[package]]
 name = "jarvis-guard"

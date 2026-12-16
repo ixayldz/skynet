@@ -1,0 +1,8 @@
+id = "calculator-12x7"
+suite = "basic"
+prompt = "Calculate 12 × 7 in Calculator"
+setup = ["launch calc.exe"]
+target = "Calculator|Hesap Makinesi"
+check = { kind = "uia_value", value = "Display is 84|Ekran değeri 84" }
+desktop = true
+close_title = "Calculator|Hesap Makinesi"
