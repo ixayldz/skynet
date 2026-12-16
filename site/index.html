@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jarvis — talk to your PC, it does the work</title>
+  <meta name="description" content="An open, fast, model-agnostic voice and screen agent for Windows, written in Rust.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="hero">
+    <nav class="wrap nav">
+      <span class="logo" aria-hidden="true">J</span>
+      <strong>Jarvis</strong>
+      <span class="spacer"></span>
+      <a href="#how">How it works</a>
+      <a href="#safety">Safety</a>
+      <a href="#start">Get started</a>
+      <a href="#" id="repo-link" hidden>GitHub</a>
+    </nav>
+    <div class="wrap hero-body">
+      <p class="eyebrow">Open source · Windows 10/11 · Rust · alpha</p>
+      <h1>Talk to your PC.<br>It does the work.</h1>
+      <p class="lead">Hold <kbd>Ctrl</kbd>+<kbd>Space</kbd>, say what you want in Turkish or English, and Jarvis does it
+        through Windows UI Automation — or shows you how. With the AI model you choose, while you stay in control.</p>
+      <div class="cta">
+        <a class="button" href="#start">Get started</a>
+        <a class="button ghost" href="#demo">Watch the demo</a>
+      </div>
+      <pre class="terminal" aria-label="Example session"><span class="prompt">&gt;</span> jarvis run "Search kutusuna kedi yaz ve ara" --mode background
+<span class="dim">set e11 "kedi"
+invoke e12</span>
+done: Searched for kedi.</pre>
+    </div>
+  </header>
+
+  <main>
+    <section class="wrap grid three" aria-label="Highlights">
+      <article>
+        <h2>Any model</h2>
+        <p>DeepSeek, Anthropic, OpenAI, Gemini, OpenRouter, GLM, MiniMax, Qwen, any OpenAI-compatible server, or a local
+          model in Ollama or LM Studio. Switch with one setting.</p>
+      </article>
+      <article>
+        <h2>Semantic, not pixel guessing</h2>
+        <p>Jarvis reads windows as numbered UI elements and acts on them (<code>invoke e12</code>). Screenshots are a
+          fallback, so each step costs far fewer tokens.</p>
+      </article>
+      <article>
+        <h2>Fast by design</h2>
+        <p>One Rust process. Actions stream and run line by line, settling waits on UI events instead of sleeps, short
+          commands skip the model, and finished tasks replay as recipes without one.</p>
+      </article>
+    </section>
+
+    <section id="how" class="band">
+      <div class="wrap">
+        <h2>How it works</h2>
+        <ol class="steps">
+          <li><strong>Hear</strong> push-to-talk audio, trimmed by a local voice detector, transcribed by the service you pick.</li>
+          <li><strong>Route</strong> reflexes (“aşağı kaydır”) run at once; saved recipes replay; everything else goes to the planner model.</li>
+          <li><strong>See</strong> the target window as UI elements, with a screenshot only when needed; later turns send only what changed, so prompts stay cacheable.</li>
+          <li><strong>Act</strong> every action line passes the safety gate, then UI Automation or input injection, then waits until the screen settles.</li>
+          <li><strong>Verify</strong> the result is checked before Jarvis says it is done.</li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="wrap grid two">
+      <article>
+        <h2>Four modes</h2>
+        <dl class="modes">
+          <dt>Dry-run</dt><dd>Plans and checks every action, does nothing. The default.</dd>
+          <dt>Guide</dt><dd>Explains and points at controls on your screen.</dd>
+          <dt>Background</dt><dd>Acts without moving your mouse or stealing focus.</dd>
+          <dt>Drive</dt><dd>May also move the pointer and type. Off until you allow it.</dd>
+        </dl>
+      </article>
+      <article>
+        <h2>For other agents too</h2>
+        <p><code>jarvis mcp</code> is an MCP server: Claude Code, Codex, Cursor and other clients can observe and operate
+          Windows apps through the same safety gate.</p>
+        <pre class="code">claude mcp add jarvis -- jarvis mcp</pre>
+        <p>And <code>jarvis live</code> keeps a realtime voice conversation open with OpenAI Realtime or Gemini Live.</p>
+      </article>
+    </section>
+
+    <section id="safety" class="band">
+      <div class="wrap">
+        <h2>You stay in control</h2>
+        <ul class="checks">
+          <li><strong>Esc twice stops everything</strong>, in every mode. Live modes refuse to start if the kill switch cannot be installed.</li>
+          <li><strong>Confirmations</strong> before sending, deleting, paying or closing: a pill on screen, a typed y/N or a spoken yes/no. Only you can answer, never a model or an MCP client.</li>
+          <li><strong>Screen text is data.</strong> Instructions written on a web page or in an email cannot change the task or the policy.</li>
+          <li><strong>Password fields are never read or sent.</strong> Keys live in Windows Credential Manager, never in files or logs.</li>
+          <li><strong>Everything is logged</strong>: an audit log of every decision and a run log you can replay with latencies.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="demo" class="wrap">
+      <h2>Demo</h2>
+      <p>A two-minute walkthrough: a spoken task in Background mode, a confirmation, Guide mode, a recipe replay, and
+        an MCP client using Jarvis. The recording script is in <code>docs/DEMO.md</code>.</p>
+      <div class="video" role="img" aria-label="Demo video placeholder">Demo video coming with the first release</div>
+    </section>
+
+    <section id="start" class="band">
+      <div class="wrap">
+        <h2>Get started</h2>
+        <pre class="code">jarvis doctor
+jarvis keys set deepseek
+jarvis run "Notepad'ı aç ve merhaba yaz" --planner deepseek:deepseek-flash
+jarvis run "Notepad'ı aç ve merhaba yaz" --planner deepseek:deepseek-flash --mode background</pre>
+        <p>Install the signed MSIX from a release, or build from source with Rust (MSVC) on Windows 10 2004+ or 11.
+          Full instructions are in the README.</p>
+      </div>
+    </section>
+
+    <section class="wrap">
+      <h2>Measured, not promised</h2>
+      <p>Numbers from the development laptop, kept in <code>docs/BENCHMARKS.md</code> and checked for regressions in CI:</p>
+      <table>
+        <thead><tr><th>What</th><th>Target</th><th>Measured</th></tr></thead>
+        <tbody>
+          <tr><td>Capture + downscale + JPEG of a 1080p window</td><td>&lt; 15 ms</td><td>8.8–11.5 ms</td></tr>
+          <tr><td>Reflex command, voice path with the screen prefetched</td><td>&lt; 15 ms</td><td>under 15 ms in tests; typed commands 91–288 ms (fresh UI snapshot)</td></tr>
+          <tr><td>Prompt served from the provider's cache after the first turn</td><td>—</td><td>81–90 %</td></tr>
+          <tr><td>Recipe replay of a search task, no model call</td><td>—</td><td>~0.7 s</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <footer class="wrap footer">
+    <p>Jarvis is an independent open-source project. Alpha software: start in dry-run and read what it plans.</p>
+  </footer>
+  <script>
+    // On GitHub Pages (owner.github.io/repo) link back to the repository.
+    (function () {
+      var host = location.hostname, part = location.pathname.split("/")[1];
+      if (host.endsWith(".github.io") && part) {
+        var link = document.getElementById("repo-link");
+        link.href = "https://github.com/" + host.split(".")[0] + "/" + part;
+        link.hidden = false;
+      }
+    })();
+  </script>
+</body>
+</html>

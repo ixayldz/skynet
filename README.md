@@ -1,28 +1,82 @@
 # Jarvis
 
 **Talk to your PC. It does the work.**
-A fast, open, model-agnostic voice + screen agent for Windows.
+A fast, open, model-agnostic voice + screen agent for Windows, written in Rust.
 
-- Works with **any model**: OpenAI, Anthropic, Google Gemini, OpenRouter, any OpenAI-compatible server, or a model on your own machine (Ollama, LM Studio, vLLM, llama.cpp).
-- **Semantic first:** acts on UI elements through Windows UI Automation, uses pixels only when it has to.
-- **Fast by design:** one Rust process, streaming actions, event-driven settling, local reflexes and replayable recipes.
-- **You stay in control:** background mode keeps your mouse free, confirmations before anything irreversible, Esc twice stops everything.
+- **Any model:** DeepSeek, Anthropic, OpenAI, Google Gemini, OpenRouter, Z.ai (GLM), MiniMax, Qwen, any
+  OpenAI-compatible server, or a model on your own machine (Ollama, LM Studio).
+- **Semantic first:** acts on UI elements through Windows UI Automation (`invoke e12`, `set e11 "kedi"`) and uses
+  pixels only when it has to. Far fewer tokens per step than screenshot-only agents.
+- **Fast by design:** one Rust process, actions streamed and run line by line, event-driven settling instead of
+  sleeps, instant reflex commands, and recipes that replay a finished task without calling a model.
+- **You stay in control:** dry-run by default, Background mode keeps your mouse free, a confirmation pill before
+  anything irreversible, screen text is treated as data (never as instructions), and **Esc twice stops everything**.
+- **Turkish and English** for voice, typing and replies.
 
-> Status: design complete, implementation starting. See `docs/STATUS.md`.
+> **Status: alpha.** The CLI works end to end (text and push-to-talk tasks, overlay, guide mode, reflexes, recipes,
+> MCP server, live voice sessions, MSIX packaging). The desktop app (tray + settings) and local models are not built
+> yet. Progress: [`docs/STATUS.md`](docs/STATUS.md). Measured numbers: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+
+## Install
+
+- **Package:** download `Jarvis_<version>_x64.msix` from a release and open it (see [`docs/RELEASE.md`](docs/RELEASE.md)
+  for test-signed builds). Then `jarvis` works in any terminal.
+- **From source:** Windows 10 2004+ or Windows 11, Rust stable (MSVC), Visual Studio Build Tools with
+  "Desktop development with C++":
+  ```
+  cargo build --release
+  target\release\jarvis.exe doctor
+  ```
+
+## Quick start
+
+```
+jarvis doctor                         # checks hooks, UI Automation, capture, config, keys
+jarvis models                         # vendors and recommended models
+jarvis keys set deepseek              # key goes to Windows Credential Manager (never to files or logs)
+jarvis run "Notepad'ı aç ve merhaba yaz"                       # dry-run: shows what it would do
+jarvis run "Notepad'ı aç ve merhaba yaz" --mode background     # does it (asks first)
+jarvis run "how do I turn on dark mode?" --mode guide          # shows you on screen, does not act
+jarvis listen --run --mode background                          # hold Ctrl+Space and speak (needs an STT key)
+```
+
+The planner model comes from `jarvis.toml` (`[models] planner`, default `anthropic:claude-sonnet-5-5`); set it to the
+vendor whose key you stored, e.g. `planner = "deepseek:deepseek-flash"`, or pass `--planner vendor:model` to a task. Configuration reference: [`docs/10-CONFIG.md`](docs/10-CONFIG.md).
+
+## Modes
+
+| Mode | What happens |
+|---|---|
+| `dry-run` (default) | Every action is planned, checked by the safety policy and shown; nothing is done. |
+| `guide` | Jarvis explains and points at controls on your screen; it does not act. |
+| `background` | Acts through UI Automation without moving your mouse or keyboard focus. |
+| `drive` | May also move the pointer and type (off until `[safety] allow_drive_mode = true`). |
+
+Live modes refuse to start unless the Esc×2 kill switch hook is installed.
+
+## Use Jarvis from other agents (MCP)
+
+`jarvis mcp` is an MCP server (stdio; `--http` for a token-protected localhost endpoint) with the tools `observe`,
+`act`, `run_task`, `task_status`, `stop` and `set_mode`. With Claude Code:
+
+```
+claude mcp add jarvis -- jarvis mcp
+```
+
+or in an MCP client's JSON config: `{"mcpServers": {"jarvis": {"command": "jarvis", "args": ["mcp"]}}}`. Clients start
+in dry-run; live modes need `jarvis mcp --allow-live`, and confirmations are always answered by you, never by the
+client.
+
+## Live voice
+
+`jarvis live` (OpenAI Realtime or `--provider gemini` for Gemini Live) keeps a voice conversation open: talk, it
+answers aloud, looks at the window you choose and acts through the same safety gate. Esc twice ends it.
 
 ## Documentation
 
-Start with [`AGENTS.md`](AGENTS.md) (for contributors and coding agents), then [`docs/00-VISION.md`](docs/00-VISION.md).
-
-## Build (once Phase 0 exists)
-
-Requirements: Windows 10 2004+ or Windows 11, Rust stable (MSVC toolchain), Visual Studio Build Tools with
-"Desktop development with C++".
-
-```
-cargo build --release
-target\release\jarvis.exe doctor
-```
+- Users: this README, [`docs/10-CONFIG.md`](docs/10-CONFIG.md), [`docs/06-SAFETY.md`](docs/06-SAFETY.md),
+  [`docs/RELEASE.md`](docs/RELEASE.md). Website source: [`site/`](site/).
+- Contributors and coding agents: start with [`AGENTS.md`](AGENTS.md), then [`docs/00-VISION.md`](docs/00-VISION.md).
 
 ## License
 
