@@ -316,7 +316,9 @@ impl GpuScaler {
                 .Map(&target.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
         }
         .map_err(gpu_err("map GPU downscale staging texture"))?;
-        let copy_result = copy_mapped_rows(&mapped, out_width, out_height);
+        // SAFETY: `mapped` describes the staging texture mapped just above, which is
+        // `out_width`×`out_height` and stays mapped until the Unmap below.
+        let copy_result = unsafe { copy_mapped_rows(&mapped, out_width, out_height) };
         // SAFETY: balances the successful Map call above; exactly one Unmap per Map.
         unsafe { self.context.Unmap(&target.staging, 0) };
         copy_result
@@ -449,8 +451,10 @@ fn ensure_target<'a>(
 /// Copies tightly packed rows out of a mapped staging texture.
 ///
 /// # Safety
-/// `mapped.pData` must point to `height` rows of `mapped.RowPitch` readable bytes.
-pub(crate) fn copy_mapped_rows(
+/// `mapped.pData` must point to `height` rows of `mapped.RowPitch` readable bytes (a
+/// successfully mapped subresource of at least `height` rows that stays mapped for the
+/// duration of the call).
+pub(crate) unsafe fn copy_mapped_rows(
     mapped: &D3D11_MAPPED_SUBRESOURCE,
     width: u32,
     height: u32,

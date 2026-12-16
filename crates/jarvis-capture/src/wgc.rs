@@ -297,7 +297,9 @@ impl PlatformCapture {
                 .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
         }
         .map_err(platform_err("map staging texture"))?;
-        let copy_result = copy_mapped_rows(&mapped, desc.Width, desc.Height);
+        // SAFETY: `mapped` describes the full-size staging texture mapped just above
+        // (`desc.Width`×`desc.Height`), which stays mapped until the Unmap below.
+        let copy_result = unsafe { copy_mapped_rows(&mapped, desc.Width, desc.Height) };
         // SAFETY: balances the successful Map call above; every path unmaps exactly once.
         unsafe { self.context.Unmap(&staging, 0) };
         let bgra = copy_result?;
