@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::decider::{Decider, Decision, DecisionContext, DecisionQuestion, HeuristicDecider};
 use crate::executor::{Executor, KillCheck};
+use crate::highlight::action_screen_rect;
 use crate::prompt::PromptBuilder;
 use crate::runlog::{RunEvent, RunRecorder};
 use crate::settle::{SettleParams, SettleResult, wait_settle};
@@ -85,6 +86,7 @@ pub struct Planner {
     elevated: Option<Arc<dyn Fn(isize) -> bool + Send + Sync>>,
     target_hwnd: Option<isize>,
     initial_hwnd: Option<isize>,
+    target_lead: Duration,
     config: PlannerConfig,
     machine: TaskMachine,
 }
@@ -128,6 +130,7 @@ impl Planner {
             elevated: None,
             target_hwnd: None,
             initial_hwnd: None,
+            target_lead: Duration::ZERO,
             config,
             machine,
         }
@@ -158,6 +161,14 @@ impl Planner {
     #[must_use]
     pub fn with_overlay(mut self, overlay: Arc<dyn Overlay>) -> Self {
         self.overlay = Some(overlay);
+        self
+    }
+
+    /// Shows the target highlight `lead` before each action in Drive/Background
+    /// (`docs/09-UI.md` §1: 200 ms). Zero (the default) still highlights, without waiting.
+    #[must_use]
+    pub fn with_target_lead(mut self, lead: Duration) -> Self {
+        self.target_lead = lead;
         self
     }
 
@@ -423,6 +434,7 @@ impl Planner {
                             line: ctx.line,
                         });
                     }
+                    self.show_target(&action).await;
                     let context = self.exec_context();
                     let outcome = self.executor.execute(&gated, &context).await;
                     if matches!(action, Action::Open { .. })
@@ -507,6 +519,32 @@ impl Planner {
             now: Instant::now(),
         };
         Some(gate.check(envelope, &context).await)
+    }
+
+    /// Highlights where `action` lands, then waits the target lead in acting modes.
+    /// The wait is a fixed UX lead for the user to see the target, not a wait for the UI.
+    async fn show_target(&self, action: &Action) {
+        let Some(overlay) = &self.overlay else {
+            return;
+        };
+        let Some(observation) = self.machine.observation() else {
+            return;
+        };
+        let geometry = observation.frame.as_ref().map(Frame::geometry);
+        let Some(rect) = action_screen_rect(action, &observation.tree, geometry.as_ref()) else {
+            return;
+        };
+        overlay.show(OverlayCmd::Target {
+            rect,
+            label: Some(target_label(action)),
+        });
+        let acting = matches!(self.machine.mode(), Mode::Drive | Mode::Background);
+        if acting && !self.target_lead.is_zero() && !(self.killed)() {
+            tokio::select! {
+                () = tokio::time::sleep(self.target_lead) => {}
+                () = self.cancel.cancelled() => {}
+            }
+        }
     }
 
     fn exec_context(&self) -> ExecContext {
@@ -651,6 +689,18 @@ impl Planner {
 }
 
 /// The line a set of effects came from, for the run recorder.
+/// Short highlight label: the verb and its target, never typed text.
+fn target_label(action: &Action) -> String {
+    let line = jarvis_ir::serialize_line(action);
+    let verb = line.split_whitespace().next().unwrap_or_default();
+    let target = crate::actions::target_key(action);
+    if target.is_empty() {
+        verb.to_owned()
+    } else {
+        format!("{verb} {target}")
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct LineCtx {
     turn: u32,

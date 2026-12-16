@@ -7,6 +7,7 @@
 mod actions;
 mod decider;
 mod executor;
+mod highlight;
 mod loop_guard;
 mod model_decider;
 mod planner;
@@ -18,6 +19,7 @@ mod task;
 
 pub use decider::{Decider, Decision, DecisionContext, DecisionQuestion, HeuristicDecider};
 pub use executor::{Executor, KillCheck, drive_only};
+pub use highlight::action_screen_rect;
 pub use loop_guard::LoopGuard;
 pub use model_decider::{DECIDER_TIMEOUT, DeciderRisk, ModelDecider};
 pub use planner::{Confirmer, Planner, PlannerConfig, UserResponder};

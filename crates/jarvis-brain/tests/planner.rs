@@ -367,7 +367,7 @@ async fn confirm_cancel_replans_without_executing() {
         ScriptedConfirmer::with_answers([false]),
         ScriptedResponder::default(),
     );
-    let outcome = h.planner.run("press send", Mode::Background).await;
+    let outcome = h.planner.run("press save", Mode::Background).await;
     assert!(
         matches!(outcome, TaskOutcome::Done { verified: true, .. }),
         "{outcome:?}"
@@ -558,4 +558,45 @@ async fn kill_mid_stream_stops_the_task() {
     cancel.cancel();
     let outcome = handle.await.expect("planner task");
     assert_eq!(outcome, TaskOutcome::Stopped);
+}
+
+#[tokio::test]
+async fn target_highlight_is_shown_before_each_element_action() {
+    use jarvis_core::fakes::FakeOverlay;
+    use jarvis_core::traits::OverlayCmd;
+
+    let script = "focus e3\ninvoke e2\ndone \"saved\"";
+    let h = harness(
+        script,
+        8,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let overlay = Arc::new(FakeOverlay::new());
+    let mut planner = h
+        .planner
+        .with_overlay(overlay.clone())
+        .with_target_lead(std::time::Duration::from_millis(5));
+    let outcome = planner.run("press send", Mode::Background).await;
+    assert!(matches!(outcome, TaskOutcome::Done { .. }), "{outcome:?}");
+    let targets: Vec<_> = overlay
+        .commands()
+        .into_iter()
+        .filter(|cmd| matches!(cmd, OverlayCmd::Target { .. }))
+        .collect();
+    assert_eq!(
+        targets,
+        vec![
+            OverlayCmd::Target {
+                rect: Rect::new(100, 10, 80, 30),
+                label: Some("focus e3".to_owned()),
+            },
+            OverlayCmd::Target {
+                rect: Rect::new(10, 10, 80, 30),
+                label: Some("invoke e2".to_owned()),
+            },
+        ]
+    );
+    assert_eq!(h.actuator.executed().len(), 2);
 }

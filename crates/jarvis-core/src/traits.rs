@@ -217,7 +217,8 @@ pub enum OverlayCmd {
     },
     /// Highlight an element about to be acted on.
     Target {
-        /// Frame-pixel rectangle of the target.
+        /// Physical-screen rectangle of the target (the overlay draws in screen pixels;
+        /// the brain maps element bounds and frame points before sending it).
         rect: Rect,
         /// Optional label, e.g. the action line.
         label: Option<String>,

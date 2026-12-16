@@ -151,13 +151,26 @@ impl UserResponder for TerminalResponder {
     }
 }
 
-/// Prints `say` text below the task output until the overlay exists (T1.14).
-pub struct TerminalOverlay;
+/// Prints toasts (`say` text) in the terminal and forwards every command to the screen
+/// overlay, if one is running.
+pub struct TerminalOverlay {
+    screen: Option<Arc<dyn Overlay>>,
+}
+
+impl TerminalOverlay {
+    /// Prints toasts and forwards commands to `screen`.
+    pub fn new(screen: Option<Arc<dyn Overlay>>) -> Self {
+        Self { screen }
+    }
+}
 
 impl Overlay for TerminalOverlay {
     fn show(&self, cmd: OverlayCmd) {
-        if let OverlayCmd::Toast { text, .. } = cmd {
+        if let OverlayCmd::Toast { text, .. } = &cmd {
             eprintln!("jarvis: {text}");
+        }
+        if let Some(screen) = &self.screen {
+            screen.show(cmd);
         }
     }
 }

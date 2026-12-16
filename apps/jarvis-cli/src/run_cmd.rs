@@ -12,9 +12,12 @@ use jarvis_core::mode::Mode;
 use jarvis_core::model::ModelAdapter;
 use jarvis_core::paths::Paths;
 use jarvis_core::secrets::{KeyringStore, SecretStore};
+use jarvis_core::traits::Overlay;
 use jarvis_guard::Guard;
 use jarvis_models::{Catalog, ProviderString, Registry, create_adapter, key_env_for};
-use jarvis_runtime::{KillCheck, Planner, PlannerConfig, WindowsActuator, WindowsPerceiver};
+use jarvis_runtime::{
+    KillCheck, Planner, PlannerConfig, WindowsActuator, WindowsOverlay, WindowsPerceiver,
+};
 use jarvis_safety::{AuditLog, Policy, SafetyGate};
 use jarvis_uia::Uia;
 use tokio_util::sync::CancellationToken;
@@ -22,6 +25,9 @@ use tokio_util::sync::CancellationToken;
 use crate::runs::{RunRecord, RunWriter, new_session_name};
 use crate::terminal::{Terminal, TerminalConfirmer, TerminalOverlay, TerminalResponder};
 use crate::{EnvironmentError, TaskStopped, UsageError, countdown};
+
+/// How long the target highlight shows before each action (`docs/09-UI.md` §1).
+const TARGET_LEAD: Duration = Duration::from_millis(200);
 
 /// Options of `jarvis run`.
 pub struct RunArgs<'a> {
@@ -32,6 +38,7 @@ pub struct RunArgs<'a> {
     pub no_wait: bool,
     pub hwnd: Option<isize>,
     pub decider: Option<&'a str>,
+    pub no_overlay: bool,
 }
 
 fn build_adapter(
@@ -179,6 +186,22 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
         settle: config.settle.clone(),
         ..PlannerConfig::default()
     };
+    let screen = if args.no_overlay {
+        None
+    } else {
+        match WindowsOverlay::start() {
+            Ok(overlay) => Some(overlay as Arc<dyn Overlay>),
+            Err(err) => {
+                eprintln!("warning: no screen overlay ({err}); highlights are off");
+                None
+            }
+        }
+    };
+    let target_lead = if screen.is_some() {
+        TARGET_LEAD
+    } else {
+        Duration::ZERO
+    };
     let mut planner = Planner::new(perceiver, adapter, actuator, gate, killed, planner_config)
         .with_confirmer(Arc::new(TerminalConfirmer::new(
             Arc::clone(&terminal),
@@ -188,7 +211,8 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
             Arc::clone(&terminal),
             Duration::ZERO,
         )))
-        .with_overlay(Arc::new(TerminalOverlay))
+        .with_overlay(Arc::new(TerminalOverlay::new(screen)))
+        .with_target_lead(target_lead)
         .with_recorder(recorder.clone())
         .with_decider(decider.unwrap_or_else(|| Arc::new(HeuristicDecider)))
         .with_target_elevated(Arc::new(jarvis_input::window_is_elevated))

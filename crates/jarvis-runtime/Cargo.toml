@@ -11,6 +11,7 @@ jarvis-brain = { path = "../jarvis-brain" }
 jarvis-capture = { path = "../jarvis-capture" }
 jarvis-core = { path = "../jarvis-core" }
 jarvis-input = { path = "../jarvis-input" }
+jarvis-overlay = { path = "../jarvis-overlay" }
 jarvis-uia = { path = "../jarvis-uia" }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tracing.workspace = true

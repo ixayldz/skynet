@@ -57,6 +57,9 @@ enum Command {
         /// Decider: `heuristic` or a provider string (default: models.decider).
         #[arg(long)]
         decider: Option<String>,
+        /// Do not draw the target highlight and toasts on screen.
+        #[arg(long)]
+        no_overlay: bool,
     },
     /// Manage API keys in Windows Credential Manager (values are never shown).
     Keys {
@@ -291,6 +294,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             no_wait,
             hwnd,
             decider,
+            no_overlay,
         }) => run_cmd::run(&run_cmd::RunArgs {
             task: &task,
             mode,
@@ -299,6 +303,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             no_wait,
             hwnd,
             decider: decider.as_deref(),
+            no_overlay,
         }),
         Some(Command::Keys { command }) => match command {
             KeysCommand::Set { vendor } => run_cmd::keys_set(&vendor),
