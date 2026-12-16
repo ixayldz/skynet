@@ -28,6 +28,14 @@ pub enum RunEvent {
         /// Observation id.
         obs: ObsId,
     },
+    /// A prefetched observation (taken while the user was still speaking) was used for
+    /// `turn` instead of a fresh one (`docs/07-BRAIN.md` §8).
+    ObservationPrefetched {
+        /// Planner turn the observation belongs to.
+        turn: u32,
+        /// Observation id.
+        obs: ObsId,
+    },
     /// The request of `turn` was sent to the model.
     RequestSent {
         /// Planner turn.

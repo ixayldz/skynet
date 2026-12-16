@@ -628,3 +628,99 @@ async fn say_lines_go_to_the_speaker() {
     assert!(matches!(outcome, TaskOutcome::Done { .. }), "{outcome:?}");
     assert_eq!(*speaker.0.lock().expect("spoken"), ["Arıyorum"]);
 }
+
+#[derive(Default)]
+struct EventLog(Mutex<Vec<jarvis_brain::RunEvent>>);
+
+impl jarvis_brain::RunRecorder for EventLog {
+    fn record(&self, event: jarvis_brain::RunEvent) {
+        self.0.lock().expect("events").push(event);
+    }
+}
+
+#[tokio::test]
+async fn a_prefetched_observation_replaces_the_first_observe() {
+    use jarvis_brain::RunEvent;
+
+    let script = "focus e2\ndone \"ok\"";
+    let h = harness(
+        script,
+        8,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let events = Arc::new(EventLog::default());
+    let mut prefetched = observation();
+    prefetched.obs_id = ObsId(77);
+    // The fake model has vision, so the first observation must carry a frame.
+    prefetched.frame = Some(jarvis_core::obs::Frame {
+        id: 1,
+        captured_at: std::time::Instant::now(),
+        width: 640,
+        height: 360,
+        scale_x: 1.0,
+        scale_y: 1.0,
+        origin_x: 0,
+        origin_y: 0,
+        jpeg: bytes::Bytes::from_static(&[0xFF, 0xD8, 0xFF, 0xD9]),
+        dirty: true,
+    });
+    let mut planner = h
+        .planner
+        .with_recorder(events.clone())
+        .with_prefetched_observation(Some(prefetched));
+    let outcome = planner.run("focus save", Mode::Background).await;
+    assert!(matches!(outcome, TaskOutcome::Done { .. }), "{outcome:?}");
+    let events = events.0.lock().expect("events");
+    let first_obs = events
+        .iter()
+        .find(|e| {
+            matches!(
+                e,
+                RunEvent::Observation { .. } | RunEvent::ObservationPrefetched { .. }
+            )
+        })
+        .expect("an observation");
+    assert_eq!(
+        *first_obs,
+        RunEvent::ObservationPrefetched {
+            turn: 0,
+            obs: ObsId(77)
+        }
+    );
+    assert!(
+        request_text(&h.adapter.requests()[0]).contains("[obs 77"),
+        "the model saw the prefetched observation"
+    );
+}
+
+#[tokio::test]
+async fn a_prefetch_for_another_window_is_not_used() {
+    use jarvis_brain::RunEvent;
+
+    let script = "done \"ok\"";
+    let h = harness(
+        script,
+        4,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let events = Arc::new(EventLog::default());
+    let mut other = observation();
+    other.tree.hwnd = 999;
+    let mut planner = h
+        .planner
+        .with_recorder(events.clone())
+        .with_initial_target(Some(1))
+        .with_prefetched_observation(Some(other));
+    planner.run("anything", Mode::Background).await;
+    let events = events.0.lock().expect("events");
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, RunEvent::ObservationPrefetched { .. })),
+        "{events:?}"
+    );
+}

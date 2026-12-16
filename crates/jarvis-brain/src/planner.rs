@@ -45,6 +45,22 @@ pub trait UserResponder: Send + Sync {
     async fn answer(&self, question: &str) -> Option<String>;
 }
 
+/// Oldest prefetched observation the first turn may use (a push-to-talk hold is ≤ 30 s).
+const PREFETCH_MAX_AGE: Duration = Duration::from_secs(30);
+
+/// What the first turn will observe: the planner's own rule (a frame only when the model
+/// has vision), so a prefetch taken while the user speaks can replace it.
+#[must_use]
+pub fn first_observe_request(
+    caps: &jarvis_core::model::Capabilities,
+    hwnd: Option<isize>,
+) -> ObserveRequest {
+    ObserveRequest {
+        hwnd,
+        include_frame: caps.vision == jarvis_core::model::Vision::Yes,
+    }
+}
+
 /// Speaks `say` lines aloud (TTS). Must not block: start speaking and return.
 pub trait Speaker: Send + Sync {
     /// Starts speaking `text`, replacing anything still being spoken.
@@ -95,6 +111,7 @@ pub struct Planner {
     elevated: Option<Arc<dyn Fn(isize) -> bool + Send + Sync>>,
     target_hwnd: Option<isize>,
     initial_hwnd: Option<isize>,
+    prefetched: Option<Observation>,
     target_lead: Duration,
     config: PlannerConfig,
     machine: TaskMachine,
@@ -140,6 +157,7 @@ impl Planner {
             elevated: None,
             target_hwnd: None,
             initial_hwnd: None,
+            prefetched: None,
             target_lead: Duration::ZERO,
             config,
             machine,
@@ -220,6 +238,14 @@ impl Planner {
         self
     }
 
+    /// Uses `observation` (taken while the user was speaking) for the first turn when it
+    /// still fits: same window, a frame if the model wants one, at most 30 s old.
+    #[must_use]
+    pub fn with_prefetched_observation(mut self, observation: Option<Observation>) -> Self {
+        self.prefetched = observation;
+        self
+    }
+
     /// Cancels model streams when `cancel` fires (kill switch, barge-in, new task).
     #[must_use]
     pub fn with_cancel(mut self, cancel: CancellationToken) -> Self {
@@ -290,14 +316,23 @@ impl Planner {
                         hwnd: self.target_hwnd,
                         include_frame,
                     };
-                    match self.perceiver.observe(request).await {
+                    let prefetched = self.take_prefetched(include_frame);
+                    let was_prefetched = prefetched.is_some();
+                    let result = match prefetched {
+                        Some(observation) => Ok(observation),
+                        None => self.perceiver.observe(request).await,
+                    };
+                    match result {
                         Ok(observation) => {
                             if observation.tree.hwnd != 0 {
                                 self.target_hwnd = Some(observation.tree.hwnd);
                             }
-                            self.record(RunEvent::Observation {
-                                turn: self.machine.turn(),
-                                obs: observation.obs_id,
+                            let turn = self.machine.turn();
+                            let obs = observation.obs_id;
+                            self.record(if was_prefetched {
+                                RunEvent::ObservationPrefetched { turn, obs }
+                            } else {
+                                RunEvent::Observation { turn, obs }
                             });
                             queue
                                 .extend(self.machine.on_event(TaskEvent::Observation(observation)));
@@ -575,6 +610,17 @@ impl Planner {
                 () = self.cancel.cancelled() => {}
             }
         }
+    }
+
+    /// The prefetched observation, if it is still usable for this observe request.
+    fn take_prefetched(&mut self, include_frame: bool) -> Option<Observation> {
+        let observation = self.prefetched.take()?;
+        let window_ok = self
+            .target_hwnd
+            .is_none_or(|hwnd| observation.tree.hwnd == hwnd);
+        let frame_ok = !include_frame || observation.frame.is_some();
+        let fresh = observation.created_at.elapsed() <= PREFETCH_MAX_AGE;
+        (window_ok && frame_ok && fresh).then_some(observation)
     }
 
     fn exec_context(&self) -> ExecContext {

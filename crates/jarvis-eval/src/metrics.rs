@@ -64,7 +64,9 @@ impl EvalRecorder {
             from.map(|from| u64::try_from(now.duration_since(from).as_millis()).unwrap_or(u64::MAX))
         };
         match event {
-            RunEvent::Observation { .. } => state.observed = Some(now),
+            RunEvent::Observation { .. } | RunEvent::ObservationPrefetched { .. } => {
+                state.observed = Some(now);
+            }
             RunEvent::RequestSent { .. } => {
                 state.metrics.turns += 1;
                 state.sent = Some(now);

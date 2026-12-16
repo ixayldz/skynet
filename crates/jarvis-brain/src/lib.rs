@@ -22,7 +22,9 @@ pub use executor::{Executor, KillCheck, drive_only};
 pub use highlight::action_screen_rect;
 pub use loop_guard::LoopGuard;
 pub use model_decider::{DECIDER_TIMEOUT, DeciderRisk, ModelDecider};
-pub use planner::{Confirmer, Planner, PlannerConfig, Speaker, UserResponder};
+pub use planner::{
+    Confirmer, Planner, PlannerConfig, Speaker, UserResponder, first_observe_request,
+};
 pub use prompt::{PLANNER_PROMPT, PromptBuilder, TurnRecord};
 pub use runlog::{RunEvent, RunRecorder};
 pub use settle::{

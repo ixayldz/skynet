@@ -29,6 +29,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tempfile.workspace = true
 time.workspace = true
+tracing.workspace = true
 tokio-util.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
 windows = { workspace = true, features = [

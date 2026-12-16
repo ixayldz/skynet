@@ -45,6 +45,23 @@ pub struct RunRecord {
     pub settled_at: Option<u64>,
     /// Executor result (`ok`, `simulated`, `stale`, `refused`, `error`).
     pub outcome: Option<String>,
+    /// Voice tasks: the push-to-talk key was released (end of speech).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speech_end_at: Option<u64>,
+    /// Voice tasks: the final transcript arrived.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_transcript_at: Option<u64>,
+}
+
+/// Voice clocks of a spoken task (Unix epoch milliseconds).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VoiceClocks {
+    /// The observation prefetched while the user spoke was ready.
+    pub observation_ready_at: Option<u64>,
+    /// The push-to-talk key was released.
+    pub speech_end_at: Option<u64>,
+    /// The final transcript arrived.
+    pub final_transcript_at: Option<u64>,
 }
 
 /// Writes [`RunEvent`]s as JSONL. Errors are collected and returned by [`RunWriter::finish`].
@@ -62,6 +79,7 @@ struct Inner {
     sent_at: Option<u64>,
     first_token_at: Option<u64>,
     pending: Vec<RunRecord>,
+    voice: VoiceClocks,
     error: Option<String>,
 }
 
@@ -83,9 +101,20 @@ impl RunWriter {
                 sent_at: None,
                 first_token_at: None,
                 pending: Vec::new(),
+                voice: VoiceClocks::default(),
                 error: None,
             }),
         })
+    }
+
+    /// Adds the voice clocks of a spoken task to every record.
+    #[must_use]
+    pub fn with_voice(self, voice: VoiceClocks) -> Self {
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .voice = voice;
+        self
     }
 
     /// Flushes buffered records and returns the first write error, if any.
@@ -123,6 +152,9 @@ impl RunRecorder for RunWriter {
                 inner.first_token_at = None;
             }
             RunEvent::Observation { .. } => inner.observed_at = Some(now_ms()),
+            RunEvent::ObservationPrefetched { .. } => {
+                inner.observed_at = inner.voice.observation_ready_at.or_else(|| Some(now_ms()));
+            }
             RunEvent::RequestSent { turn } => {
                 inner.sent_at = Some(now_ms());
                 inner.first_token_at = None;
@@ -150,6 +182,8 @@ impl RunRecorder for RunWriter {
                     dispatched_at: None,
                     settled_at: None,
                     outcome: None,
+                    speech_end_at: inner.voice.speech_end_at,
+                    final_transcript_at: inner.voice.final_transcript_at,
                 });
             }
             RunEvent::Dispatched { turn, line } => {

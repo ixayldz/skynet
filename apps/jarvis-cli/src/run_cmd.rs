@@ -163,6 +163,12 @@ pub(crate) fn start_guard(
     Ok((guard, Arc::new(move || kill.is_killed())))
 }
 
+/// A spoken task: the observation prefetched while the user spoke and the voice clocks.
+pub(crate) struct VoiceStart {
+    pub prefetched: Option<jarvis_core::obs::Observation>,
+    pub clocks: crate::runs::VoiceClocks,
+}
+
 /// Everything a task needs that outlives one task (`jarvis run`, `jarvis listen`).
 pub(crate) struct TaskContext {
     pub paths: Paths,
@@ -225,7 +231,12 @@ impl TaskContext {
         mode: Mode,
         hwnd: Option<isize>,
         cancel: CancellationToken,
+        voice: Option<VoiceStart>,
     ) -> anyhow::Result<TaskOutcome> {
+        let (prefetched, clocks) = match voice {
+            Some(voice) => (voice.prefetched, voice.clocks),
+            None => (None, crate::runs::VoiceClocks::default()),
+        };
         let policy = Policy::load_or_create(&self.paths.policy_file())
             .map_err(|e| UsageError(e.to_string()))?;
         let session = new_session_name();
@@ -243,10 +254,9 @@ impl TaskContext {
             self.uia.clone(),
             Arc::clone(&self.killed),
         ));
-        let recorder = Arc::new(RunWriter::new(
-            &self.paths.run_file(&session),
-            session.clone(),
-        )?);
+        let recorder = Arc::new(
+            RunWriter::new(&self.paths.run_file(&session), session.clone())?.with_voice(clocks),
+        );
         let confirm_timeout = Duration::from_secs(self.config.safety.confirm_timeout_s);
         let planner_config = PlannerConfig {
             limits: jarvis_brain::TaskLimits::from_config(&self.config.brain),
@@ -284,6 +294,7 @@ impl TaskContext {
         )
         .with_target_elevated(Arc::new(jarvis_input::window_is_elevated))
         .with_initial_target(hwnd)
+        .with_prefetched_observation(prefetched)
         .with_cancel(cancel);
         if let Some(speaker) = &self.speaker {
             planner = planner.with_speaker(Arc::clone(speaker));
@@ -373,7 +384,8 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
     if live {
         eprintln!("mode {}: press Esc twice to stop", args.mode);
     }
-    let outcome = runtime.block_on(context.run_task(args.task, args.mode, args.hwnd, cancel))?;
+    let outcome =
+        runtime.block_on(context.run_task(args.task, args.mode, args.hwnd, cancel, None))?;
     drop(guard);
     report_outcome(outcome)
 }
@@ -516,7 +528,39 @@ fn render_replay(records: &[RunRecord]) -> String {
             totals.len()
         );
     }
+    if let Some(voice) = voice_summary(records) {
+        out.push_str(&voice);
+    }
     out
+}
+
+/// Voice tasks: speech end → transcript → first action, and whether the observation was
+/// ready before the transcript (speculative start, `docs/07-BRAIN.md` §8).
+fn voice_summary(records: &[RunRecord]) -> Option<String> {
+    let first = records.iter().find(|r| r.speech_end_at.is_some())?;
+    let speech_end = first.speech_end_at?;
+    let first_action = records
+        .iter()
+        .filter(|r| r.speech_end_at == Some(speech_end))
+        .filter_map(|r| r.dispatched_at)
+        .min();
+    let transcript = first.final_transcript_at;
+    let ready_early = match (first.observed_at, transcript) {
+        (Some(observed), Some(transcript)) => {
+            if observed <= transcript {
+                "yes"
+            } else {
+                "no"
+            }
+        }
+        _ => "unknown",
+    };
+    Some(format!(
+        "voice: speech end→transcript {} ms, transcript→first action {} ms, speech end→first action {} ms; observation ready before transcript: {ready_early}\n",
+        cell(span(Some(speech_end), transcript)),
+        cell(span(transcript, first_action)),
+        cell(span(Some(speech_end), first_action)),
+    ))
 }
 
 #[cfg(test)]
@@ -580,7 +624,26 @@ mod tests {
             dispatched_at: Some(clocks[4]),
             settled_at: Some(clocks[5]),
             outcome: Some("ok".to_owned()),
+            speech_end_at: None,
+            final_transcript_at: None,
         }
+    }
+
+    #[test]
+    fn replay_reports_voice_end_to_first_action() {
+        let mut first = record(1, [400, 900, 1300, 1350, 1360, 1500]);
+        first.speech_end_at = Some(500);
+        first.final_transcript_at = Some(1_100);
+        let mut second = record(1, [400, 900, 1300, 1600, 1610, 1700]);
+        second.line = 2;
+        second.speech_end_at = Some(500);
+        second.final_transcript_at = Some(1_100);
+        let text = render_replay(&[first, second]);
+        assert!(
+            text.contains("speech end→transcript 600 ms, transcript→first action 260 ms, speech end→first action 860 ms; observation ready before transcript: yes"),
+            "{text}"
+        );
+        assert!(!render_replay(&[record(1, [0; 6])]).contains("voice:"));
     }
 
     #[test]

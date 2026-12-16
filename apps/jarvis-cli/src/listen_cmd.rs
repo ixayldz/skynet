@@ -4,15 +4,17 @@
 use std::sync::Arc;
 
 use jarvis_audio::{LangHint, MicSource, PttSignal, PushToTalk, SileroVad, VoiceEvent};
-use jarvis_brain::Speaker;
+use jarvis_brain::{Speaker, first_observe_request};
 use jarvis_core::config::Language;
 use jarvis_core::mode::Mode;
 use jarvis_core::traits::{OverlayCmd, ToastKind};
 use jarvis_guard::GuardEvent;
+use jarvis_runtime::WindowsPerceiver;
 use jarvis_uia::Uia;
 use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
+use crate::prefetch::Prefetcher;
 use crate::run_cmd::{
     Prepared, TaskContext, check_drive_allowed, prepare, report_outcome, start_guard,
 };
@@ -45,11 +47,13 @@ fn lang_hint(lang: Option<&str>, config: Language) -> LangHint {
 }
 
 /// Forwards the guard's push-to-talk events as [`PttSignal`]s. Key down also silences
-/// Jarvis at once (barge-in, FR-4), before the microphone even opens.
+/// Jarvis at once (barge-in, FR-4) before the microphone opens, and starts the
+/// speculative observation; key up records the end of speech.
 async fn bridge(
     mut guard_events: broadcast::Receiver<GuardEvent>,
     signals: mpsc::Sender<PttSignal>,
     speaker: Option<Arc<dyn Speaker>>,
+    prefetch: Option<Arc<Prefetcher>>,
 ) {
     loop {
         let signal = match guard_events.recv().await {
@@ -57,9 +61,17 @@ async fn bridge(
                 if let Some(speaker) = &speaker {
                     speaker.stop();
                 }
+                if let Some(prefetch) = &prefetch {
+                    prefetch.key_down();
+                }
                 PttSignal::Down
             }
-            Ok(GuardEvent::PttUp) => PttSignal::Up,
+            Ok(GuardEvent::PttUp) => {
+                if let Some(prefetch) = &prefetch {
+                    prefetch.key_up();
+                }
+                PttSignal::Up
+            }
             Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
             Err(broadcast::error::RecvError::Closed) => return,
         };
@@ -108,7 +120,26 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
     let (signals_tx, signals) = mpsc::channel(8);
     let (events_tx, mut events) = mpsc::channel(8);
     let speaker = TaskContext::speaker(&config, &runtime, &stop);
-    runtime.spawn(bridge(guard.subscribe(), signals_tx, speaker.clone()));
+    // Only spoken tasks need the speculative observation (nothing is observed otherwise).
+    let uia = Uia::spawn()?;
+    let prefetch = args.run.then(|| {
+        Arc::new(Prefetcher::new(
+            Arc::new(WindowsPerceiver::new(
+                uia.clone(),
+                args.mode,
+                &config.perception,
+            )),
+            Arc::clone(&adapter),
+            first_observe_request(adapter.caps(), args.hwnd),
+            runtime.handle().clone(),
+        ))
+    });
+    runtime.spawn(bridge(
+        guard.subscribe(),
+        signals_tx,
+        speaker.clone(),
+        prefetch.clone(),
+    ));
     let ptt = PushToTalk::new(source, Arc::new(stt), Box::new(vad), lang);
     runtime.spawn(async move { ptt.run(signals, events_tx).await });
 
@@ -118,7 +149,7 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
         adapter,
         decider,
         terminal,
-        uia: Uia::spawn()?,
+        uia,
         killed: Arc::clone(&killed),
         screen: TaskContext::screen_overlay(args.no_overlay),
         speaker,
@@ -171,7 +202,13 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                         continue;
                     }
                     let outcome = context
-                        .run_task(&text, args.mode, args.hwnd, stop.child_token())
+                        .run_task(
+                            &text,
+                            args.mode,
+                            args.hwnd,
+                            stop.child_token(),
+                            prefetch.as_ref().map(|p| p.take()),
+                        )
                         .await?;
                     if killed() {
                         return Err(TaskStopped.into());
@@ -215,7 +252,7 @@ mod tests {
         let speaker = Arc::new(CountingSpeaker::default());
         let (guard_tx, guard_rx) = broadcast::channel(8);
         let (signals_tx, mut signals) = mpsc::channel(8);
-        let task = tokio::spawn(bridge(guard_rx, signals_tx, Some(speaker.clone())));
+        let task = tokio::spawn(bridge(guard_rx, signals_tx, Some(speaker.clone()), None));
         guard_tx.send(GuardEvent::PttDown).unwrap();
         assert_eq!(signals.recv().await, Some(PttSignal::Down));
         assert_eq!(
@@ -234,7 +271,7 @@ mod tests {
     async fn guard_ptt_events_become_signals() {
         let (guard_tx, guard_rx) = broadcast::channel(8);
         let (signals_tx, mut signals) = mpsc::channel(8);
-        let task = tokio::spawn(bridge(guard_rx, signals_tx, None));
+        let task = tokio::spawn(bridge(guard_rx, signals_tx, None, None));
         guard_tx.send(GuardEvent::KeyDown { vk: 0x11 }).unwrap();
         guard_tx.send(GuardEvent::PttDown).unwrap();
         guard_tx.send(GuardEvent::PttUp).unwrap();

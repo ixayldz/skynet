@@ -23,6 +23,7 @@ mod eval_cmd;
 mod listen_cmd;
 mod mic_cmd;
 mod models_cmd;
+mod prefetch;
 mod run_cmd;
 mod runs;
 mod say_cmd;
