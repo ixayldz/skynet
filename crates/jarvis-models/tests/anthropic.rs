@@ -165,3 +165,58 @@ fn refusal_becomes_an_error() {
         matches!(end.last(), Some(StreamEvent::Error(ModelError::Other(m))) if m.contains("declined"))
     );
 }
+
+#[test]
+fn computer_toolset_calls_become_ir_lines_in_order() {
+    let events = [
+        r#"{"type":"message_start","message":{"usage":{"input_tokens":1200,"cache_read_input_tokens":1000}}}"#,
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"focus e4\n"}}"#,
+        r#"{"type":"content_block_stop","index":0}"#,
+        r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"left_click","toolset_name":"computer","input":{}}}"#,
+        r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"coordinate\": [512, "}}"#,
+        r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"742]}"}}"#,
+        r#"{"type":"content_block_stop","index":1}"#,
+        r#"{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_2","name":"key","toolset_name":"computer","input":{}}}"#,
+        r#"{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"text\":\"ctrl+s\"}"}}"#,
+        r#"{"type":"content_block_stop","index":2}"#,
+        r#"{"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"toolu_3","name":"screenshot","toolset_name":"computer","input":{}}}"#,
+        r#"{"type":"content_block_stop","index":3}"#,
+        r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":40}}"#,
+        r#"{"type":"message_stop"}"#,
+    ];
+    let mut parser = MessagesParser::new();
+    let mut lines = Vec::new();
+    for event in events {
+        for out in parser.push(event) {
+            if let StreamEvent::ActLine(line) = out {
+                lines.push(line);
+            }
+        }
+    }
+    assert_eq!(lines, ["focus e4", "click 512 742", "keys ctrl+s", "look"]);
+}
+
+#[test]
+fn native_computer_use_declares_the_toolset() {
+    let adapter = AnthropicMessages::new(
+        ModelId("anthropic:claude-opus-5-5".to_owned()),
+        Capabilities {
+            tool_mode: ToolMode::NativeComputerUse,
+            ..Capabilities::default()
+        },
+        "https://example.invalid/v1",
+        "claude-opus-5-5",
+        "test-key".to_owned(),
+    )
+    .unwrap();
+    let mut req = ChatRequest::simple("sys", "Task: save");
+    req.tools = ToolMode::NativeComputerUse;
+    let body = adapter.build_body(&req);
+    assert_eq!(
+        body["tools"],
+        serde_json::json!([{ "type": "computer_toolset_20260801" }])
+    );
+    assert_eq!(body["tool_choice"]["type"], "auto");
+    assert!(body.get("anthropic-beta").is_none());
+}

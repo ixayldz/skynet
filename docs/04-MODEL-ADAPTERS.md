@@ -178,8 +178,11 @@ detected capabilities.
 - Images: `{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"..."}}`.
 - Prompt caching: `cache_control: {"type":"ephemeral"}` on the last static system block and on the last stable
   message (see §6).
-- Native computer use (Phase 4, FR-33): translate its actions (click/type/key/scroll/screenshot) to IR; coordinates are
-  in the screenshot size we sent.
+- Native computer use (Phase 4, FR-33, T4.8): with `tool_mode = "native_computer_use"` the request declares
+  `{"type": "computer_toolset_20260801"}` (GA, no beta header; the older `computer_20251124` is rejected by current
+  models on the Claude API). Each member call (`tool_use` with `toolset_name: "computer"`) is translated to IR lines
+  (`jarvis-models::computer_use`) and goes through the normal parser, gate and executor; coordinates are in the
+  screenshot (= frame) pixels we sent. Earlier turns are kept as text IR lines, so no `tool_result` pairs are sent.
 
 ### 4.3 `OpenAiResponses`
 - `POST {base}/responses`, `stream: true`. Events include `response.output_text.delta`,

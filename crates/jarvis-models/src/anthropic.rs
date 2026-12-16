@@ -166,6 +166,12 @@ impl AnthropicMessages {
             }]);
             body["tool_choice"] = json!({ "type": "auto" });
         }
+        if req.tools == ToolMode::NativeComputerUse {
+            // FR-33: the model's own computer tools; each call is translated to IR lines.
+            // Earlier turns stay text (IR lines), so no tool_result pairs are needed.
+            body["tools"] = json!([{ "type": crate::computer_use::ANTHROPIC_COMPUTER_TOOLSET }]);
+            body["tool_choice"] = json!({ "type": "auto" });
+        }
         body
     }
 
@@ -245,6 +251,11 @@ enum BlockState {
         args: String,
         extractor: ActExtractor,
     },
+    /// A `computer_toolset` member call (FR-33), translated when complete.
+    Computer {
+        name: String,
+        args: String,
+    },
     Other,
 }
 
@@ -310,6 +321,15 @@ impl MessagesParser {
                         }
                         BlockState::Text
                     }
+                    Some("tool_use")
+                        if block["toolset_name"].as_str()
+                            == Some(crate::computer_use::COMPUTER_TOOLSET_NAME) =>
+                    {
+                        BlockState::Computer {
+                            name: block["name"].as_str().unwrap_or_default().to_owned(),
+                            args: String::new(),
+                        }
+                    }
                     Some("tool_use") => BlockState::Tool {
                         id: block["id"].as_str().unwrap_or_default().to_owned(),
                         name: block["name"].as_str().unwrap_or_default().to_owned(),
@@ -335,19 +355,22 @@ impl MessagesParser {
                             .as_str()
                             .unwrap_or_default()
                             .to_owned();
-                        if let Some(BlockState::Tool {
-                            name,
-                            args,
-                            extractor,
-                            ..
-                        }) = self.block(index)
-                        {
-                            args.push_str(&partial);
-                            if name == "act" {
-                                for line in extractor.push(&partial) {
-                                    out.push(StreamEvent::ActLine(line.text));
+                        match self.block(index) {
+                            Some(BlockState::Tool {
+                                name,
+                                args,
+                                extractor,
+                                ..
+                            }) => {
+                                args.push_str(&partial);
+                                if name == "act" {
+                                    for line in extractor.push(&partial) {
+                                        out.push(StreamEvent::ActLine(line.text));
+                                    }
                                 }
                             }
+                            Some(BlockState::Computer { args, .. }) => args.push_str(&partial),
+                            _ => {}
                         }
                     }
                     _ => {}
@@ -368,6 +391,17 @@ impl MessagesParser {
                                     args
                                 },
                             });
+                        }
+                        BlockState::Computer { name, args } => {
+                            self.flush_text(&mut out);
+                            let input: Value = if args.trim().is_empty() {
+                                json!({})
+                            } else {
+                                serde_json::from_str(&args).unwrap_or_else(|_| json!({}))
+                            };
+                            for line in crate::computer_use::translate_lines(&name, &input) {
+                                out.push(StreamEvent::ActLine(line));
+                            }
                         }
                         BlockState::Text => self.flush_text(&mut out),
                         BlockState::Other => {}

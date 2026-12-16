@@ -6,6 +6,7 @@
 mod anthropic;
 mod b64;
 mod catalog;
+mod computer_use;
 mod factory;
 mod fake;
 mod gemini;
@@ -18,6 +19,10 @@ mod transport;
 
 pub use anthropic::{ANTHROPIC_VERSION, AnthropicMessages, MessagesParser};
 pub use catalog::{AdapterKind, Catalog, CatalogError, CatalogModel, DEFAULT_VENDORS_TOML, Vendor};
+pub use computer_use::{
+    ANTHROPIC_COMPUTER_TOOLSET, COMPUTER_TOOLSET_NAME, translate as translate_computer_call,
+    translate_lines as translate_computer_lines,
+};
 pub use factory::{create_adapter, key_env_for};
 pub use fake::FakeAdapter;
 pub use gemini::{Gemini, GeminiParser};
