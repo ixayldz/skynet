@@ -101,7 +101,7 @@ Use `figment` (TOML + env) or `config` crate; validate on load and print **all**
 | `jarvis replay <runs.jsonl>` | latency table | 1 |
 | `jarvis eval [--suite s] [--planner p] [--decider d] [--repeat n] [--only id] [--desktop] [--yes] [--dir path]` | run eval tasks, write report (`<data>/eval/eval-report-<date>.md` + `.json`); `--desktop` also runs tasks that use your own Notepad/Calculator/Explorer | 1/5 |
 | `jarvis mcp [--http]` | MCP server | 5 |
-| `jarvis recipes list\|show\|rm` | manage recipes | 4 |
+| `jarvis recipes list\|show <id>\|rm <id>` | manage saved routines (recorded after verified background/drive tasks, replayed without a model; `jarvis run --no-recipe` skips them) | 4 |
 
 All live commands that inject input show a 3 s countdown and print "Esc twice to stop".
 Exit codes: 0 ok, 1 task failed, 2 usage/config error, 3 environment problem (doctor would fail), 130 stopped by user.

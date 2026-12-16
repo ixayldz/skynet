@@ -26,6 +26,7 @@ mod mic_cmd;
 mod models_cmd;
 mod overlay_cmd;
 mod prefetch;
+mod recipes_cmd;
 mod run_cmd;
 mod runs;
 mod say_cmd;
@@ -72,6 +73,14 @@ enum Command {
         /// Always use the planner, even for short reflex commands ("aşağı kaydır").
         #[arg(long)]
         no_reflex: bool,
+        /// Do not use or record saved recipes.
+        #[arg(long)]
+        no_recipe: bool,
+    },
+    /// Saved routines replayed without a model (`%LOCALAPPDATA%\Jarvis\recipes`).
+    Recipes {
+        #[command(subcommand)]
+        command: RecipesCommand,
     },
     /// Run an eval suite and write a report (`eval/tasks/<suite>/*.toml`).
     Eval {
@@ -285,6 +294,22 @@ impl fmt::Display for EnvironmentError {
 impl std::error::Error for EnvironmentError {}
 
 #[derive(Debug, Subcommand)]
+enum RecipesCommand {
+    /// List saved recipes.
+    List,
+    /// Print a recipe file.
+    Show {
+        /// Recipe id (from `list`).
+        id: String,
+    },
+    /// Delete a recipe.
+    Rm {
+        /// Recipe id (from `list`).
+        id: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum OverlayCommand {
     /// Show every overlay element for ~15 s (draws only, sends no input).
     Demo,
@@ -471,6 +496,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             decider,
             no_overlay,
             no_reflex,
+            no_recipe,
         }) => run_cmd::run(&run_cmd::RunArgs {
             task: &task,
             mode,
@@ -481,7 +507,13 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             decider: decider.as_deref(),
             no_overlay,
             no_reflex,
+            no_recipe,
         }),
+        Some(Command::Recipes { command }) => match command {
+            RecipesCommand::List => recipes_cmd::list(),
+            RecipesCommand::Show { id } => recipes_cmd::show(&id),
+            RecipesCommand::Rm { id } => recipes_cmd::remove(&id),
+        },
         Some(Command::Eval {
             suite,
             planner,

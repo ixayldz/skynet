@@ -2115,9 +2115,11 @@ dependencies = [
  "jarvis-models",
  "jarvis-safety",
  "regex",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-util",
+ "toml",
  "tracing",
 ]
 
@@ -2161,6 +2163,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-util",
+ "toml",
  "tracing",
  "windows 0.101.0",
 ]

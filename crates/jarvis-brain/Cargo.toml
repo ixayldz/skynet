@@ -12,9 +12,11 @@ jarvis-core = { path = "../jarvis-core" }
 jarvis-ir = { path = "../jarvis-ir" }
 jarvis-safety = { path = "../jarvis-safety" }
 serde_json.workspace = true
+toml.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tokio-util.workspace = true
 regex.workspace = true
+serde = { workspace = true, features = ["derive"] }
 tracing.workspace = true
 
 [dev-dependencies]

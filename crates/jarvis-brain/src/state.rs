@@ -141,6 +141,12 @@ impl TaskMachine {
         self.observation.as_ref()
     }
 
+    /// Records the outcome of an action run outside the planner loop (recipe replay), so
+    /// verification sees it; no state change or effects.
+    pub(crate) fn note_outcome(&mut self, outcome: &ActionOutcome) {
+        self.last_outcome = Some(outcome.clone());
+    }
+
     /// Outcome of the last executed action.
     #[must_use]
     pub fn last_outcome(&self) -> Option<&ActionOutcome> {

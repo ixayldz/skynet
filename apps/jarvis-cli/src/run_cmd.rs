@@ -44,6 +44,7 @@ pub struct RunArgs<'a> {
     pub decider: Option<&'a str>,
     pub no_overlay: bool,
     pub no_reflex: bool,
+    pub no_recipe: bool,
 }
 
 fn build_adapter(
@@ -210,6 +211,8 @@ pub(crate) struct TaskContext {
     pub confirm: Arc<ConfirmHub>,
     /// Whether spoken yes/no answers are heard (`jarvis listen`).
     pub voice_answers: bool,
+    /// Match saved recipes before asking the planner (`--no-recipe` turns it off).
+    pub use_recipes: bool,
 }
 
 impl TaskContext {
@@ -257,6 +260,33 @@ impl TaskContext {
                 None
             }
         }
+    }
+
+    /// The saved recipe for `task`, if one matches and the user agrees (asked until it has
+    /// run successfully [`jarvis_brain::TRUSTED_AFTER`] times).
+    async fn pick_recipe(
+        &self,
+        task: &str,
+    ) -> Option<(jarvis_brain::Recipe, Vec<(String, String)>)> {
+        let recipes = crate::recipes_cmd::load_all(&self.paths.recipes_dir());
+        let (recipe, params, _) = jarvis_brain::find_match(&recipes, task)?;
+        if recipe.success_count < jarvis_brain::TRUSTED_AFTER {
+            let question = format!(
+                "Run the saved routine `{}` (no model call)? [y/N]",
+                recipe
+                    .utterance_examples
+                    .first()
+                    .map_or(recipe.id.as_str(), String::as_str)
+            );
+            if !self
+                .terminal
+                .confirm(&question, Some(Duration::from_secs(15)))
+                .await
+            {
+                return None;
+            }
+        }
+        Some((recipe.clone(), params))
     }
 
     /// Terminal toasts plus the screen overlay.
@@ -350,10 +380,51 @@ impl TaskContext {
         }
         let started_ms = crate::runs::now_ms();
         let is_reflex = reflex.is_some();
+        let mut used_recipe = false;
         let outcome = match reflex {
             Some((reflex, pointer)) => planner.run_reflex(task, reflex, mode, pointer).await,
-            None => planner.run(task, mode).await,
+            None => {
+                let routine = if self.use_recipes {
+                    self.pick_recipe(task).await
+                } else {
+                    None
+                };
+                match routine {
+                    Some((recipe, params)) => {
+                        used_recipe = true;
+                        eprintln!(
+                            "recipe: running the saved routine `{}` (no model call)",
+                            recipe.id
+                        );
+                        let outcome = planner.run_recipe(task, &recipe, &params, mode).await;
+                        let ok = matches!(outcome, TaskOutcome::Done { verified: true, .. });
+                        crate::recipes_cmd::count_run(&self.paths.recipes_dir(), &recipe.id, ok);
+                        match outcome {
+                            TaskOutcome::Failed { reason } => {
+                                eprintln!("recipe failed ({reason}); asking the planner instead");
+                                used_recipe = false;
+                                planner.run(task, mode).await
+                            }
+                            other => other,
+                        }
+                    }
+                    None => planner.run(task, mode).await,
+                }
+            }
         };
+        if !is_reflex && !used_recipe {
+            let created = time::OffsetDateTime::now_utc()
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default();
+            if let Some(recipe) = planner.recipe_for(&outcome, &created) {
+                match crate::recipes_cmd::save_recorded(&self.paths.recipes_dir(), recipe) {
+                    Ok(id) => {
+                        eprintln!("recipe: saved as `{id}` (next time it runs without a model)")
+                    }
+                    Err(err) => eprintln!("warning: could not save the recipe: {err}"),
+                }
+            }
+        }
         if let Err(err) = recorder.finish() {
             eprintln!("warning: could not write the run log: {err}");
         }
@@ -464,6 +535,7 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
         speaker,
         confirm,
         voice_answers: false,
+        use_recipes: !args.no_recipe,
     };
     if !args.no_wait {
         eprintln!("click the window Jarvis should work in (or leave the desktop as is)");

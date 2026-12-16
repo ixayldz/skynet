@@ -27,6 +27,7 @@ use crate::decider::{Decider, Decision, DecisionContext, DecisionQuestion, Heuri
 use crate::executor::{Executor, KillCheck};
 use crate::highlight::{action_screen_rect, screen_ink, window_center};
 use crate::prompt::PromptBuilder;
+use crate::recipe::{ExecutedStep, Recipe, fill_step, record, resolve, selector_for};
 use crate::reflex::{Reflex, click_at};
 use crate::runlog::{RunEvent, RunRecorder};
 use crate::settle::{SettleParams, SettleResult, wait_settle};
@@ -124,6 +125,10 @@ pub struct Planner {
     initial_hwnd: Option<isize>,
     prefetched: Option<Observation>,
     companion_at: Option<jarvis_core::ir::Point>,
+    /// Steps that ran `ok` in the current task, for recording a recipe.
+    executed: Vec<ExecutedStep>,
+    /// Process of the window the first recorded step ran in.
+    executed_app: Option<String>,
     target_lead: Duration,
     config: PlannerConfig,
     machine: TaskMachine,
@@ -173,6 +178,8 @@ impl Planner {
             initial_hwnd: None,
             prefetched: None,
             companion_at: None,
+            executed: Vec::new(),
+            executed_app: None,
             target_lead: Duration::ZERO,
             config,
             machine,
@@ -464,6 +471,237 @@ impl Planner {
         }
     }
 
+    /// The recipe for the task that just finished (`docs/07-BRAIN.md` §9): only after a
+    /// verified `done` in Background or Drive with replayable steps.
+    #[must_use]
+    pub fn recipe_for(&self, outcome: &TaskOutcome, created: &str) -> Option<Recipe> {
+        let verified = matches!(outcome, TaskOutcome::Done { verified: true, .. });
+        let acting = matches!(self.machine.mode(), Mode::Background | Mode::Drive);
+        if !verified || !acting {
+            return None;
+        }
+        record(
+            self.machine.task(),
+            &self.executed,
+            self.executed_app.as_deref()?,
+            created,
+        )
+    }
+
+    /// Replays `recipe` with `params` (`docs/07-BRAIN.md` §9): each step re-observes,
+    /// resolves its selector, passes the safety gate (with confirmation) and settles; the
+    /// result is verified by the decider. A step whose element cannot be found (or another
+    /// app in front) returns `Failed`, so the caller can fall back to the planner.
+    pub async fn run_recipe(
+        &mut self,
+        text: &str,
+        recipe: &Recipe,
+        params: &[(String, String)],
+        mode: Mode,
+    ) -> TaskOutcome {
+        let prompt = PromptBuilder::new().with_image_policy(self.config.image_policy);
+        self.machine = TaskMachine::new(
+            text,
+            mode,
+            format!("recipe:{}", recipe.id),
+            self.adapter.caps().clone(),
+            self.config.image_policy,
+            self.config.limits,
+            prompt,
+        );
+        self.target_hwnd = self.initial_hwnd;
+        self.gate.start_task(text);
+        self.record(RunEvent::RunStarted {
+            task: text.to_owned(),
+            mode,
+            provider: format!("recipe:{}", recipe.id),
+        });
+        let outcome = self.recipe_inner(recipe, params).await;
+        let finished = match &outcome {
+            TaskOutcome::Done { .. } => CompanionState::Done,
+            TaskOutcome::Failed { .. } => CompanionState::Error,
+            TaskOutcome::NeedsUser { .. } | TaskOutcome::Stopped => CompanionState::Paused,
+        };
+        self.companion(finished, None);
+        self.record(RunEvent::Finished {
+            outcome: outcome.clone(),
+        });
+        outcome
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn recipe_inner(&mut self, recipe: &Recipe, params: &[(String, String)]) -> TaskOutcome {
+        let _ = self.machine.start();
+        let mut first = true;
+        for (index, step) in recipe.steps.iter().enumerate() {
+            if (self.killed)() {
+                return TaskOutcome::Stopped;
+            }
+            let line = u32::try_from(index + 1).unwrap_or(u32::MAX);
+            let prefetched = if first {
+                self.take_prefetched(false)
+            } else {
+                None
+            };
+            first = false;
+            let observation = if let Some(observation) = prefetched {
+                observation
+            } else {
+                let request = ObserveRequest {
+                    hwnd: self.target_hwnd,
+                    include_frame: false,
+                };
+                match self.perceiver.observe(request).await {
+                    Ok(observation) => observation,
+                    Err(error) => {
+                        return TaskOutcome::Failed {
+                            reason: format!("cannot observe the screen: {error}"),
+                        };
+                    }
+                }
+            };
+            if observation.tree.hwnd != 0 {
+                self.target_hwnd = Some(observation.tree.hwnd);
+            }
+            if !observation
+                .tree
+                .process_name
+                .eq_ignore_ascii_case(&recipe.app)
+            {
+                return TaskOutcome::Failed {
+                    reason: format!(
+                        "the recipe is for {} but {} is in front",
+                        recipe.app, observation.tree.process_name
+                    ),
+                };
+            }
+            let target = match &step.target {
+                Some(selector) => match resolve(&observation.tree, selector) {
+                    Some(el) => Some(el),
+                    None => {
+                        return TaskOutcome::Failed {
+                            reason: format!(
+                                "recipe step {line}: \"{}\" ({}) was not found",
+                                selector.name, selector.control_type
+                            ),
+                        };
+                    }
+                },
+                None => None,
+            };
+            let obs_id = observation.obs_id;
+            self.record(RunEvent::Observation {
+                turn: 0,
+                obs: obs_id,
+            });
+            let _ = self.machine.on_event(TaskEvent::Observation(observation));
+            let text = fill_step(step, target, params);
+            self.record(RunEvent::LineParsed {
+                turn: 0,
+                line,
+                text: text.clone(),
+            });
+            let Ok(Some(action)) = jarvis_ir::parse_line(line, &text) else {
+                return TaskOutcome::Failed {
+                    reason: format!("recipe step {line} is not a valid action: {text}"),
+                };
+            };
+            let envelope = ActionEnvelope::new(
+                action.clone(),
+                obs_id,
+                ActionSource::Recipe {
+                    id: recipe.id.clone(),
+                },
+                line,
+            );
+            let Some(gated) = self.check(envelope).await else {
+                return TaskOutcome::Failed {
+                    reason: "no observation for the safety gate".to_owned(),
+                };
+            };
+            let gated = match gated.verdict().kind {
+                VerdictKind::Deny => {
+                    return TaskOutcome::Failed {
+                        reason: gated.verdict().reason.clone(),
+                    };
+                }
+                VerdictKind::Confirm => {
+                    let pill = self.show_confirm(&gated);
+                    let approved = self.confirmer.confirm(&gated).await;
+                    self.gate.record_confirmation(&gated, approved, "user");
+                    if let (Some(rect), Some(overlay)) = (pill, &self.overlay) {
+                        overlay.show(OverlayCmd::Confirm {
+                            rect,
+                            text: String::new(),
+                            seconds: 0,
+                        });
+                    }
+                    if !approved {
+                        return TaskOutcome::Failed {
+                            reason: format!("you cancelled `{text}`"),
+                        };
+                    }
+                    match gated.approve() {
+                        Ok(approved) => approved,
+                        Err(_) => {
+                            return TaskOutcome::Failed {
+                                reason: "the confirmation could not be applied".to_owned(),
+                            };
+                        }
+                    }
+                }
+                VerdictKind::Allow => gated,
+            };
+            self.show_target(&action).await;
+            self.record(RunEvent::Dispatched { turn: 0, line });
+            let context = self.exec_context();
+            let outcome = self.executor.execute(&gated, &context).await;
+            self.machine.note_outcome(&outcome);
+            self.record(RunEvent::ActionFinished {
+                turn: 0,
+                line,
+                outcome: outcome.clone(),
+            });
+            match outcome {
+                ActionOutcome::Ok | ActionOutcome::Simulated => {}
+                ActionOutcome::Stale => {
+                    return TaskOutcome::Failed {
+                        reason: format!("recipe step {line}: the screen changed"),
+                    };
+                }
+                ActionOutcome::Refused(reason) | ActionOutcome::Error(reason) => {
+                    return TaskOutcome::Failed { reason };
+                }
+            }
+            let after_open = matches!(action, Action::Open { .. });
+            if after_open {
+                self.target_hwnd = None;
+            }
+            let settled = self.settle(after_open, None).await;
+            self.record(RunEvent::Settled {
+                turn: 0,
+                line,
+                settled: settled.settled,
+            });
+        }
+        // Verify like a planner task: a fresh observation, then the decider.
+        let request = ObserveRequest {
+            hwnd: self.target_hwnd,
+            include_frame: false,
+        };
+        if let Ok(observation) = self.perceiver.observe(request).await {
+            let _ = self.machine.on_event(TaskEvent::Observation(observation));
+        }
+        let (verified, reason) = self.verify().await;
+        if !verified {
+            tracing::debug!(%reason, "recipe replay not verified");
+        }
+        TaskOutcome::Done {
+            summary: format!("ran the saved routine \"{}\"", recipe.id),
+            verified,
+        }
+    }
+
     /// Runs one task to completion.
     pub async fn run(&mut self, task: &str, mode: Mode) -> TaskOutcome {
         let prompt = PromptBuilder::new()
@@ -487,6 +725,8 @@ impl Planner {
             provider: self.adapter.id().0.clone(),
         });
         self.companion_at = None;
+        self.executed.clear();
+        self.executed_app = None;
         let outcome = self.drive().await;
         let finished = match &outcome {
             TaskOutcome::Done { .. } => CompanionState::Done,
@@ -719,7 +959,24 @@ impl Planner {
                     }
                     self.show_target(&action).await;
                     let context = self.exec_context();
+                    let step_target = self.machine.observation().and_then(|observation| {
+                        crate::actions::element_of(&action)
+                            .and_then(|el| selector_for(&observation.tree, el))
+                    });
+                    let step_app = self
+                        .machine
+                        .observation()
+                        .map(|observation| observation.tree.process_name.clone());
                     let outcome = self.executor.execute(&gated, &context).await;
+                    if outcome == ActionOutcome::Ok {
+                        if self.executed_app.is_none() {
+                            self.executed_app = step_app;
+                        }
+                        self.executed.push(ExecutedStep {
+                            action: action.clone(),
+                            target: step_target,
+                        });
+                    }
                     if matches!(action, Action::Open { .. })
                         && matches!(outcome, ActionOutcome::Ok | ActionOutcome::Simulated)
                     {

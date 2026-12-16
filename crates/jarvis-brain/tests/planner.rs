@@ -1344,3 +1344,129 @@ async fn image_policy_auto_requests_a_frame_after_look_even_for_a_rich_tree() {
         "the look request is consumed by one observation: {requests:?}"
     );
 }
+
+fn search_observation(edit: u32, button: u32) -> Observation {
+    let mut tree = tree();
+    let mut search = UiNode::new(el(edit), "edit", "Search");
+    search.patterns.push(Pattern::Set);
+    search.depth = 1;
+    let mut go = UiNode::new(el(button), "button", "Go");
+    go.patterns.push(Pattern::Invoke);
+    go.depth = 1;
+    tree.nodes.push(search);
+    tree.nodes.push(go);
+    Observation::new(ObsId(1), Mode::Background, tree)
+}
+
+#[tokio::test]
+async fn a_verified_task_becomes_a_parameterized_recipe() {
+    let script = "set e4 \"kedi\"\ninvoke e5\ndone \"searched\"";
+    let h = harness_with(
+        script,
+        vec![search_observation(4, 5); 8],
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner;
+    let outcome = planner.run("Search for kedi", Mode::Background).await;
+    assert!(
+        matches!(outcome, TaskOutcome::Done { verified: true, .. }),
+        "{outcome:?}"
+    );
+    let recipe = planner
+        .recipe_for(&outcome, "2026-12-16T00:00:00Z")
+        .expect("recorded");
+    assert_eq!(recipe.utterance_examples, ["Search for {param_1}"]);
+    assert_eq!(recipe.app, "app.exe");
+    let templates: Vec<&str> = recipe
+        .steps
+        .iter()
+        .map(|s| s.action_template.as_str())
+        .collect();
+    assert_eq!(templates, ["set {target} \"{param_1}\"", "invoke {target}"]);
+    // Dry-run tasks are never recorded.
+    let failed = TaskOutcome::Failed {
+        reason: "x".to_owned(),
+    };
+    assert!(planner.recipe_for(&failed, "t").is_none());
+}
+
+#[tokio::test]
+async fn a_recipe_replays_on_renumbered_elements_without_a_model_call() {
+    use jarvis_brain::{ExecutedStep, find_match, record, selector_for};
+
+    let recorded_tree = search_observation(4, 5).tree;
+    let steps = vec![
+        ExecutedStep {
+            action: Action::Set {
+                el: el(4),
+                text: "kedi".to_owned(),
+            },
+            target: selector_for(&recorded_tree, el(4)),
+        },
+        ExecutedStep {
+            action: Action::Invoke { el: el(5) },
+            target: selector_for(&recorded_tree, el(5)),
+        },
+    ];
+    let recipe = record("Search for kedi", &steps, "app.exe", "t").unwrap();
+    let recipes = vec![recipe];
+    let (recipe, params, _) = find_match(&recipes, "search for köpek").expect("match");
+    // The replay sees different numbers for the same elements.
+    let h = harness_with(
+        "",
+        vec![search_observation(14, 15); 8],
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner;
+    let outcome = planner
+        .run_recipe("search for köpek", recipe, &params, Mode::Background)
+        .await;
+    assert!(
+        matches!(outcome, TaskOutcome::Done { verified: true, .. }),
+        "the decider sees the replayed actions: {outcome:?}"
+    );
+    assert!(h.adapter.requests().is_empty(), "no model call");
+    let executed: Vec<Action> = h.actuator.executed().into_iter().map(|(a, _)| a).collect();
+    assert_eq!(
+        executed,
+        [
+            Action::Set {
+                el: el(14),
+                text: "köpek".to_owned()
+            },
+            Action::Invoke { el: el(15) },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_recipe_stops_when_an_element_is_missing() {
+    use jarvis_brain::{ExecutedStep, record, selector_for};
+
+    let recorded_tree = search_observation(4, 5).tree;
+    let steps = vec![ExecutedStep {
+        action: Action::Invoke { el: el(5) },
+        target: selector_for(&recorded_tree, el(5)),
+    }];
+    let recipe = record("press go", &steps, "app.exe", "t").unwrap();
+    let h = harness(
+        "",
+        4,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner;
+    let outcome = planner
+        .run_recipe("press go", &recipe, &[], Mode::Background)
+        .await;
+    assert!(
+        matches!(&outcome, TaskOutcome::Failed { reason } if reason.contains("was not found")),
+        "{outcome:?}"
+    );
+    assert!(h.actuator.executed().is_empty());
+}

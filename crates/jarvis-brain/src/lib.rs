@@ -12,6 +12,7 @@ mod loop_guard;
 mod model_decider;
 mod planner;
 mod prompt;
+mod recipe;
 mod reflex;
 mod runlog;
 mod settle;
@@ -27,6 +28,10 @@ pub use planner::{
     Confirmer, Planner, PlannerConfig, Speaker, UserResponder, first_observe_request,
 };
 pub use prompt::{PLANNER_PROMPT, PromptBuilder, TurnRecord};
+pub use recipe::{
+    ElementSelector, ExecutedStep, MATCH_THRESHOLD, Params, Recipe, RecipeMatch, RecipeStep,
+    TRUSTED_AFTER, extract_params, fill_step, find_match, record, resolve, selector_for,
+};
 pub use reflex::{DEFAULT_SCROLL, REPEAT_WINDOW, Reflex, ReflexGrammar, click_at};
 pub use runlog::{RunEvent, RunRecorder};
 pub use settle::{
