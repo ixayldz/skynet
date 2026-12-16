@@ -13,6 +13,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 async-trait.workspace = true
 clap = { workspace = true, features = ["derive"] }
+jarvis-audio = { path = "../../crates/jarvis-audio" }
 jarvis-brain = { path = "../../crates/jarvis-brain" }
 jarvis-capture = { path = "../../crates/jarvis-capture" }
 jarvis-core = { path = "../../crates/jarvis-core" }

@@ -33,6 +33,7 @@ anyhow = "1.0.105"
 async-trait = "0.1.92"
 bytes = "1.12.2"
 clap = "4.6.10"
+cpal = "0.18.2"
 directories = "6.0.0"
 eframe = { version = "0.38.1", default-features = false }
 fast_image_resize = "6.2.0"

@@ -20,6 +20,7 @@ mod act;
 mod desktop;
 mod doctor;
 mod eval_cmd;
+mod mic_cmd;
 mod models_cmd;
 mod run_cmd;
 mod runs;
@@ -104,6 +105,11 @@ enum Command {
     Models {
         /// Vendor id, e.g. deepseek, qwen, zai.
         vendor: Option<String>,
+    },
+    /// Microphone commands (the mic is open only while recording).
+    Mic {
+        #[command(subcommand)]
+        command: MicCommand,
     },
     /// UI Automation commands.
     Uia {
@@ -207,6 +213,24 @@ impl fmt::Display for EnvironmentError {
 impl std::error::Error for EnvironmentError {}
 
 #[derive(Debug, Subcommand)]
+enum MicCommand {
+    /// List input devices.
+    List,
+    /// Record from the microphone to a 16 kHz mono WAV file.
+    Record {
+        /// How long to record (1–30 s).
+        #[arg(long, default_value_t = 5)]
+        seconds: u64,
+        /// Output WAV file.
+        #[arg(long, default_value = "mic.wav")]
+        out: PathBuf,
+        /// Device name substring (default: `audio.input_device` from the config).
+        #[arg(long)]
+        device: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum UiaCommand {
     /// Snapshot a window after a 3 s countdown and print the observation text.
     Dump {
@@ -283,6 +307,14 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command {
+        Some(Command::Mic { command }) => match command {
+            MicCommand::List => mic_cmd::list(),
+            MicCommand::Record {
+                seconds,
+                out,
+                device,
+            } => mic_cmd::record(seconds, &out, device.as_deref()),
+        },
         Some(Command::Uia {
             command: UiaCommand::Dump { hwnd, json },
         }) => uia_dump(hwnd, json),
