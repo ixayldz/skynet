@@ -3,7 +3,7 @@
 The coding agent updates this file after **every** task. Legend: `[ ]` todo · `[~]` in progress ·
 `[x]` done · `[m]` needs manual check (steps written below) · `[!]` blocked (reason below).
 
-**Current phase:** 4 · **Next task:** T4.7
+**Current phase:** 4 · **Next task:** T4.8
 
 ## Environment
 - Rust: rustc 1.100.1, cargo 1.100.1, rustup 1.29.3, toolchain stable-x86_64-pc-windows-msvc
@@ -69,7 +69,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [x] T4.4 GPU downscale
 - [m] T4.5 Prompt-cache verification
 - [x] T4.6 Recipes
-- [ ] T4.7 Local ONNX decider
+- [!] T4.7 Local ONNX decider (deferred: model download)
 - [ ] T4.8 Native computer-use translation
 - [ ] T4.9 Latency regression in CI
 
@@ -238,6 +238,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 <!-- User decision 2026-12-16: tasks that need big downloads or tool installs wait until everything else is done; then ask once. -->
 - T2.8 Local Whisper STT: LLVM (~350–400 MB, `winget install LLVM.LLVM`) + model `ggml-large-v3-turbo-q5_0.bin` (~550 MB).
 - T3.4–T3.8 Tauri desktop app (scaffold, settings/keys/model test, onboarding + privacy, history, TR/EN UI): Tauri CLI, the Tauri crate tree and npm frontend packages (Vite, TypeScript), likely a few hundred MB. Deferred 2026-12-16 by the user's choice; Phase 4 continues first.
+- T4.7 Local ONNX decider (DirectML): needs a decider model download (and the DirectML runtime). Deferred 2026-12-16 by the user's choice.
 
 ## Open questions
 <!-- Problems found in the specs, with the default you chose. -->
