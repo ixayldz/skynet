@@ -3,7 +3,7 @@
 The coding agent updates this file after **every** task. Legend: `[ ]` todo · `[~]` in progress ·
 `[x]` done · `[m]` needs manual check (steps written below) · `[!]` blocked (reason below).
 
-**Current phase:** 3 · **Next task:** T3.4
+**Current phase:** 4 · **Next task:** T4.1
 
 ## Environment
 - Rust: rustc 1.100.1, cargo 1.100.1, rustup 1.29.3, toolchain stable-x86_64-pc-windows-msvc
@@ -56,11 +56,11 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [m] T3.1 Overlay complete
 - [m] T3.2 Confirm flow via overlay + voice
 - [m] T3.3 Guide mode end to end
-- [ ] T3.4 Tauri app scaffold
-- [ ] T3.5 Settings + keys + model test
-- [ ] T3.6 Onboarding + privacy screen
-- [ ] T3.7 History view
-- [ ] T3.8 i18n TR/EN
+- [!] T3.4 Tauri app scaffold (deferred: large downloads)
+- [!] T3.5 Settings + keys + model test (deferred with T3.4)
+- [!] T3.6 Onboarding + privacy screen (deferred with T3.4)
+- [!] T3.7 History view (deferred with T3.4)
+- [!] T3.8 i18n TR/EN (deferred with T3.4)
 
 ## Phase 4 — Speed
 - [ ] T4.1 Reflex grammar
@@ -228,6 +228,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 ## Deferred to the end (large downloads/installs)
 <!-- User decision 2026-12-16: tasks that need big downloads or tool installs wait until everything else is done; then ask once. -->
 - T2.8 Local Whisper STT: LLVM (~350–400 MB, `winget install LLVM.LLVM`) + model `ggml-large-v3-turbo-q5_0.bin` (~550 MB).
+- T3.4–T3.8 Tauri desktop app (scaffold, settings/keys/model test, onboarding + privacy, history, TR/EN UI): Tauri CLI, the Tauri crate tree and npm frontend packages (Vite, TypeScript), likely a few hundred MB. Deferred 2026-12-16 by the user's choice; Phase 4 continues first.
 
 ## Open questions
 <!-- Problems found in the specs, with the default you chose. -->
