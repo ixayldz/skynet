@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use jarvis_audio::{LangHint, MicSource, PttSignal, PushToTalk, SileroVad, VoiceEvent};
+use jarvis_brain::Speaker;
 use jarvis_core::config::Language;
 use jarvis_core::mode::Mode;
 use jarvis_core::traits::{OverlayCmd, ToastKind};
@@ -43,14 +44,21 @@ fn lang_hint(lang: Option<&str>, config: Language) -> LangHint {
     }
 }
 
-/// Forwards the guard's push-to-talk events as [`PttSignal`]s.
+/// Forwards the guard's push-to-talk events as [`PttSignal`]s. Key down also silences
+/// Jarvis at once (barge-in, FR-4), before the microphone even opens.
 async fn bridge(
     mut guard_events: broadcast::Receiver<GuardEvent>,
     signals: mpsc::Sender<PttSignal>,
+    speaker: Option<Arc<dyn Speaker>>,
 ) {
     loop {
         let signal = match guard_events.recv().await {
-            Ok(GuardEvent::PttDown) => PttSignal::Down,
+            Ok(GuardEvent::PttDown) => {
+                if let Some(speaker) = &speaker {
+                    speaker.stop();
+                }
+                PttSignal::Down
+            }
             Ok(GuardEvent::PttUp) => PttSignal::Up,
             Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
             Err(broadcast::error::RecvError::Closed) => return,
@@ -99,11 +107,11 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
     let (guard, killed) = start_guard(&config, &runtime, &stop)?;
     let (signals_tx, signals) = mpsc::channel(8);
     let (events_tx, mut events) = mpsc::channel(8);
-    runtime.spawn(bridge(guard.subscribe(), signals_tx));
+    let speaker = TaskContext::speaker(&config, &runtime, &stop);
+    runtime.spawn(bridge(guard.subscribe(), signals_tx, speaker.clone()));
     let ptt = PushToTalk::new(source, Arc::new(stt), Box::new(vad), lang);
     runtime.spawn(async move { ptt.run(signals, events_tx).await });
 
-    let speaker = TaskContext::speaker(&config, &runtime);
     let context = TaskContext {
         paths,
         config,
@@ -192,10 +200,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ptt_down_silences_jarvis_before_forwarding() {
+        #[derive(Default)]
+        struct CountingSpeaker(std::sync::Mutex<u32>);
+
+        impl Speaker for CountingSpeaker {
+            fn speak(&self, _text: &str) {}
+
+            fn stop(&self) {
+                *self.0.lock().unwrap() += 1;
+            }
+        }
+
+        let speaker = Arc::new(CountingSpeaker::default());
+        let (guard_tx, guard_rx) = broadcast::channel(8);
+        let (signals_tx, mut signals) = mpsc::channel(8);
+        let task = tokio::spawn(bridge(guard_rx, signals_tx, Some(speaker.clone())));
+        guard_tx.send(GuardEvent::PttDown).unwrap();
+        assert_eq!(signals.recv().await, Some(PttSignal::Down));
+        assert_eq!(
+            *speaker.0.lock().unwrap(),
+            1,
+            "stopped before the signal was forwarded"
+        );
+        guard_tx.send(GuardEvent::PttUp).unwrap();
+        assert_eq!(signals.recv().await, Some(PttSignal::Up));
+        assert_eq!(*speaker.0.lock().unwrap(), 1, "release does not stop again");
+        drop(guard_tx);
+        task.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn guard_ptt_events_become_signals() {
         let (guard_tx, guard_rx) = broadcast::channel(8);
         let (signals_tx, mut signals) = mpsc::channel(8);
-        let task = tokio::spawn(bridge(guard_rx, signals_tx));
+        let task = tokio::spawn(bridge(guard_rx, signals_tx, None));
         guard_tx.send(GuardEvent::KeyDown { vk: 0x11 }).unwrap();
         guard_tx.send(GuardEvent::PttDown).unwrap();
         guard_tx.send(GuardEvent::PttUp).unwrap();

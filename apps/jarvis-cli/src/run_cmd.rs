@@ -192,15 +192,18 @@ impl TaskContext {
     }
 
     /// The TTS speaker for `say` lines, or `None` when speech output is off or fails.
+    /// `stop` (the kill-switch token) silences it as well.
     pub(crate) fn speaker(
         config: &Config,
         runtime: &tokio::runtime::Runtime,
+        stop: &CancellationToken,
     ) -> Option<Arc<dyn jarvis_brain::Speaker>> {
         match crate::say_cmd::build_tts(config) {
             Ok(Some(tts)) => Some(Arc::new(crate::say_cmd::TtsSpeaker::new(
                 tts,
                 config.language,
                 runtime.handle().clone(),
+                stop.clone(),
             ))),
             Ok(None) => None,
             Err(err) => {
@@ -351,7 +354,7 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
     } else {
         (None, Arc::new(|| false))
     };
-    let speaker = TaskContext::speaker(&config, &runtime);
+    let speaker = TaskContext::speaker(&config, &runtime, &cancel);
     let context = TaskContext {
         paths,
         config,
