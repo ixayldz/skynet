@@ -17,6 +17,9 @@ use jarvis_core::obs::{
 /// Static planner system prompt embedded at compile time.
 pub const PLANNER_PROMPT: &str = include_str!("../prompts/planner.md");
 
+/// System instructions for a realtime voice session (`jarvis live`, T5.5).
+pub const LIVE_PROMPT: &str = include_str!("../prompts/live.md");
+
 /// One finished planner turn, as it appears in the next request's history.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TurnRecord {

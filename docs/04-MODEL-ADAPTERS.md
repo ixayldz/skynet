@@ -237,3 +237,25 @@ pub enum DecisionQuestion {
 ```
 Implementations: `HeuristicDecider` (offline rules, always available), `ModelDecider` (any `ModelAdapter` with a
 strict JSON answer schema), `LocalOnnxDecider` (Phase 4).
+
+## 8. Realtime sessions (Phase 5, FR-37, T5.5)
+`jarvis-models::realtime` speaks two WebSocket APIs (checked against the official docs, 2026-12):
+- **OpenAI Realtime** — `wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1`, `Authorization: Bearer`.
+  Setup: `session.update` with `type: "realtime"`, PCM16 24 kHz in/out, `server_vad`, input transcription
+  (`gpt-transcribe`, language hint), voice (default `marin`), function tools. Client: `input_audio_buffer.append`,
+  `conversation.item.create` (screen text/image as a user message without `response.create`; tool results as
+  `function_call_output`, then `response.create`). Server: `response.output_audio.delta`,
+  `response.output_audio_transcript.delta`, `conversation.item.input_audio_transcription.completed`,
+  `response.function_call_arguments.done`, `input_audio_buffer.speech_started` (barge-in), `response.done`, `error`.
+  (OpenAI also offers the newer "GPT-Live" event set — `session.input_audio.append`, … — not used yet.)
+- **Gemini Live** — `…GenerativeService.BidiGenerateContent?key=…` (the key is a query parameter per the docs;
+  error texts scrub it), model `gemini-3.8-live`. Setup: `setup` with `models/<id>`,
+  `generationConfig.responseModalities: ["AUDIO"]`, optional `speechConfig`, `systemInstruction`,
+  `tools[].functionDeclarations`, `inputAudioTranscription`, `outputAudioTranscription`. Client: `realtimeInput.audio`
+  (PCM16 16 kHz), `realtimeInput.video` (JPEG frames), `clientContent` with `turnComplete: false` for screen text,
+  `toolResponse.functionResponses`. Server: `setupComplete`, `serverContent` (`modelTurn` audio 24 kHz, transcriptions,
+  `interrupted`, `turnComplete`), `toolCall.functionCalls`, `goAway`. The docs place `responseModalities` both at the
+  setup level and in `generationConfig` in different pages; Jarvis uses `generationConfig`.
+Wire formats are pure functions (`setup` / `encode` / `decode`) with unit tests; the socket uses rustls with the
+Windows root store. The model never gets an action channel of its own: its `act` tool takes IR lines, which go through
+the gate one by one (`jarvis live`, `docs/08-AUDIO.md` §6).

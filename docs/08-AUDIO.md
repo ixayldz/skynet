@@ -54,3 +54,19 @@ audio chunks → STT → Partial → brain.on_partial()
 PttUp → close mic → STT Final → brain.on_final(text)
 ```
 If the hold is shorter than 250 ms, treat it as a tap: toggle the panel instead of recording.
+
+## 6. Live session (`jarvis live`, Phase 5, T5.5)
+- `jarvis live [--provider openai[:model]|gemini[:model]] [--mode M] [--hwnd H] [--voice V] [--barge-in] [--images]`.
+  Asks before starting (`--yes` skips), needs the Esc×2 guard in every mode (it listens and may act), shows the mic
+  indicator for the whole session; Esc×2 ends it and silences playback at once.
+- Mic: the 16 kHz ring is read every 100 ms, resampled to the provider rate (24 kHz OpenAI, 16 kHz Gemini) and sent
+  as PCM16. Half duplex by default: while the model's audio plays (+400 ms) silence is sent instead, so speakers do
+  not make the model interrupt itself; `--barge-in` keeps the mic live (headphones).
+- Playback: `StreamPlayer` queues 24 kHz chunks on one cpal stream; `Interrupted` clears the queue.
+- Screen: the target window (`--hwnd`, else the foreground window at each step) as UI elements, marked as data, at
+  the start and after every tool call; `--images` adds a JPEG.
+- Tools: `act { lines }` runs IR lines one by one through the safety gate (stops at the first refusal/failure;
+  say/ask/done/fail/note lines are skipped — the model speaks instead) and returns the results plus the new screen;
+  `observe {}` returns the screen.
+- Confirmations: pill, terminal y/N, or a yes/no in the **user's own** input transcript while a confirmation is open;
+  the model can never answer one.

@@ -12,6 +12,7 @@ mod fake;
 mod gemini;
 mod openai_compat;
 mod provider;
+mod realtime;
 mod registry;
 mod responses;
 mod sse;
@@ -28,6 +29,11 @@ pub use fake::FakeAdapter;
 pub use gemini::{Gemini, GeminiParser};
 pub use openai_compat::{ChunkParser, OpenAiCompatible, act_tool_schema, list_models};
 pub use provider::{ProviderError, ProviderString};
+pub use realtime::{
+    GEMINI_LIVE_MODEL, OPENAI_REALTIME_MODEL, RealtimeConfig, RealtimeError, RealtimeEvent,
+    RealtimeInput, RealtimeSession, RealtimeVendor, ToolDecl, connect as connect_realtime,
+    connect_url as connect_realtime_url,
+};
 pub use registry::{DEFAULT_REGISTRY_TOML, Registry, RegistryError, glob_match};
 pub use responses::{OpenAiResponses, ResponsesParser};
 pub use transport::{FIRST_TOKEN_TIMEOUT, TURN_TIMEOUT, status_error};

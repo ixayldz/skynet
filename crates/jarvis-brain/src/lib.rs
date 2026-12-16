@@ -27,7 +27,7 @@ pub use model_decider::{DECIDER_TIMEOUT, DeciderRisk, ModelDecider};
 pub use planner::{
     Confirmer, Planner, PlannerConfig, Speaker, UserResponder, first_observe_request,
 };
-pub use prompt::{PLANNER_PROMPT, PromptBuilder, TurnRecord};
+pub use prompt::{LIVE_PROMPT, PLANNER_PROMPT, PromptBuilder, TurnRecord};
 pub use recipe::{
     ElementSelector, ExecutedStep, MATCH_THRESHOLD, Params, Recipe, RecipeMatch, RecipeStep,
     TRUSTED_AFTER, extract_params, fill_step, find_match, record, resolve, selector_for,

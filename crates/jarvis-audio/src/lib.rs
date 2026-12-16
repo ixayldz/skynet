@@ -5,6 +5,7 @@
 //! T2.3: the `Stt` trait and the OpenAI-compatible transcription adapter.
 //! T2.4: the push-to-talk flow (hold → record → trim → transcribe).
 //! T2.5: text to speech with Windows voices and cancellable playback.
+//! T5.5: streaming playback for realtime voices.
 
 #![warn(clippy::pedantic)]
 
@@ -12,6 +13,7 @@ mod mic;
 mod ptt;
 mod resample;
 mod ring;
+mod stream;
 mod stt;
 mod tts;
 mod vad;
@@ -21,6 +23,7 @@ pub use mic::{Mic, MicError, RING_SECONDS, SAMPLE_RATE, input_devices};
 pub use ptt::{AudioSource, MicSource, PttSignal, PushToTalk, Recording, TAP_MS, VoiceEvent};
 pub use resample::{Resampler, to_mono};
 pub use ring::RingBuffer;
+pub use stream::{StreamPlayer, f32_to_pcm16, pcm16_to_f32};
 pub use stt::{
     LangHint, MAX_UTTERANCE_SECONDS, OpenAiCompatibleStt, Stt, SttError, SttEvent, SttSession,
 };

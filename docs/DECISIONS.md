@@ -88,3 +88,11 @@ server-to-client requests, so the needed surface is small: JSON-RPC dispatch for
 `jarvis-mcp` with `serde_json` + `tokio` only (~600 lines with tests), serving both protocol eras. Consequences: no new
 dependency and no MSRV bump; new protocol features (tasks, elicitation, SSE streams) need our own code — revisit
 `rmcp` if the server grows beyond tools or when T5.7 (MCP client) needs the wider surface.
+
+## ADR-14 — `rustls` and `rustls-native-certs` as direct dependencies (T5.5)
+Accepted. `tokio-tungstenite` (approved, rustls) is used for the realtime WebSocket. Its default rustls connector
+relies on a process-wide crypto provider, and both `aws-lc-rs` (via `reqwest`) and `ring` are in the build, which makes
+the implicit choice ambiguous at runtime. Decision: build the `rustls::ClientConfig` ourselves with
+`rustls::crypto::aws_lc_rs::default_provider()` (already compiled for `reqwest`) and the Windows root store from
+`rustls-native-certs` (already a transitive dependency), and pass it as `Connector::Rustls`. Consequences: two direct
+dependencies that were already in `Cargo.lock`; no new code is compiled.

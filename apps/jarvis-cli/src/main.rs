@@ -21,7 +21,9 @@ mod confirm;
 mod desktop;
 mod doctor;
 mod eval_cmd;
+mod line_exec;
 mod listen_cmd;
+mod live_cmd;
 mod mcp_cmd;
 mod mic_cmd;
 mod models_cmd;
@@ -109,6 +111,33 @@ enum Command {
         /// Tasks directory (default: the nearest `eval/tasks`).
         #[arg(long)]
         dir: Option<PathBuf>,
+    },
+    /// Live voice session with OpenAI Realtime or Gemini Live (mic on until Esc twice).
+    Live {
+        /// `openai[:model]` (default) or `gemini[:model]`.
+        #[arg(long)]
+        provider: Option<String>,
+        /// dry-run (default), guide, background or drive.
+        #[arg(long, default_value = "dry-run")]
+        mode: Mode,
+        /// Window to look at and act in (default: the foreground window at each step).
+        #[arg(long, value_parser = parse_hwnd)]
+        hwnd: Option<isize>,
+        /// Skip the "start a live session?" question.
+        #[arg(long)]
+        yes: bool,
+        /// Do not draw on screen (then confirmations need y/N or a spoken yes/no).
+        #[arg(long)]
+        no_overlay: bool,
+        /// Voice name of the provider (e.g. marin, cedar; Puck for Gemini).
+        #[arg(long)]
+        voice: Option<String>,
+        /// Keep the microphone on while the model speaks (use headphones).
+        #[arg(long)]
+        barge_in: bool,
+        /// Also send screenshots of the window (more tokens).
+        #[arg(long)]
+        images: bool,
     },
     /// Serve Jarvis as an MCP server (stdio; --http for the localhost endpoint).
     Mcp {
@@ -530,6 +559,25 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             no_overlay,
             no_reflex,
             no_recipe,
+        }),
+        Some(Command::Live {
+            provider,
+            mode,
+            hwnd,
+            yes,
+            no_overlay,
+            voice,
+            barge_in,
+            images,
+        }) => live_cmd::live(&live_cmd::LiveArgs {
+            provider: provider.as_deref(),
+            mode,
+            hwnd,
+            yes,
+            no_overlay,
+            voice: voice.as_deref(),
+            barge_in,
+            images,
         }),
         Some(Command::Mcp {
             http,
