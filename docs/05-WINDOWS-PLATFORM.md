@@ -5,7 +5,7 @@ Enable only the features you need in each crate's `Cargo.toml`. Typical features
 
 | Crate | `windows` features |
 |---|---|
-| capture | `Graphics_Capture`, `Graphics_DirectX`, `Graphics_DirectX_Direct3D11`, `Win32_Graphics_Direct3D`, `Win32_Graphics_Direct3D11`, `Win32_Graphics_Dxgi`, `Win32_Graphics_Dxgi_Common`, `Win32_System_WinRT_Direct3D11`, `Win32_System_WinRT_Graphics_Capture`, `Win32_UI_WindowsAndMessaging`, `Win32_Graphics_Gdi`, `Foundation` |
+| capture | `Graphics_Capture`, `Graphics_DirectX`, `Graphics_DirectX_Direct3D11`, `Win32_Graphics_Direct3D`, `Win32_Graphics_Direct3D_Fxc`, `Win32_Graphics_Direct3D11`, `Win32_Graphics_Dxgi`, `Win32_Graphics_Dxgi_Common`, `Win32_System_WinRT_Direct3D11`, `Win32_System_WinRT_Graphics_Capture`, `Win32_UI_WindowsAndMessaging`, `Win32_Graphics_Gdi`, `Foundation` |
 | uia | `Win32_UI_Accessibility`, `Win32_System_Com`, `Win32_System_Ole`, `Win32_System_Variant`, `Win32_UI_WindowsAndMessaging`, `Win32_Foundation` |
 | input | `Win32_UI_Input_KeyboardAndMouse`, `Win32_UI_WindowsAndMessaging`, `Win32_UI_HiDpi`, `Win32_UI_Shell`, `Win32_Foundation` |
 | guard | `Win32_UI_WindowsAndMessaging`, `Win32_UI_Input_KeyboardAndMouse`, `Win32_System_Threading`, `Win32_Foundation` |
@@ -34,12 +34,16 @@ Enable only the features you need in each crate's `Cargo.toml`. Typical features
 - Fallback (P2): DXGI Desktop Duplication (`IDXGIOutputDuplication`) which also gives dirty rects.
 
 ### Pipeline per frame (target < 15 ms at 1080p)
-1. Copy the frame texture to a staging texture **at reduced size**: first downscale on GPU (a simple
-   `ID3D11DeviceContext` copy into a smaller render target with a pixel shader, or `GenerateMips` on a mip-enabled
-   texture and copy mip level 1/2). Phase 0 may do CPU downscale with `fast_image_resize`; GPU path in Phase 4.
+1. Copy the frame texture to a staging texture **at reduced size** (T4.4, ADR-11): when the frame exceeds
+   `max_edge`, a fullscreen-triangle HLSL vertex shader and four-tap bilinear pixel shader (compiled once per process
+   with `D3DCompile`) render the BGRA8 frame texture into a cached render target of the target size, which is copied
+   to a staging texture and read back. The scaler is built at session start; any setup/draw failure or non-BGRA
+   format falls back to copying the full-size texture to staging and downscaling with `fast_image_resize` on the CPU.
 2. Map staging texture, copy BGRA rows (respect `RowPitch`).
 3. Masking (Private mode): fill everything outside the allowed window rects with black.
-4. Encode JPEG quality 70–80 (`turbojpeg` if available, else `image` crate's JPEG encoder; measure both).
+4. Encode JPEG quality 70–80 with `jpeg-encoder` (`simd`; ADR-10). Frames with at least two MCU rows are split at
+   an MCU-row boundary, encoded on two threads and joined with DRI + RST0 into one baseline JPEG (T4.4, ADR-12);
+   single-core machines and tiny frames use one encode call.
 5. Publish `Frame { id, captured_at, width, height, scale_x, scale_y, origin_x, origin_y, jpeg: Bytes, dirty: bool }`
    on a `watch` channel.
 6. Set-of-Marks (T4.3, only for frames attached to an observation): `draw_marks` decodes the JPEG, draws a box and

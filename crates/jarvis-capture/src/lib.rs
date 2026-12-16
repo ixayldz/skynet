@@ -1,13 +1,16 @@
 //! Windows.Graphics.Capture screen capture, downscale, JPEG encoding, masking and
 //! `WDA_EXCLUDEFROMCAPTURE` exclusion.
 //!
-//! One capture thread owns the WinRT/Direct3D objects; each captured frame is copied to
-//! CPU memory, converted and downscaled on the CPU (longest edge capped by
-//! [`CaptureOptions::max_edge`]), compared with the previous 64×36 grayscale thumbnail
-//! (change detection) and encoded as JPEG before it is published on a `watch` channel.
+//! One capture thread owns the WinRT/Direct3D objects; each captured frame is downscaled
+//! on the GPU with a D3D11 pixel shader when needed (longest edge capped by
+//! [`CaptureOptions::max_edge`]; CPU `fast_image_resize` fallback), copied to CPU memory,
+//! compared with the previous 64×36 grayscale thumbnail (change detection) and encoded as
+//! JPEG before it is published on a `watch` channel.
 //! See `docs/05-WINDOWS-PLATFORM.md` §1.
 
+mod encode;
 mod error;
+mod gpu;
 mod marks;
 mod process;
 mod session;

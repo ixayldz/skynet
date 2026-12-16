@@ -37,7 +37,8 @@ use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect
 use windows::core::{IInspectable, Interface, factory};
 
 use crate::error::CaptureError;
-use crate::process::RawFrame;
+use crate::gpu::{GpuScaler, copy_mapped_rows};
+use crate::process::{RawFrame, fit_max_edge};
 use crate::{CaptureTarget, DriverEvent};
 
 const FRAME_BUFFERS: i32 = 2;
@@ -91,6 +92,12 @@ pub(crate) struct PlatformCapture {
     frame_arrived_token: i64,
     pool_size: SizeInt32,
     staging: Option<StagingTexture>,
+    max_edge: u32,
+    /// GPU downscale pipeline, built in `new` when the pool needs downscaling and
+    /// rebuilt lazily if a later frame has a different size.
+    scaler: Option<GpuScaler>,
+    /// Set after a GPU setup or draw failure so later frames use the CPU path.
+    gpu_failed: bool,
     target: ResolvedTarget,
     // Declared last so WinRT is uninitialized after every COM object above is released.
     _apartment: WinRtApartment,
@@ -104,6 +111,7 @@ impl PlatformCapture {
     pub(crate) fn new(
         target: CaptureTarget,
         event_tx: mpsc::Sender<DriverEvent>,
+        max_edge: u32,
     ) -> Result<Self, CaptureError> {
         let apartment = WinRtApartment::init()?;
         let (resolved, item) = create_item(target)?;
@@ -152,10 +160,30 @@ impl PlatformCapture {
             .StartCapture()
             .map_err(platform_err("start capture"))?;
 
+        // Build the downscale pipeline up front (compiles the shaders once per process)
+        // so the first captured frame does not pay for it.
+        let (out_width, out_height) =
+            fit_max_edge(pool_size.Width as u32, pool_size.Height as u32, max_edge);
+        let mut scaler = None;
+        let mut gpu_failed = false;
+        if (out_width, out_height) != (pool_size.Width as u32, pool_size.Height as u32) {
+            match GpuScaler::new(device.clone(), context.clone()) {
+                Ok(ready) => scaler = Some(ready),
+                Err(err) => {
+                    tracing::debug!(
+                        error = %err,
+                        "GPU downscale unavailable; using CPU downscale"
+                    );
+                    gpu_failed = true;
+                }
+            }
+        }
+
         tracing::debug!(
             target = ?target,
             width = pool_size.Width,
             height = pool_size.Height,
+            gpu_downscale = scaler.is_some(),
             "screen capture session started"
         );
         Ok(Self {
@@ -168,6 +196,9 @@ impl PlatformCapture {
             frame_arrived_token,
             pool_size,
             staging: None,
+            max_edge,
+            scaler,
+            gpu_failed,
             target: resolved,
             _apartment: apartment,
         })
@@ -242,6 +273,19 @@ impl PlatformCapture {
         if desc.Width == 0 || desc.Height == 0 {
             return Ok(None);
         }
+        let (out_width, out_height) = fit_max_edge(desc.Width, desc.Height, self.max_edge);
+        if (out_width, out_height) != (desc.Width, desc.Height) {
+            if let Some(raw) = self.gpu_downscale(
+                &texture,
+                desc.Width,
+                desc.Height,
+                out_width,
+                out_height,
+                desc.Format,
+            ) {
+                return Ok(Some(raw));
+            }
+        }
         let staging = self.ensure_staging(desc.Width, desc.Height, desc.Format)?;
         // SAFETY: both textures are live on this thread and have matching dimensions/format.
         unsafe { self.context.CopyResource(&staging, &texture) };
@@ -261,10 +305,74 @@ impl PlatformCapture {
         Ok(Some(RawFrame {
             width: desc.Width,
             height: desc.Height,
+            source_width: desc.Width,
+            source_height: desc.Height,
             bgra,
             origin_x,
             origin_y,
         }))
+    }
+
+    /// Downscales the frame texture on the GPU, returning `None` when the scaler is
+    /// unavailable or fails (the caller then copies the full texture and the CPU
+    /// pipeline downscales it instead).
+    #[allow(clippy::too_many_arguments)]
+    fn gpu_downscale(
+        &mut self,
+        texture: &ID3D11Texture2D,
+        source_width: u32,
+        source_height: u32,
+        out_width: u32,
+        out_height: u32,
+        format: DXGI_FORMAT,
+    ) -> Option<RawFrame> {
+        if self.gpu_failed {
+            return None;
+        }
+        if self.scaler.is_none() {
+            match GpuScaler::new(self.device.clone(), self.context.clone()) {
+                Ok(scaler) => self.scaler = Some(scaler),
+                Err(err) => {
+                    tracing::debug!(
+                        error = %err,
+                        "GPU downscale unavailable; falling back to CPU downscale"
+                    );
+                    self.gpu_failed = true;
+                    return None;
+                }
+            }
+        }
+        let scaler = self.scaler.as_mut()?;
+        match scaler.scale(
+            texture,
+            source_width,
+            source_height,
+            out_width,
+            out_height,
+            format,
+        ) {
+            Ok(bgra) => {
+                let (origin_x, origin_y) = self.origin();
+                Some(RawFrame {
+                    width: out_width,
+                    height: out_height,
+                    source_width,
+                    source_height,
+                    bgra,
+                    origin_x,
+                    origin_y,
+                })
+            }
+            Err(err) => {
+                tracing::debug!(
+                    error = %err,
+                    "GPU downscale failed; falling back to CPU downscale"
+                );
+                self.scaler = None;
+                self.gpu_failed = true;
+                None
+            }
+        }
     }
 
     fn ensure_staging(
@@ -427,43 +535,6 @@ fn create_d3d_device() -> Result<(ID3D11Device, ID3D11DeviceContext), CaptureErr
         "Direct3D 11 device creation failed: {}",
         last_error.unwrap_or_else(|| "no device returned".to_owned())
     )))
-}
-
-/// Copies tightly packed rows out of a mapped staging texture.
-///
-/// # Safety
-/// `mapped.pData` must point to `height` rows of `mapped.RowPitch` readable bytes.
-fn copy_mapped_rows(
-    mapped: &windows::Win32::Graphics::Direct3D11::D3D11_MAPPED_SUBRESOURCE,
-    width: u32,
-    height: u32,
-) -> Result<Vec<u8>, CaptureError> {
-    let row_bytes = (width as usize)
-        .checked_mul(4)
-        .ok_or_else(|| CaptureError::Platform("frame row size overflow".to_owned()))?;
-    let pitch = mapped.RowPitch as usize;
-    if mapped.pData.is_null() || pitch < row_bytes {
-        return Err(CaptureError::Platform(
-            "mapped texture has an unexpected row layout".to_owned(),
-        ));
-    }
-    let total = row_bytes
-        .checked_mul(height as usize)
-        .ok_or_else(|| CaptureError::Platform("frame size overflow".to_owned()))?;
-    let mut bgra = vec![0u8; total];
-    // SAFETY: the mapped region holds `height` rows of `pitch` bytes; each row copy stays
-    // within the source row and the destination buffer.
-    unsafe {
-        let src = mapped.pData.cast::<u8>();
-        for y in 0..height as usize {
-            std::ptr::copy_nonoverlapping(
-                src.add(y * pitch),
-                bgra.as_mut_ptr().add(y * row_bytes),
-                row_bytes,
-            );
-        }
-    }
-    Ok(bgra)
 }
 
 /// Visible screen rectangle of a top-level window (DWM extended frame bounds fallback).

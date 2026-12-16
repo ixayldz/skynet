@@ -51,3 +51,27 @@ T4.3 made `image` 0.25.10 (jpeg feature only, already a dev-dependency for captu
 `jpeg-encoder` still does every encode. Consequences: one extra pure-Rust dependency at runtime (already in the tree);
 each attached frame pays one JPEG decode + re-encode for the marks; quality <90 defaults to 4:2:0; revisit turbojpeg
 or a GPU path in the Phase 4 latency pass if that cost shows up.
+
+## ADR-11 — GPU downscale with a D3D11 pixel-shader render target (T4.4)
+Accepted. `docs/05-WINDOWS-PLATFORM.md` §1 step 1 allows a pixel-shader render target or `GenerateMips`. `GenerateMips`
+only produces halving mip levels (960×540, 480×270) and not arbitrary sizes such as 1280×720; `ID3D11VideoProcessor`
+brings color-range and chroma-upsampling quirks. Decision: a fullscreen triangle + four-tap bilinear pixel shader
+(HLSL source compiled once per process with `D3DCompile` through the `Win32_Graphics_Direct3D_Fxc` feature, which
+links `d3dcompiler_47.dll`; no new crate), rendering the captured `B8G8R8A8_UNORM` texture into a cached render
+target of the requested size, copying to a staging texture and mapping that reduced texture. The scaler is created
+up front in `PlatformCapture::new` so shader compilation stays out of the first frame; only BGRA8 is accepted and any
+failure disables the GPU path for that session and falls back to the full-size staging copy + CPU `fast_image_resize`
+downscale. Consequences: one full-size GPU copy and one reduced readback per frame (~1.7 ms standalone here); the CPU
+path stays supported and tested because the GPU path is best-effort.
+
+## ADR-12 — Two-strip parallel JPEG encode (T4.4)
+Accepted. On the 4-core test laptop a single `jpeg-encoder` encode of 1280×720 took ~11.5–13 ms, leaving no room for
+NFR-5's 15 ms once capture and prepare were added. Decision: for frames with at least two MCU rows, split at an
+MCU-row boundary into two strips, encode both on two threads with identical `jpeg-encoder` settings, and splice the
+entropy streams into one baseline scan: a DRI segment with the top strip's MCU count goes before SOS and RST0 between
+the strips resets DC prediction exactly as the fresh bottom strip encoder assumed. The MCU size follows
+`jpeg-encoder`'s default (16×16 at quality <90, 8×8 at 90+). Single-core machines, one-MCU-row frames, restart
+interval > u16 or stitch failure fall back to one encode call. Consequences: encode drops from ~13 ms to ~5–15 ms
+at 720p here depending on frame content and load (median well under budget); the output is standard baseline JPEG with
+restart markers and decodes pixel-identical to the single-threaded encode in tests; a worker thread is spawned per
+frame (measured overhead negligible); no new dependency.

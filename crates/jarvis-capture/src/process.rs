@@ -3,6 +3,7 @@
 //! Pure apart from allocating buffers: [`fit_max_edge`], [`apply_mask_bgra`] and the
 //! encoded output can be tested without a screen or a GPU.
 
+use std::borrow::Cow;
 use std::time::Instant;
 
 use bytes::Bytes;
@@ -10,8 +11,8 @@ use fast_image_resize::images::{Image, ImageRef};
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 use jarvis_core::ir::Rect;
 use jarvis_core::obs::FrameGeometry;
-use jpeg_encoder::{ColorType, Encoder};
 
+use crate::encode::encode_jpeg;
 use crate::error::CaptureError;
 use crate::thumbnail::{ChangeTracker, DEFAULT_CHANGE_THRESHOLD, Thumbnail};
 
@@ -108,10 +109,16 @@ pub fn apply_mask_bgra(bgra: &mut [u8], geometry: &FrameGeometry, allowed: &[Rec
 }
 
 /// Raw frame copied from the capture texture, tightly packed BGRA.
+///
+/// `width`/`height` are the dimensions of `bgra`; `source_width`/`source_height` are the
+/// dimensions of the captured screen region. They differ when the capture thread already
+/// downscaled the frame on the GPU; frame geometry is derived from the source size.
 #[derive(Debug)]
 pub(crate) struct RawFrame {
     pub width: u32,
     pub height: u32,
+    pub source_width: u32,
+    pub source_height: u32,
     pub bgra: Vec<u8>,
     pub origin_x: i32,
     pub origin_y: i32,
@@ -126,7 +133,7 @@ pub(crate) struct ProcessedFrame {
     pub scale_x: f32,
     pub scale_y: f32,
     pub dirty: bool,
-    /// Downscale, masking and thumbnail time.
+    /// Masking, thumbnail and CPU-fallback downscale time.
     pub prepare_ms: f64,
     /// JPEG encoding time.
     pub encode_ms: f64,
@@ -155,18 +162,6 @@ fn downscale_bgra(
     Ok(dst.into_vec())
 }
 
-fn encode_jpeg(bgra: &[u8], width: u32, height: u32, quality: u8) -> Result<Vec<u8>, CaptureError> {
-    let width = u16::try_from(width)
-        .map_err(|_| CaptureError::InvalidFrame("frame is wider than JPEG allows".to_owned()))?;
-    let height = u16::try_from(height)
-        .map_err(|_| CaptureError::InvalidFrame("frame is taller than JPEG allows".to_owned()))?;
-    let mut jpeg = Vec::with_capacity(64 * 1024);
-    Encoder::new(&mut jpeg, quality.clamp(1, 100))
-        .encode(bgra, width, height, ColorType::Bgra)
-        .map_err(|err| CaptureError::Processing(err.to_string()))?;
-    Ok(jpeg)
-}
-
 /// Runs one raw frame through the CPU pipeline.
 ///
 /// Returns `Ok(None)` when the frame is unchanged compared with the previous thumbnail and
@@ -184,7 +179,12 @@ pub(crate) fn process_frame(
         .checked_mul(height as usize)
         .and_then(|n| n.checked_mul(4))
         .ok_or_else(|| CaptureError::InvalidFrame("frame dimensions overflow".to_owned()))?;
-    if width == 0 || height == 0 || raw.bgra.len() < expected {
+    if width == 0 || height == 0 || raw.source_width == 0 || raw.source_height == 0 {
+        return Err(CaptureError::InvalidFrame(
+            "frame dimensions must be non-zero".to_owned(),
+        ));
+    }
+    if raw.bgra.len() < expected {
         return Err(CaptureError::InvalidFrame(format!(
             "expected {width}x{height} BGRA pixels ({} bytes), got {} bytes",
             expected,
@@ -192,18 +192,24 @@ pub(crate) fn process_frame(
         )));
     }
 
+    // A frame already downscaled on the GPU is at or below `max_edge`, so this is a no-op
+    // for it; the CPU fallback path downscales the full-size buffer here. Without a mask
+    // the already-sized buffer is borrowed instead of copied.
     let (new_width, new_height) = fit_max_edge(width, height, options.max_edge);
-    let (mut pixels, out_width, out_height) = if (new_width, new_height) == (width, height) {
-        (raw.bgra.clone(), width, height)
-    } else {
-        (
-            downscale_bgra(&raw.bgra, width, height, new_width, new_height)?,
-            new_width,
-            new_height,
-        )
-    };
-    let scale_x = width as f32 / out_width as f32;
-    let scale_y = height as f32 / out_height as f32;
+    let (mut pixels, out_width, out_height): (Cow<'_, [u8]>, u32, u32) =
+        if (new_width, new_height) == (width, height) {
+            (Cow::Borrowed(raw.bgra.as_slice()), width, height)
+        } else {
+            (
+                Cow::Owned(downscale_bgra(
+                    &raw.bgra, width, height, new_width, new_height,
+                )?),
+                new_width,
+                new_height,
+            )
+        };
+    let scale_x = raw.source_width as f32 / out_width as f32;
+    let scale_y = raw.source_height as f32 / out_height as f32;
     if let Some(mask) = &options.mask {
         let geometry = FrameGeometry {
             origin_x: raw.origin_x,
@@ -213,7 +219,7 @@ pub(crate) fn process_frame(
             width: out_width,
             height: out_height,
         };
-        apply_mask_bgra(&mut pixels, &geometry, &mask.allowed);
+        apply_mask_bgra(pixels.to_mut(), &geometry, &mask.allowed);
     }
     let thumbnail = Thumbnail::from_bgra(&pixels, out_width, out_height)
         .ok_or_else(|| CaptureError::InvalidFrame("could not build a thumbnail".to_owned()))?;
@@ -257,6 +263,8 @@ mod tests {
         RawFrame {
             width,
             height,
+            source_width: width,
+            source_height: height,
             bgra: solid_bgra(width, height, b, g, r),
             origin_x: 0,
             origin_y: 0,
@@ -372,6 +380,8 @@ mod tests {
         let short = RawFrame {
             width: 4,
             height: 4,
+            source_width: 4,
+            source_height: 4,
             bgra: vec![0; 10],
             origin_x: 0,
             origin_y: 0,
@@ -383,6 +393,8 @@ mod tests {
         let empty = RawFrame {
             width: 0,
             height: 4,
+            source_width: 0,
+            source_height: 4,
             bgra: Vec::new(),
             origin_x: 0,
             origin_y: 0,
@@ -391,6 +403,41 @@ mod tests {
             process_frame(&empty, &options, &mut tracker, false),
             Err(CaptureError::InvalidFrame(_))
         ));
+        let mut missing_source = raw(4, 4, 0, 0, 0);
+        missing_source.source_width = 0;
+        assert!(matches!(
+            process_frame(&missing_source, &options, &mut tracker, false),
+            Err(CaptureError::InvalidFrame(_))
+        ));
+    }
+
+    #[test]
+    fn pre_scaled_gpu_frame_keeps_source_geometry_and_is_not_downscaled_again() {
+        let mut tracker = ChangeTracker::new(DEFAULT_CHANGE_THRESHOLD);
+        let options = CaptureOptions {
+            max_edge: 32,
+            jpeg_quality: 90,
+            ..CaptureOptions::default()
+        };
+        // A GPU-downscaled 64x36 frame arrives as a 32x18 buffer that already satisfies
+        // `max_edge`; the frame geometry must still map frame pixels to the 64x36 source.
+        let mut pre_scaled = raw(32, 18, 0, 0, 255);
+        pre_scaled.source_width = 64;
+        pre_scaled.source_height = 36;
+        pre_scaled.origin_x = 100;
+        pre_scaled.origin_y = 50;
+        let processed = process_frame(&pre_scaled, &options, &mut tracker, false)
+            .unwrap()
+            .expect("first frame is changed");
+        assert_eq!((processed.width, processed.height), (32, 18));
+        assert_eq!((processed.scale_x, processed.scale_y), (2.0, 2.0));
+        let decoded = decode(&processed.jpeg);
+        assert_eq!((decoded.width(), decoded.height()), (32, 18));
+        let [r, g, b] = decoded.get_pixel(16, 9).0;
+        assert!(
+            r > 240 && g < 15 && b < 15,
+            "decoded pixel was ({r}, {g}, {b})"
+        );
     }
 
     #[test]

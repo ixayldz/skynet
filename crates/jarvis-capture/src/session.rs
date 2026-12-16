@@ -31,9 +31,10 @@ pub struct FrameStats {
     pub source_width: u32,
     /// Height of the raw captured texture in pixels.
     pub source_height: u32,
-    /// Time from fetching the frame to finishing the CPU copy.
+    /// Time from fetching the frame through the GPU downscale (when used) to finishing
+    /// the CPU copy.
     pub grab_ms: f64,
-    /// BGRA→RGB conversion, downscale, masking and thumbnail time.
+    /// Masking, thumbnail and CPU downscale fallback time.
     pub prepare_ms: f64,
     /// JPEG encoding time.
     pub encode_ms: f64,
@@ -191,7 +192,7 @@ fn capture_thread(
     ready_tx: oneshot::Sender<Result<(), CaptureError>>,
     stop: Arc<AtomicBool>,
 ) {
-    let mut platform = match PlatformCapture::new(target, events_tx) {
+    let mut platform = match PlatformCapture::new(target, events_tx, options.max_edge) {
         Ok(platform) => {
             let _ = ready_tx.send(Ok(()));
             platform
@@ -320,8 +321,8 @@ fn build_captured(
         dirty: processed.dirty,
     };
     let stats = FrameStats {
-        source_width: raw.width,
-        source_height: raw.height,
+        source_width: raw.source_width,
+        source_height: raw.source_height,
         grab_ms,
         prepare_ms: processed.prepare_ms,
         encode_ms: processed.encode_ms,
