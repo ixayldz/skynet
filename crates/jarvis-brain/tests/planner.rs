@@ -805,3 +805,83 @@ async fn the_confirm_pill_is_shown_at_the_target_and_dismissed_after_the_answer(
     );
     assert!(h.actuator.executed().is_empty(), "cancelled, nothing ran");
 }
+
+#[tokio::test]
+async fn guide_mode_shows_and_explains_without_acting() {
+    use jarvis_core::fakes::FakeOverlay;
+    use jarvis_core::ir::Target;
+    use jarvis_core::traits::{Ink, OverlayCmd};
+
+    let script =
+        "say \"Kaydet düğmesine bas.\"\npoint e2 \"Bu\"\ndone \"Kaydet düğmesini gösterdim.\"";
+    let h = harness(
+        script,
+        8,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let overlay = Arc::new(FakeOverlay::new());
+    let mut planner = h.planner.with_overlay(overlay.clone());
+    let outcome = planner.run("nasıl kaydederim?", Mode::Guide).await;
+    assert_eq!(
+        outcome,
+        TaskOutcome::Done {
+            summary: "Kaydet düğmesini gösterdim.".to_owned(),
+            verified: true
+        }
+    );
+    assert!(h.actuator.executed().is_empty(), "guide mode never acts");
+    let commands = overlay.commands();
+    assert!(
+        commands.contains(&OverlayCmd::Ink(Ink::Point {
+            target: Target::Rect(Rect::new(10, 10, 80, 30)),
+            label: Some("Bu".to_owned()),
+        })),
+        "the element is resolved to its screen rect: {commands:?}"
+    );
+    assert!(
+        commands.iter().any(
+            |c| matches!(c, OverlayCmd::Toast { text, .. } if text == "Kaydet düğmesine bas.")
+        )
+    );
+    assert!(request_text(&h.adapter.requests()[0]).contains("mode=guide"));
+}
+
+#[tokio::test]
+async fn guide_mode_refuses_actions_and_insists_on_showing() {
+    let script = "invoke e2\n---\ndone \"bitti\"\n---\npoint e2 \"Bu düğme\"\ndone \"Gösterdim.\"";
+    let h = harness(
+        script,
+        12,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner;
+    let outcome = planner.run("kaydet", Mode::Guide).await;
+    assert_eq!(
+        outcome,
+        TaskOutcome::Done {
+            summary: "Gösterdim.".to_owned(),
+            verified: true
+        }
+    );
+    assert!(h.actuator.executed().is_empty());
+    let requests = h.adapter.requests();
+    assert_eq!(
+        requests.len(),
+        3,
+        "invoke denied → replan, bare done → replan, then shown"
+    );
+    assert!(
+        request_text(&requests[1]).contains("guide mode never acts"),
+        "{}",
+        request_text(&requests[1])
+    );
+    assert!(
+        request_text(&requests[2]).contains("nothing was shown"),
+        "{}",
+        request_text(&requests[2])
+    );
+}

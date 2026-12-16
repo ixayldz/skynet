@@ -47,6 +47,8 @@ pub struct TaskMachine {
     last_done: Option<String>,
     awaiting_question: Option<String>,
     look_requested: bool,
+    /// Guide mode: something was shown or said to the user in this task.
+    guided: bool,
     last_action_pixel: bool,
     loop_guard: LoopGuard,
     outcome: Option<TaskOutcome>,
@@ -89,6 +91,7 @@ impl TaskMachine {
             last_done: None,
             awaiting_question: None,
             look_requested: false,
+            guided: false,
             last_action_pixel: false,
             loop_guard: LoopGuard::new(),
             outcome: None,
@@ -282,6 +285,13 @@ impl TaskMachine {
             Action::Done { summary } => {
                 self.last_done = Some(summary);
                 self.state = TaskState::Verifying;
+                if self.mode == Mode::Guide {
+                    // Guide mode changes nothing on screen: done means "the user was shown".
+                    return self.on_verified(
+                        self.guided,
+                        "guide mode: nothing was shown yet; use say and point/circle/arrow/highlight before done",
+                    );
+                }
                 vec![Effect::Observe {
                     include_frame: false,
                 }]
@@ -292,7 +302,10 @@ impl TaskMachine {
                 self.awaiting_question = Some(question.clone());
                 vec![Effect::Ask(question)]
             }
-            Action::Say { text } => vec![Effect::Speak(text)],
+            Action::Say { text } => {
+                self.guided = true;
+                vec![Effect::Speak(text)]
+            }
             Action::Note { text } => {
                 self.notes.push(text);
                 Vec::new()
@@ -304,21 +317,25 @@ impl TaskMachine {
             }
             Action::Wait { cond, timeout_ms } => vec![Effect::Wait { cond, timeout_ms }],
             Action::Point { target, label } => {
+                self.guided = true;
                 vec![Effect::Overlay(OverlayCmd::Ink(Ink::Point {
                     target,
                     label,
                 }))]
             }
             Action::Circle { target, radius } => {
+                self.guided = true;
                 vec![Effect::Overlay(OverlayCmd::Ink(Ink::Circle {
                     target,
                     radius,
                 }))]
             }
             Action::Arrow { from, to } => {
+                self.guided = true;
                 vec![Effect::Overlay(OverlayCmd::Ink(Ink::Arrow { from, to }))]
             }
             Action::Highlight { target } => {
+                self.guided = true;
                 vec![Effect::Overlay(OverlayCmd::Ink(Ink::Highlight { target }))]
             }
             Action::Clear => vec![Effect::Overlay(OverlayCmd::Clear)],
