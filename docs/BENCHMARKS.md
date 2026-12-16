@@ -1,0 +1,35 @@
+# BENCHMARKS — measured performance against the NFRs
+
+Machine for all numbers below unless noted: the development laptop (Windows 10 19045, 4 cores, release builds;
+fixture app or Notepad as target). Models: DeepSeek `deepseek-flash` (cloud). Update this file when a number changes.
+
+## NFR status
+
+| ID | Requirement | Target | Measured | Status |
+|---|---|---|---|---|
+| NFR-1 | Reflex command latency (input → OS event) | p50 < 15 ms | Voice path with the observation prefetched at key-down: transcript → dispatch < 15 ms in tests (fakes, T4.1). Typed `jarvis run "aşağı kaydır 3"`: 91–288 ms, almost all of it a fresh UIA snapshot + process start. | Met on the voice path; typed path needs snapshot reuse |
+| NFR-2 | Voice end → first action, cloud model | p50 < 700 ms, p95 < 1500 ms | Not measured end to end (no STT key here). Parts: request → first token p50 534–785 ms (fixture eval), first token → first line ~10–30 ms, prefetched observation ready before the transcript (T2.7). Per-action observation → settled p50 774–1216 ms (eval). | Open (needs an STT key, manual step T2.7) |
+| NFR-3 | Voice end → first action, local model on GPU | p50 < 400 ms | Not measured (local models deferred: T2.8, T4.7). | Deferred |
+| NFR-4 | UIA snapshot of a typical window (≤ 300 nodes) | < 30 ms | Notepad: 28–37 ms warm inside one process, 52–58 ms cold; fixture (44 nodes) 25.7 ms. `ElementFromHandleBuildCache` (UIA's cross-process call) is 28–51 ms of it; Jarvis' own walk/prune/flatten ~0.4 ms. | Borderline; dominated by UIA itself |
+| NFR-5 | Capture + downscale + JPEG encode (1080p → 1280 wide) | < 15 ms | T4.4 (GPU downscale + two-strip JPEG): median total 8.8–11.5 ms across runs; fixture window 422×592 (no downscale): 4.2–5.1 ms. A new capture session per framed observation still costs ~390 ms startup (open item). | Met per frame |
+| NFR-6 | Kill switch reaction (Esc×2 → all input stopped) | < 50 ms | Hook → kill flag → executor stop is in-process; verified live (T0.6) without a timing number. TTS stops 6.9 ms after cancel (T2.6). | Functionally verified; timing manual |
+| NFR-7 | Idle resource use | < 1 % CPU, < 150 MB RAM | Not measured yet. | Open |
+| NFR-8 | Crash safety | panic releases held keys/buttons | `release_all()` on kill/stop paths; not tested with an injected panic. | Open |
+| NFR-9 | Supported OS | Windows 10 2004+ / 11 x64 | Built and run on Windows 10 19045; overlay capture exclusion needs 2004+. | Met on this machine |
+
+## Other measured numbers
+
+| What | Number | Source |
+|---|---|---|
+| Silero VAD per 32 ms frame | 0.15 ms release (0.25 ms debug) | T2.2 |
+| Prompt cache share, turns ≥ 2 (DeepSeek) | 90 % of input (4-turn task), 81 % (fixture eval) | T4.5, T4.2 |
+| Recipe replay (fixture search, no model) | ~0.7 s end to end incl. one snapshot per step | T4.6 |
+| Reflex grammar match | < 1 ms per match (debug) | T4.1 |
+
+## Regression check (CI, T4.9)
+`cargo test --release -p jarvis-brain --test latency -- --ignored` times Jarvis' own hot paths with fakes (no model,
+no OS input, no sleeps): a 3-turn dry-run planner task, a reflex, rendering and diffing a 400-element tree, and
+building a 10-turn prompt. Each is the median of 25 runs divided by the median of a fixed CPU calibration workload in
+the same process, so the ratios do not depend on the machine's speed; CI fails when a ratio exceeds its value in
+`crates/jarvis-brain/tests/latency_baseline.toml` by more than 20 %. Spread on the development laptop across 9 runs:
+±5 %. After an intended change: `JARVIS_UPDATE_LATENCY_BASELINE=1 cargo test --release -p jarvis-brain --test latency -- --ignored`.

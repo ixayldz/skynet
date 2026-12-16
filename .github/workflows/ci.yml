@@ -28,3 +28,8 @@ jobs:
 
       - name: Test
         run: cargo test --workspace
+
+      # T4.9: Jarvis' own overhead (fakes, no model/OS) must not grow > 20 % over
+      # crates/jarvis-brain/tests/latency_baseline.toml (ratios to a calibration workload).
+      - name: Latency regression
+        run: cargo test --release -p jarvis-brain --test latency -- --ignored --nocapture
