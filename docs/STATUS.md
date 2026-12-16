@@ -219,6 +219,10 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
   5. Check the printed snapshot time on the target machine against the < 30 ms target (see Open questions for timings measured here).
   6. Platform test (ignored): with a normal window in the foreground run `cargo test -p jarvis-uia -- --ignored --nocapture`; it prints the node count and window/process of the foreground snapshot.
 
+## Deferred to the end (large downloads/installs)
+<!-- User decision 2026-12-16: tasks that need big downloads or tool installs wait until everything else is done; then ask once. -->
+- T2.8 Local Whisper STT: LLVM (~350–400 MB, `winget install LLVM.LLVM`) + model `ggml-large-v3-turbo-q5_0.bin` (~550 MB).
+
 ## Open questions
 <!-- Problems found in the specs, with the default you chose. -->
 - `windows` 0.101: `BSTR` does not implement `Display`/`ToString`. Convert with `String::from_utf16_lossy(&bstr)` (BSTR derefs to `[u16]`).
