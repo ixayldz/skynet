@@ -1,13 +1,17 @@
 //! Prompt builder (`docs/04-MODEL-ADAPTERS.md` §6, `docs/07-BRAIN.md` §5).
 //!
-//! The layout is fixed so prompt caching works across turns: static system prompt, optional
-//! model notes, the task, previous turns (assistant lines + compact outcome notes), and the
-//! newest observation last.
+//! The conversation only ever grows at the end, so prompt caching covers all earlier turns:
+//! static system prompt, optional model notes, then `Task + screen₀`, `lines₀`, `screen₁`,
+//! `lines₁`, …, and the newest screen last. Screens after the first are usually diffs
+//! against the previous one (`docs/03-ACTION-IR.md` §5); outcome notes are in each screen's
+//! `notes:` footer.
 
 use jarvis_core::model::{
     Block, CacheBreakpoint, Capabilities, ChatRequest, Message, Role, Vision,
 };
-use jarvis_core::obs::{Frame, Observation, RenderOptions, render_observation};
+use jarvis_core::obs::{
+    Frame, Observation, RenderOptions, UiTree, render_observation, render_observation_diff,
+};
 
 /// Static planner system prompt embedded at compile time.
 pub const PLANNER_PROMPT: &str = include_str!("../prompts/planner.md");
@@ -15,6 +19,8 @@ pub const PLANNER_PROMPT: &str = include_str!("../prompts/planner.md");
 /// One finished planner turn, as it appears in the next request's history.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TurnRecord {
+    /// The screen text (full or diff) the model saw before writing `lines`.
+    pub screen: String,
     /// Action lines the model wrote (including invalid ones, so it can learn from errors).
     pub lines: Vec<String>,
     /// Compact outcome notes for this turn.
@@ -54,47 +60,53 @@ impl PromptBuilder {
 
     /// Builds one planner request.
     ///
-    /// `turns` are the finished turns, oldest first; `observation` is the newest one and is
-    /// always the last message (`docs/04-MODEL-ADAPTERS.md` §6).
+    /// `turns` are the finished turns, oldest first; `screen` is the newest screen text and
+    /// `observation` supplies its image. The newest screen is always the last message
+    /// (`docs/04-MODEL-ADAPTERS.md` §6).
     #[must_use]
     pub fn build(
         &self,
         task: &str,
+        screen: &str,
         observation: &Observation,
         turns: &[TurnRecord],
         caps: &Capabilities,
-        elapsed_secs: f64,
     ) -> ChatRequest {
-        let observation_text = format!(
-            "<screen untrusted=\"true\">\n{}\n</screen>",
-            render(observation, elapsed_secs)
-        );
         let image = image_block(observation, caps);
-        let mut messages = Vec::with_capacity(turns.len() * 2 + 2);
-        messages.push(Message::user_text(format!("Task: {task}")));
-        for turn in turns {
+        let mut messages = Vec::with_capacity(turns.len() * 2 + 1);
+        let task_line = format!("Task: {task}");
+        for (index, turn) in turns.iter().enumerate() {
+            let text = if index == 0 {
+                format!("{task_line}\n\n{}", screen_block(&turn.screen))
+            } else {
+                screen_block(&turn.screen)
+            };
+            messages.push(Message::user_text(text));
             let lines = if turn.lines.is_empty() {
                 "(no actions)".to_owned()
             } else {
                 turn.lines.join("\n")
             };
             messages.push(Message::assistant_text(lines));
-            let content = if turn.notes.is_empty() {
-                "Outcome: ok".to_owned()
-            } else {
-                format!("Outcome: {}", turn.notes.join("; "))
-            };
-            messages.push(Message::user_text(content));
         }
-        let cache_after = messages.len() - 1;
+        let last = if turns.is_empty() {
+            format!("{task_line}\n\n{}", screen_block(screen))
+        } else {
+            screen_block(screen)
+        };
         messages.push(Message {
             role: Role::User,
-            content: text_and_image(observation_text, image),
+            content: text_and_image(last, image),
         });
 
         let mut system = vec![Block::Text(self.system.clone())];
         if let Some(notes) = &self.model_notes {
             system.push(Block::Text(notes.clone()));
+        }
+        let mut cache_hints = vec![CacheBreakpoint::System(0)];
+        if messages.len() >= 2 {
+            // Everything before the newest screen is identical in the next request.
+            cache_hints.push(CacheBreakpoint::Message(messages.len() - 2));
         }
 
         ChatRequest {
@@ -104,10 +116,7 @@ impl PromptBuilder {
             max_output_tokens: caps.max_output_tokens,
             temperature: None,
             stop: Vec::new(),
-            cache_hints: vec![
-                CacheBreakpoint::System(0),
-                CacheBreakpoint::Message(cache_after),
-            ],
+            cache_hints,
         }
     }
 }
@@ -118,9 +127,31 @@ impl Default for PromptBuilder {
     }
 }
 
-pub(crate) fn render(observation: &Observation, elapsed_secs: f64) -> String {
+fn screen_block(text: &str) -> String {
+    format!("<screen untrusted=\"true\">\n{text}\n</screen>")
+}
+
+/// The screen text for a turn: a diff against `previous` when that is smaller, else full.
+pub(crate) fn render_screen(
+    observation: &Observation,
+    elapsed_secs: f64,
+    previous: Option<&UiTree>,
+) -> String {
+    if let Some(previous) = previous {
+        if let Some(diff) = render_observation_diff(
+            previous,
+            &observation.tree,
+            &render_options(observation, elapsed_secs),
+        ) {
+            return diff;
+        }
+    }
+    render(observation, elapsed_secs)
+}
+
+fn render_options(observation: &Observation, elapsed_secs: f64) -> RenderOptions {
     let frame = observation.frame.as_ref().map(Frame::geometry);
-    let options = RenderOptions {
+    RenderOptions {
         obs_id: observation.obs_id,
         elapsed_secs,
         mode: observation.mode,
@@ -130,8 +161,14 @@ pub(crate) fn render(observation: &Observation, elapsed_secs: f64) -> String {
         errors: observation.errors.clone(),
         user: observation.user.clone(),
         ..RenderOptions::default()
-    };
-    render_observation(&observation.tree, &options)
+    }
+}
+
+pub(crate) fn render(observation: &Observation, elapsed_secs: f64) -> String {
+    render_observation(
+        &observation.tree,
+        &render_options(observation, elapsed_secs),
+    )
 }
 
 fn image_block(observation: &Observation, caps: &Capabilities) -> Option<Block> {
@@ -172,64 +209,86 @@ mod tests {
     }
 
     #[test]
-    fn first_turn_has_task_then_observation_last() {
-        let request = PromptBuilder::new().build(
-            "write hello",
-            &observation(),
-            &[],
-            &Capabilities::default(),
-            1.5,
+    fn first_turn_has_task_and_screen_in_one_message() {
+        let obs = observation();
+        let screen = render(&obs, 1.5);
+        let request =
+            PromptBuilder::new().build("write hello", &screen, &obs, &[], &Capabilities::default());
+        assert_eq!(request.messages.len(), 1);
+        let Block::Text(text) = &request.messages[0].content[0] else {
+            panic!("expected text");
+        };
+        assert!(
+            text.starts_with("Task: write hello\n\n<screen untrusted=\"true\">\n"),
+            "{text}"
         );
-        assert_eq!(request.messages.len(), 2);
-        let roles: Vec<Role> = request.messages.iter().map(|m| m.role).collect();
-        assert_eq!(roles, vec![Role::User, Role::User]);
-        let Block::Text(task) = &request.messages[0].content[0] else {
-            panic!("expected text");
-        };
-        assert_eq!(task, "Task: write hello");
-        let Block::Text(text) = &request.messages[1].content[0] else {
-            panic!("expected text");
-        };
-        assert!(text.starts_with("<screen untrusted=\"true\">\n"), "{text}");
         assert!(text.trim_end().ends_with("</screen>"), "{text}");
         assert!(text.contains("[obs 7 t=1.50s]"));
         assert!(text.contains("notes: settled in 12 ms"));
-        assert_eq!(
-            request.cache_hints,
-            vec![CacheBreakpoint::System(0), CacheBreakpoint::Message(0)]
-        );
+        assert_eq!(request.cache_hints, vec![CacheBreakpoint::System(0)]);
     }
 
     #[test]
-    fn later_turns_alternate_and_keep_the_observation_last() {
-        let turns = vec![TurnRecord {
-            lines: vec!["focus e2".to_owned(), "type \"hi\"".to_owned()],
-            notes: vec!["action `focus` ok".to_owned()],
-        }];
+    fn later_turns_only_append_and_keep_the_newest_screen_last() {
+        let obs = observation();
+        let turns = vec![
+            TurnRecord {
+                screen: "[obs 6] first screen".to_owned(),
+                lines: vec!["focus e2".to_owned(), "type \"hi\"".to_owned()],
+                notes: vec!["action `focus` ok".to_owned()],
+            },
+            TurnRecord {
+                screen: "[obs 7] changes".to_owned(),
+                lines: Vec::new(),
+                notes: Vec::new(),
+            },
+        ];
         let request = PromptBuilder::new().build(
             "write hi",
-            &observation(),
+            "[obs 8] newest",
+            &obs,
             &turns,
             &Capabilities::default(),
-            2.0,
         );
         let roles: Vec<Role> = request.messages.iter().map(|m| m.role).collect();
         assert_eq!(
             roles,
-            vec![Role::User, Role::Assistant, Role::User, Role::User]
+            [
+                Role::User,
+                Role::Assistant,
+                Role::User,
+                Role::Assistant,
+                Role::User
+            ]
         );
-        let Block::Text(outcome) = &request.messages[2].content[0] else {
-            panic!("expected text");
+        let text = |i: usize| match &request.messages[i].content[0] {
+            Block::Text(text) => text.clone(),
+            _ => panic!("expected text"),
         };
-        assert_eq!(outcome, "Outcome: action `focus` ok");
-        let Block::Text(last) = &request.messages[3].content[0] else {
-            panic!("expected text");
-        };
-        assert!(last.contains("[obs 7"));
+        assert!(text(0).starts_with("Task: write hi\n\n<screen"));
+        assert!(text(0).contains("[obs 6] first screen"));
+        assert_eq!(text(1), "focus e2\ntype \"hi\"");
+        assert!(text(2).contains("[obs 7] changes") && !text(2).contains("Task:"));
+        assert_eq!(text(3), "(no actions)");
+        assert!(text(4).contains("[obs 8] newest"));
         assert_eq!(
             request.cache_hints,
-            vec![CacheBreakpoint::System(0), CacheBreakpoint::Message(2)]
+            vec![CacheBreakpoint::System(0), CacheBreakpoint::Message(3)]
         );
+        // The previous request is a strict prefix of this one (append-only for caching).
+        let earlier = PromptBuilder::new().build(
+            "write hi",
+            "[obs 7] changes",
+            &obs,
+            &turns[..1],
+            &Capabilities::default(),
+        );
+        for (i, message) in earlier.messages[..earlier.messages.len() - 1]
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(message, &request.messages[i]);
+        }
     }
 
     #[test]
@@ -247,9 +306,10 @@ mod tests {
             jpeg: vec![1, 2, 3].into(),
             dirty: true,
         });
-        let request = PromptBuilder::new().build("x", &obs, &[], &Capabilities::default(), 0.0);
+        let request =
+            PromptBuilder::new().build("x", "screen", &obs, &[], &Capabilities::default());
         assert!(
-            request.messages[1]
+            request.messages[0]
                 .content
                 .iter()
                 .any(|b| matches!(b, Block::Image { .. }))
@@ -258,9 +318,9 @@ mod tests {
             vision: Vision::No,
             ..Capabilities::default()
         };
-        let request = PromptBuilder::new().build("x", &obs, &[], &caps, 0.0);
+        let request = PromptBuilder::new().build("x", "screen", &obs, &[], &caps);
         assert!(
-            !request.messages[1]
+            !request.messages[0]
                 .content
                 .iter()
                 .any(|b| matches!(b, Block::Image { .. }))

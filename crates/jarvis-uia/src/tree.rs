@@ -103,6 +103,62 @@ fn flatten_into(
     }
 }
 
+/// Keeps element numbers stable across snapshots of the same window
+/// (`docs/03-ACTION-IR.md` §5): a node whose `RuntimeId` was seen in the previous snapshot
+/// keeps its `eN`; new nodes get numbers above every number in use.
+#[derive(Debug, Default)]
+pub(crate) struct StableRefs {
+    hwnd: isize,
+    by_runtime: std::collections::HashMap<Vec<i32>, u32>,
+    next: u32,
+}
+
+/// Numbers grow over a session; start over past this.
+const MAX_STABLE_REF: u32 = 9_999;
+
+impl StableRefs {
+    /// Renumbers `nodes` (fresh sequential refs from [`flatten`]) for window `hwnd`.
+    pub(crate) fn assign(&mut self, hwnd: isize, nodes: &mut [UiNode]) {
+        if hwnd != self.hwnd || self.next == 0 || self.next > MAX_STABLE_REF {
+            self.hwnd = hwnd;
+            self.by_runtime.clear();
+            self.next = 1;
+        }
+        let mut used = std::collections::HashSet::new();
+        let mut current = std::collections::HashMap::new();
+        let mut fresh = Vec::new();
+        for (index, node) in nodes.iter().enumerate() {
+            let known = (!node.runtime_id.is_empty())
+                .then(|| self.by_runtime.get(&node.runtime_id).copied())
+                .flatten()
+                .filter(|n| !used.contains(n));
+            match known {
+                Some(number) => {
+                    used.insert(number);
+                    current.insert(index, number);
+                }
+                None => fresh.push(index),
+            }
+        }
+        let mut next = self.next.max(used.iter().max().map_or(1, |m| m + 1));
+        for index in fresh {
+            current.insert(index, next);
+            next += 1;
+        }
+        self.by_runtime.clear();
+        for (index, node) in nodes.iter_mut().enumerate() {
+            let number = current.get(&index).copied().unwrap_or(next);
+            if let Some(el) = ElRef::new(number) {
+                node.el = el;
+            }
+            if !node.runtime_id.is_empty() {
+                self.by_runtime.insert(node.runtime_id.clone(), number);
+            }
+        }
+        self.next = next;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +264,65 @@ mod tests {
         assert_eq!(
             describe(&flat),
             vec!["e1 window \"App\" d0", "e2 listitem \"A\" d1"]
+        );
+    }
+
+    fn with_runtime(el: u32, name: &str, runtime: &[i32]) -> UiNode {
+        let mut n = node(el, "button", name);
+        n.runtime_id = runtime.to_vec();
+        n
+    }
+
+    fn refs(nodes: &[UiNode]) -> Vec<u32> {
+        nodes.iter().map(|n| n.el.get()).collect()
+    }
+
+    #[test]
+    fn stable_refs_keep_numbers_for_the_same_runtime_ids() {
+        let mut stable = StableRefs::default();
+        let mut first = vec![
+            with_runtime(1, "A", &[1]),
+            with_runtime(2, "B", &[2]),
+            with_runtime(3, "C", &[3]),
+        ];
+        stable.assign(7, &mut first);
+        assert_eq!(refs(&first), [1, 2, 3]);
+        // B disappeared, D appeared before C: A and C keep e1/e3, D gets a new number.
+        let mut second = vec![
+            with_runtime(1, "A", &[1]),
+            with_runtime(2, "D", &[4]),
+            with_runtime(3, "C", &[3]),
+        ];
+        stable.assign(7, &mut second);
+        assert_eq!(refs(&second), [1, 4, 3]);
+        // B comes back: it is new again (only the previous snapshot is remembered).
+        let mut third = vec![with_runtime(1, "A", &[1]), with_runtime(2, "B", &[2])];
+        stable.assign(7, &mut third);
+        assert_eq!(refs(&third), [1, 5]);
+    }
+
+    #[test]
+    fn another_window_or_missing_ids_start_fresh() {
+        let mut stable = StableRefs::default();
+        let mut first = vec![with_runtime(1, "A", &[1]), with_runtime(2, "B", &[2])];
+        stable.assign(7, &mut first);
+        let mut other = vec![with_runtime(1, "X", &[1]), with_runtime(2, "Y", &[9])];
+        stable.assign(8, &mut other);
+        assert_eq!(refs(&other), [1, 2], "a new window restarts numbering");
+        let mut no_ids = vec![node(1, "text", "a"), node(2, "text", "b")];
+        stable.assign(8, &mut no_ids);
+        assert_eq!(
+            refs(&no_ids),
+            [3, 4],
+            "nodes without RuntimeId never reuse a number"
+        );
+        let mut dupes = vec![with_runtime(1, "A", &[5]), with_runtime(2, "A2", &[5])];
+        stable.assign(9, &mut dupes);
+        let mut again = vec![with_runtime(1, "A", &[5]), with_runtime(2, "A2", &[5])];
+        stable.assign(9, &mut again);
+        assert_ne!(
+            again[0].el, again[1].el,
+            "duplicate runtime ids still get distinct refs"
         );
     }
 }

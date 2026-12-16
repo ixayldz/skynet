@@ -139,6 +139,8 @@ struct WorkerState {
     cache: IUIAutomationCacheRequest,
     /// Live elements of the most recent snapshot, keyed by element reference for actions.
     retained: HashMap<ElRef, RetainedElement>,
+    /// Keeps `eN` stable across snapshots of the same window.
+    stable: crate::tree::StableRefs,
     /// UIA change-event registrations for the latest snapshot target.
     events: EventWatch,
 }
@@ -151,6 +153,7 @@ impl WorkerState {
             automation,
             cache,
             retained: HashMap::new(),
+            stable: crate::tree::StableRefs::default(),
             events: EventWatch::new(changes),
         })
     }
@@ -162,7 +165,8 @@ impl WorkerState {
     ) -> Result<UiTree, UiaError> {
         let hwnd = resolve_hwnd(target)?;
         let started = Instant::now();
-        let (tree, elements) = snapshot_window(&self.automation, &self.cache, hwnd, opts)?;
+        let (mut tree, elements) = snapshot_window(&self.automation, &self.cache, hwnd, opts)?;
+        self.stable.assign(tree.hwnd, &mut tree.nodes);
         tracing::debug!(
             elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
             nodes = tree.nodes.len(),

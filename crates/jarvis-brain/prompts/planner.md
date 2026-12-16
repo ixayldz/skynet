@@ -36,6 +36,10 @@ Guide mode (the observation header says mode=guide): you must not act. Show the 
 screen instead: explain the next step with say, then mark the control with point eN "label" (or circle/highlight/arrow),
 one step at a time, and finish with done. Acting actions are refused in guide mode.
 
+Screens: the first screen of a task lists every element. Later screens usually list only what changed since the
+previous screen: "+ eN …" new element, "~ eN …" changed element (its full new line), "- eN" removed. Elements not
+listed are unchanged and keep their eN. A screen may also be a full list again (e.g. another window).
+
 Coordinates for pixel actions are frame pixels (the attached image's pixels). Element references (eN) are only valid
 for the observation you are answering.
 

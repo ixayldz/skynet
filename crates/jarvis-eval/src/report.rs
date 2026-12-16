@@ -29,6 +29,9 @@ pub struct TaskResult {
     pub actions: u32,
     /// Input tokens.
     pub input_tokens: u64,
+    /// Input tokens served from the provider's prompt cache.
+    #[serde(default)]
+    pub cached_input_tokens: u64,
     /// Output tokens.
     pub output_tokens: u64,
     /// Observation → settled per action.
@@ -60,6 +63,7 @@ impl TaskResult {
             turns: metrics.turns,
             actions: metrics.actions,
             input_tokens: metrics.input_tokens,
+            cached_input_tokens: metrics.cached_input_tokens,
             output_tokens: metrics.output_tokens,
             action_ms: metrics.action_ms,
             first_token_ms: metrics.first_token_ms,
@@ -80,6 +84,7 @@ impl TaskResult {
             turns: 0,
             actions: 0,
             input_tokens: 0,
+            cached_input_tokens: 0,
             output_tokens: 0,
             action_ms: Vec::new(),
             first_token_ms: Vec::new(),
@@ -150,7 +155,7 @@ pub fn render_markdown(report: &Report) -> String {
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "| task | try | result | turns | actions | tokens in/out | p50 action ms | p95 action ms | time ms | outcome | detail |"
+        "| task | try | result | turns | actions | tokens in (cached)/out | p50 action ms | p95 action ms | time ms | outcome | detail |"
     );
     let _ = writeln!(out, "|---|---|---|---|---|---|---|---|---|---|---|");
     for r in &report.results {
@@ -162,12 +167,13 @@ pub fn render_markdown(report: &Report) -> String {
         let detail = r.skipped.as_deref().unwrap_or(&r.detail);
         let _ = writeln!(
             out,
-            "| {} | {} | {result} | {} | {} | {}/{} | {} | {} | {} | {} | {} |",
+            "| {} | {} | {result} | {} | {} | {} ({})/{} | {} | {} | {} | {} | {} |",
             r.id,
             r.attempt,
             r.turns,
             r.actions,
             r.input_tokens,
+            r.cached_input_tokens,
             r.output_tokens,
             ms(percentile(&r.action_ms, 50)),
             ms(percentile(&r.action_ms, 95)),
@@ -187,6 +193,7 @@ pub fn render_markdown(report: &Report) -> String {
         .flat_map(|r| r.first_token_ms.clone())
         .collect();
     let tokens_in: u64 = report.results.iter().map(|r| r.input_tokens).sum();
+    let tokens_cached: u64 = report.results.iter().map(|r| r.cached_input_tokens).sum();
     let tokens_out: u64 = report.results.iter().map(|r| r.output_tokens).sum();
     let _ = writeln!(out);
     let _ = writeln!(
@@ -200,7 +207,7 @@ pub fn render_markdown(report: &Report) -> String {
     );
     let _ = writeln!(
         out,
-        "Tokens: {tokens_in} in, {tokens_out} out. Cost estimate: not available (the model registry has no prices yet)."
+        "Tokens: {tokens_in} in ({tokens_cached} from the prompt cache), {tokens_out} out. Cost estimate: not available (the model registry has no prices yet)."
     );
     out
 }
@@ -278,7 +285,10 @@ mod tests {
         assert_eq!(report.success_count(), (1, 2));
         let text = render_markdown(&report);
         assert!(text.contains("Success: **1/2 (50%)**"), "{text}");
-        assert!(text.contains("| fixture-search | 1 | pass | 2 | 3 | 1000/50 | 900 | 1100 |"));
+        assert!(
+            text.contains("| fixture-search | 1 | pass | 2 | 3 | 1000 (0)/50 | 900 | 1100 |"),
+            "{text}"
+        );
         assert!(text.contains("| calculator-12x7 | 1 | skip |"));
         assert!(
             text.contains("failed: a   b c"),

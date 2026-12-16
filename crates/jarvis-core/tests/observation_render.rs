@@ -3,7 +3,10 @@
 
 use jarvis_core::ir::{ElRef, ObsId, Rect};
 use jarvis_core::mode::Mode;
-use jarvis_core::obs::{FrameGeometry, Pattern, RenderOptions, UiNode, UiTree, render_observation};
+use jarvis_core::obs::{
+    FrameGeometry, Pattern, RenderOptions, UiNode, UiTree, render_observation,
+    render_observation_diff,
+};
 
 fn el(n: u32) -> ElRef {
     ElRef::new(n).unwrap()
@@ -362,5 +365,54 @@ fn long_user_text_and_titles_are_escaped() {
             "e1 window \"a \\\"title\\\"\\nline\"\n",
             "user: \"say \\\"hi\\\"\\nnow\"",
         )
+    );
+}
+
+#[test]
+fn diff_lists_added_changed_and_removed_elements() {
+    let before = simple_tree();
+    let mut after = simple_tree();
+    after.nodes[3].value = Some("Hello world".to_owned());
+    after.nodes.remove(2); // File menu item gone
+    let mut saved = node(12, 1, "text", "Saved");
+    saved.bounds = Some(Rect::new(0, 700, 100, 20));
+    after.nodes.push(saved);
+    after.focus = Some(2);
+    let opts = RenderOptions {
+        obs_id: ObsId(18),
+        notes: vec!["last action \"type\" ok".to_owned()],
+        ..RenderOptions::default()
+    };
+    let text = render_observation_diff(&before, &after, &opts).expect("small diff");
+    let body: Vec<&str> = text.lines().skip(2).collect();
+    assert_eq!(
+        body,
+        [
+            "changes since the previous observation:",
+            "~  e4 document \"Text editor\" value=\"Hello world\" [set,focus]",
+            "+  e12 text \"Saved\"",
+            "- e3",
+            "notes: last action \"type\" ok",
+        ],
+        "{text}"
+    );
+}
+
+#[test]
+fn diff_falls_back_to_full_when_large_or_another_window() {
+    let before = simple_tree();
+    let opts = RenderOptions::default();
+    let same = render_observation_diff(&before, &before, &opts).unwrap();
+    assert!(same.contains("no element changes"), "{same}");
+    let mut other = simple_tree();
+    other.hwnd = 2;
+    assert!(render_observation_diff(&before, &other, &opts).is_none());
+    let mut renamed = simple_tree();
+    for node in &mut renamed.nodes {
+        node.name.push_str(" (2)");
+    }
+    assert!(
+        render_observation_diff(&before, &renamed, &opts).is_none(),
+        "everything changed"
     );
 }

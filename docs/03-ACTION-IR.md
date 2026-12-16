@@ -200,4 +200,4 @@ Rules:
 - `@ x,y,w,h` bounding box in frame pixels; only when a frame is attached.
 - Element numbers are assigned in tree order; numbers are reused across observations **only** when `RuntimeId`
   matches (stable refs make diffs and caching effective).
-- Diff mode (Phase 4): `+ e40 …` added, `- e12` removed, `~ e4 value="Hello w"` changed.
+- Diff mode (Phase 4, T4.2): after the first screen of a task, a screen lists only `changes since the previous observation:` — `+ <full line>` added, `~ <full new line>` changed, `- eN` removed. A full list is sent instead for another window, a truncated tree, or when more than half of the lines change. The planner conversation is append-only (each turn keeps the screen it was sent with), so the model always has the base the diffs refer to and providers can cache every earlier turn.

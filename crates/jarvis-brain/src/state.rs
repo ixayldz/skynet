@@ -40,6 +40,10 @@ pub struct TaskMachine {
     notes: Vec<String>,
     errors: Vec<String>,
     turns: Vec<TurnRecord>,
+    /// Screen text (full or diff) of the turn being planned.
+    current_screen: String,
+    /// The tree behind the last screen text sent, for diffs.
+    last_sent_tree: Option<jarvis_core::obs::UiTree>,
     current_lines: Vec<String>,
     last_outcome: Option<ActionOutcome>,
     pending_line: Option<String>,
@@ -84,6 +88,8 @@ impl TaskMachine {
             notes: Vec::new(),
             errors: Vec::new(),
             turns: Vec::new(),
+            current_screen: String::new(),
+            last_sent_tree: None,
             current_lines: Vec::new(),
             last_outcome: None,
             pending_line: None,
@@ -164,11 +170,15 @@ impl TaskMachine {
     /// Builds the next model request from the task, finished turns and newest observation.
     #[must_use]
     pub fn chat_request(&self) -> jarvis_core::model::ChatRequest {
-        let elapsed = self.elapsed_secs();
         match &self.observation {
             Some(observation) => {
+                let screen = if self.current_screen.is_empty() {
+                    crate::prompt::render(observation, self.elapsed_secs())
+                } else {
+                    self.current_screen.clone()
+                };
                 self.prompt
-                    .build(&self.task, observation, &self.turns, &self.caps, elapsed)
+                    .build(&self.task, &screen, observation, &self.turns, &self.caps)
             }
             None => jarvis_core::model::ChatRequest::simple(
                 crate::prompt::PLANNER_PROMPT,
@@ -231,11 +241,24 @@ impl TaskMachine {
     }
 
     fn begin_turn(&mut self) -> Vec<Effect> {
-        if !self.current_lines.is_empty() || !self.notes.is_empty() {
+        // Every screen the model saw stays in the history, so later diffs have a base.
+        if self.current_screen.is_empty() {
+            self.current_lines.clear();
+            self.notes.clear();
+        } else {
             self.turns.push(TurnRecord {
+                screen: std::mem::take(&mut self.current_screen),
                 lines: std::mem::take(&mut self.current_lines),
                 notes: std::mem::take(&mut self.notes),
             });
+        }
+        if let Some(observation) = &self.observation {
+            self.current_screen = crate::prompt::render_screen(
+                observation,
+                self.elapsed_secs(),
+                self.last_sent_tree.as_ref(),
+            );
+            self.last_sent_tree = Some(observation.tree.clone());
         }
         self.errors.clear();
         self.parse_errors = 0;

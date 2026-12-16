@@ -1082,3 +1082,40 @@ async fn background_reflex_scroll_uses_the_scrollable_element_under_the_pointer(
         }
     );
 }
+
+#[tokio::test]
+async fn later_turns_send_a_diff_and_keep_the_first_screen_in_history() {
+    let script = "focus e2\n---\ndone \"ok\"";
+    let first = observation();
+    let mut second = observation();
+    second.obs_id = ObsId(2);
+    second.tree.nodes[2].name = "Send now".to_owned();
+    let h = harness_with(
+        script,
+        vec![first, second.clone(), second.clone(), second],
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner;
+    planner.run("focus save", Mode::Background).await;
+    let requests = h.adapter.requests();
+    assert_eq!(requests.len(), 2);
+    let second_text = request_text(&requests[1]);
+    assert!(
+        second_text.contains("e2 button \"Save\""),
+        "first full screen stays: {second_text}"
+    );
+    assert!(
+        second_text.contains("~ e3 button \"Send now\""),
+        "the new screen is a diff: {second_text}"
+    );
+    // Append-only: the first request's messages are a prefix of the second's.
+    let first_messages = &requests[0].messages;
+    for (i, message) in first_messages[..first_messages.len() - 1]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(message, &requests[1].messages[i]);
+    }
+}

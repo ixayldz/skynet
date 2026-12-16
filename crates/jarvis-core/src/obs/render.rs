@@ -80,6 +80,91 @@ impl RenderOptions {
     }
 }
 
+/// Element lines (with indentation) in render order, keyed by element; `None` when the
+/// rendering is truncated (`… N more`), because a diff could not be complete then.
+fn element_lines(tree: &UiTree, opts: &RenderOptions) -> Option<Vec<(ElRef, String)>> {
+    let visible = build_visible(tree);
+    let mut plan = Vec::new();
+    plan_children(&visible, 0, None, opts, &mut plan);
+    let mut lines = Vec::new();
+    for line in &plan {
+        match line {
+            PlanLine::Elem { vis, depth, .. } => {
+                if lines.len() >= opts.max_elements {
+                    return None;
+                }
+                let indent = " ".repeat(usize::from(*depth));
+                lines.push((
+                    vis.node.el,
+                    format!("{indent}{}", node_line(vis.node, opts)),
+                ));
+            }
+            PlanLine::More { .. } => return None,
+        }
+    }
+    Some(lines)
+}
+
+/// Renders only what changed since `previous` (`docs/03-ACTION-IR.md` §5, diff mode):
+/// `+ <line>` added, `~ <line>` changed, `- eN` removed, with the usual header and footers.
+///
+/// Returns `None` when a full observation is the better choice: another window, a
+/// truncated rendering, or more changed lines than half of the current ones.
+#[must_use]
+pub fn render_observation_diff(
+    previous: &UiTree,
+    tree: &UiTree,
+    opts: &RenderOptions,
+) -> Option<String> {
+    if previous.hwnd != tree.hwnd {
+        return None;
+    }
+    let before = element_lines(previous, opts)?;
+    let after = element_lines(tree, opts)?;
+    let before_map: std::collections::HashMap<ElRef, &str> = before
+        .iter()
+        .map(|(el, line)| (*el, line.as_str()))
+        .collect();
+    let after_set: std::collections::HashSet<ElRef> = after.iter().map(|(el, _)| *el).collect();
+    let mut changes = Vec::new();
+    for (el, line) in &after {
+        match before_map.get(el) {
+            None => changes.push(format!("+ {line}")),
+            Some(old) if *old != line.as_str() => changes.push(format!("~ {line}")),
+            Some(_) => {}
+        }
+    }
+    for (el, _) in &before {
+        if !after_set.contains(el) {
+            changes.push(format!("- {el}"));
+        }
+    }
+    if changes.len() * 2 > after.len().max(8) {
+        return None;
+    }
+    let mut out = String::new();
+    render_header(&mut out, tree, opts);
+    render_screen(&mut out, opts);
+    if changes.is_empty() {
+        out.push_str("\nno element changes since the previous observation");
+    } else {
+        out.push_str("\nchanges since the previous observation:");
+        for change in &changes {
+            let _ = write!(out, "\n{change}");
+        }
+    }
+    if !opts.notes.is_empty() {
+        let _ = write!(out, "\nnotes: {}", opts.notes.join(", "));
+    }
+    if !opts.errors.is_empty() {
+        let _ = write!(out, "\nerrors: {}", opts.errors.join("; "));
+    }
+    if let Some(user) = &opts.user {
+        let _ = write!(out, "\nuser: \"{}\"", escape(user));
+    }
+    Some(out)
+}
+
 /// Renders `tree` as compact observation text (`docs/03-ACTION-IR.md` §5).
 ///
 /// The returned string has no trailing newline.

@@ -4,7 +4,7 @@
 
 pub mod render;
 
-pub use render::{RenderOptions, render_observation};
+pub use render::{RenderOptions, render_observation, render_observation_diff};
 
 use std::time::Instant;
 
