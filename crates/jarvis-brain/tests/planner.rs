@@ -885,3 +885,200 @@ async fn guide_mode_refuses_actions_and_insists_on_showing() {
         request_text(&requests[2])
     );
 }
+
+#[tokio::test]
+async fn reflex_scroll_runs_without_a_model_call_and_fast() {
+    use jarvis_brain::{Reflex, ReflexGrammar};
+    use std::time::{Duration, Instant};
+
+    let h = harness(
+        "",
+        4,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner.with_prefetched_observation(Some(observation()));
+    let mut grammar = ReflexGrammar::new();
+    ReflexGrammar::warm();
+    let started = Instant::now();
+    let reflex = grammar
+        .match_text("aşağı kaydır 3", Instant::now())
+        .expect("reflex");
+    let outcome = planner
+        .run_reflex("aşağı kaydır 3", reflex, Mode::Background, None)
+        .await;
+    let elapsed = started.elapsed();
+    assert!(
+        matches!(outcome, TaskOutcome::Done { verified: true, .. }),
+        "{outcome:?}"
+    );
+    assert!(h.adapter.requests().is_empty(), "no model call");
+    let executed = h.actuator.executed();
+    assert_eq!(executed.len(), 1);
+    assert_eq!(
+        executed[0].0,
+        Action::Scroll {
+            at: None,
+            dx: 0,
+            dy: -3
+        }
+    );
+    // Transcript → OS event without the OS: NFR-1 budget is 15 ms.
+    assert!(elapsed < Duration::from_millis(15), "{elapsed:?}");
+    let _ = Reflex::Kill;
+}
+
+#[tokio::test]
+async fn reflex_actions_are_gated_and_respect_the_mode() {
+    use jarvis_brain::ReflexGrammar;
+    use std::time::Instant;
+
+    let mut grammar = ReflexGrammar::new();
+    // Guide mode never acts, not even for reflexes.
+    let h = harness(
+        "",
+        4,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner;
+    let reflex = grammar.match_text("kopyala", Instant::now()).unwrap();
+    let outcome = planner
+        .run_reflex("kopyala", reflex, Mode::Guide, None)
+        .await;
+    assert!(
+        matches!(&outcome, TaskOutcome::Failed { reason } if reason.contains("guide")),
+        "{outcome:?}"
+    );
+    assert!(h.actuator.executed().is_empty());
+
+    // Closing a tab needs a confirmation; a "no" runs nothing. (Key chords need real
+    // keyboard input, so this runs in Drive; Background cannot send them yet.)
+    let h = harness(
+        "",
+        4,
+        TaskLimits::default(),
+        ScriptedConfirmer::with_answers([false]),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner;
+    let reflex = grammar.match_text("sekmeyi kapat", Instant::now()).unwrap();
+    let outcome = planner
+        .run_reflex("sekmeyi kapat", reflex, Mode::Drive, None)
+        .await;
+    assert!(
+        matches!(&outcome, TaskOutcome::Failed { reason } if reason.contains("cancelled")),
+        "{outcome:?}"
+    );
+    assert_eq!(h.confirmer.asked(), ["keys"]);
+    assert!(h.actuator.executed().is_empty());
+
+    // …and a "yes" runs it.
+    let h = harness(
+        "",
+        4,
+        TaskLimits::default(),
+        ScriptedConfirmer::with_answers([true]),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner;
+    let reflex = grammar.match_text("close tab", Instant::now()).unwrap();
+    let outcome = planner
+        .run_reflex("close tab", reflex, Mode::Drive, None)
+        .await;
+    assert!(matches!(outcome, TaskOutcome::Done { .. }), "{outcome:?}");
+    assert_eq!(h.actuator.executed().len(), 1);
+}
+
+#[tokio::test]
+async fn reflex_click_maps_the_screen_pointer_into_frame_pixels() {
+    use jarvis_brain::Reflex;
+    use jarvis_core::ir::{MouseButton, Point};
+
+    let mut framed = observation();
+    framed.frame = Some(jarvis_core::obs::Frame {
+        id: 1,
+        captured_at: std::time::Instant::now(),
+        width: 640,
+        height: 360,
+        scale_x: 2.0,
+        scale_y: 2.0,
+        origin_x: 100,
+        origin_y: 50,
+        jpeg: bytes::Bytes::from_static(&[0xFF, 0xD8, 0xFF, 0xD9]),
+        dirty: true,
+    });
+    let h = harness(
+        "",
+        4,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner.with_prefetched_observation(Some(framed));
+    let reflex = Reflex::ClickAtPointer {
+        button: MouseButton::Left,
+        count: 2,
+    };
+    let outcome = planner
+        .run_reflex(
+            "çift tıkla",
+            reflex,
+            Mode::Drive,
+            Some(Point::new(300, 250)),
+        )
+        .await;
+    assert!(matches!(outcome, TaskOutcome::Done { .. }), "{outcome:?}");
+    assert_eq!(
+        h.actuator.executed()[0].0,
+        Action::Click {
+            at: Point::new(100, 100),
+            button: MouseButton::Left,
+            count: 2
+        }
+    );
+}
+
+#[tokio::test]
+async fn background_reflex_scroll_uses_the_scrollable_element_under_the_pointer() {
+    use jarvis_brain::ReflexGrammar;
+    use jarvis_core::ir::Point;
+    use std::time::Instant;
+
+    let mut scrollable = observation();
+    let mut list = UiNode::new(el(5), "list", "Contacts");
+    list.patterns.push(Pattern::Scroll);
+    list.bounds = Some(Rect::new(0, 100, 300, 200));
+    list.depth = 1;
+    scrollable.tree.nodes.push(list);
+    let h = harness(
+        "",
+        4,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner.with_prefetched_observation(Some(scrollable));
+    let reflex = ReflexGrammar::new()
+        .match_text("aşağı kaydır 2", Instant::now())
+        .unwrap();
+    let outcome = planner
+        .run_reflex(
+            "aşağı kaydır 2",
+            reflex,
+            Mode::Background,
+            Some(Point::new(50, 150)),
+        )
+        .await;
+    assert!(matches!(outcome, TaskOutcome::Done { .. }), "{outcome:?}");
+    assert_eq!(
+        h.actuator.executed()[0].0,
+        Action::ScrollEl {
+            el: el(5),
+            dx: 0,
+            dy: -2
+        }
+    );
+}

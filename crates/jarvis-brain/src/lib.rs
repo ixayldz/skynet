@@ -12,6 +12,7 @@ mod loop_guard;
 mod model_decider;
 mod planner;
 mod prompt;
+mod reflex;
 mod runlog;
 mod settle;
 mod state;
@@ -26,6 +27,7 @@ pub use planner::{
     Confirmer, Planner, PlannerConfig, Speaker, UserResponder, first_observe_request,
 };
 pub use prompt::{PLANNER_PROMPT, PromptBuilder, TurnRecord};
+pub use reflex::{DEFAULT_SCROLL, REPEAT_WINDOW, Reflex, ReflexGrammar, click_at};
 pub use runlog::{RunEvent, RunRecorder};
 pub use settle::{
     OPEN_MAX_MS, SettleParams, SettleResult, SettleState, SettleTracker, wait_settle,

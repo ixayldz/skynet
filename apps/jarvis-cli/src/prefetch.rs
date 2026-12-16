@@ -27,6 +27,7 @@ pub(crate) struct Prefetcher {
     runtime: tokio::runtime::Handle,
     slot: Arc<Mutex<Slot>>,
     speech_end_at: AtomicU64,
+    pointer: Mutex<Option<jarvis_core::ir::Point>>,
 }
 
 impl Prefetcher {
@@ -43,6 +44,7 @@ impl Prefetcher {
             runtime,
             slot: Arc::new(Mutex::new(Slot::default())),
             speech_end_at: AtomicU64::new(0),
+            pointer: Mutex::new(None),
         }
     }
 
@@ -80,6 +82,7 @@ impl Prefetcher {
     /// Key up: the user stopped speaking.
     pub(crate) fn key_up(&self) {
         self.speech_end_at.store(now_ms(), Ordering::Relaxed);
+        *self.pointer.lock().unwrap_or_else(PoisonError::into_inner) = crate::desktop::cursor_pos();
     }
 
     /// The final transcript arrived: hand over what is ready and the voice clocks.
@@ -97,6 +100,11 @@ impl Prefetcher {
             None => (None, None),
         };
         VoiceStart {
+            pointer: self
+                .pointer
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
             prefetched,
             clocks: VoiceClocks {
                 observation_ready_at,

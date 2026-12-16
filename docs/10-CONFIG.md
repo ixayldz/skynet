@@ -91,7 +91,7 @@ Use `figment` (TOML + env) or `config` crate; validate on load and print **all**
 | `jarvis input type "<text>"` / `jarvis input keys <chord>` / `jarvis input click X Y` | raw input test (3 s countdown) | 0 |
 | `jarvis act "<line>" [--mode m]` | snapshot foreground window, run one IR line through gate + executor | 0/1 |
 | `jarvis guard test` | shows hook events live; Esc×2 prints KILL | 0 |
-| `jarvis run "<task>" [--mode dry-run\|background\|drive\|guide] [--planner p] [--decider d] [--hwnd H] [--no-overlay]` | run a task | 1 |
+| `jarvis run "<task>" [--mode dry-run\|background\|drive\|guide] [--planner p] [--decider d] [--hwnd H] [--no-overlay] [--no-reflex]` | run a task; short commands ("aşağı kaydır", "yeni sekme", "dur") run as reflexes without a model (`--no-reflex` sends everything to the planner) | 1/4 |
 | `jarvis listen [--run] [--mode m] [--planner p] [--stt s] [--lang auto\|tr\|en] [--hwnd H]` | push-to-talk: hold `[hotkeys] push_to_talk`, speak, release → transcript (and a task with `--run`); replaces the planned `run --voice` | 2 |
 | `jarvis stt <file.wav> [--stt s] [--lang l] [--no-trim]` | transcribe a recording (VAD-trimmed) | 2 |
 | `jarvis say "<text>" [--lang tr\|en\|auto] [--stop-after ms]` / `jarvis say --voices` | speak with a Windows voice / list voices; `--stop-after` prints how fast playback stops | 2 |

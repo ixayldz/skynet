@@ -57,6 +57,15 @@ unsafe extern "system" fn collect_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
     BOOL(1)
 }
 
+/// The pointer position in physical screen pixels.
+pub fn cursor_pos() -> Option<jarvis_core::ir::Point> {
+    let mut point = windows::Win32::Foundation::POINT::default();
+    // SAFETY: plain query into a stack buffer.
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&raw mut point) }
+        .ok()
+        .map(|()| jarvis_core::ir::Point::new(point.x, point.y))
+}
+
 /// Asks a window to close (`WM_CLOSE`); the app may still show a "save?" prompt.
 pub fn close_window(hwnd: isize) {
     // SAFETY: posting WM_CLOSE to a window handle; harmless if it is gone.

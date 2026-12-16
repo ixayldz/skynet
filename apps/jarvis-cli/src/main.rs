@@ -69,6 +69,9 @@ enum Command {
         /// Do not draw the target highlight and toasts on screen.
         #[arg(long)]
         no_overlay: bool,
+        /// Always use the planner, even for short reflex commands ("aşağı kaydır").
+        #[arg(long)]
+        no_reflex: bool,
     },
     /// Run an eval suite and write a report (`eval/tasks/<suite>/*.toml`).
     Eval {
@@ -467,6 +470,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             hwnd,
             decider,
             no_overlay,
+            no_reflex,
         }) => run_cmd::run(&run_cmd::RunArgs {
             task: &task,
             mode,
@@ -476,6 +480,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             hwnd,
             decider: decider.as_deref(),
             no_overlay,
+            no_reflex,
         }),
         Some(Command::Eval {
             suite,

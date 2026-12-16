@@ -2114,6 +2114,7 @@ dependencies = [
  "jarvis-ir",
  "jarvis-models",
  "jarvis-safety",
+ "regex",
  "serde_json",
  "tokio",
  "tokio-util",

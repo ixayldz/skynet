@@ -6,8 +6,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jarvis_brain::{Decider, DeciderRisk, HeuristicDecider, ModelDecider, TaskOutcome};
+use jarvis_brain::{
+    Decider, DeciderRisk, HeuristicDecider, ModelDecider, Reflex, ReflexGrammar, TaskOutcome,
+};
 use jarvis_core::config::Config;
+use jarvis_core::ir::Point;
 use jarvis_core::mode::Mode;
 use jarvis_core::model::ModelAdapter;
 use jarvis_core::paths::Paths;
@@ -40,6 +43,7 @@ pub struct RunArgs<'a> {
     pub hwnd: Option<isize>,
     pub decider: Option<&'a str>,
     pub no_overlay: bool,
+    pub no_reflex: bool,
 }
 
 fn build_adapter(
@@ -93,6 +97,16 @@ pub(crate) struct Prepared {
 
 /// Loads config and keys and builds the planner (and optional decider) adapters.
 pub(crate) fn prepare(planner: Option<&str>, decider: Option<&str>) -> anyhow::Result<Prepared> {
+    prepare_with(planner, decider, false)
+}
+
+/// Like [`prepare`]; with `model_optional` (a reflex command needs no model) a planner
+/// that cannot be built is replaced by an inert placeholder instead of failing.
+pub(crate) fn prepare_with(
+    planner: Option<&str>,
+    decider: Option<&str>,
+    model_optional: bool,
+) -> anyhow::Result<Prepared> {
     let paths = Paths::discover()?;
     paths.ensure_dirs()?;
     let config = Config::load(&paths).map_err(|e| UsageError(e.to_string()))?;
@@ -105,7 +119,16 @@ pub(crate) fn prepare(planner: Option<&str>, decider: Option<&str>) -> anyhow::R
         .parse()
         .map_err(|e: jarvis_models::ProviderError| UsageError(e.to_string()))?;
     let key = resolve_key(&catalog, &provider.vendor, &KeyringStore)?;
-    let adapter = build_adapter(&provider, &catalog, &registry, key)?;
+    let adapter = match build_adapter(&provider, &catalog, &registry, key) {
+        Ok(adapter) => adapter,
+        Err(_) if model_optional => Arc::new(jarvis_models::FakeAdapter::from_script(
+            "reflex:none",
+            "fail \"no planner model is configured\"",
+            jarvis_core::model::Capabilities::default(),
+            0,
+        )) as Arc<dyn ModelAdapter>,
+        Err(err) => return Err(err),
+    };
     let decider_text = decider.unwrap_or(&config.models.decider).trim();
     let decider: Option<Arc<dyn Decider>> = match decider_text {
         "" | "heuristic" => None,
@@ -168,6 +191,8 @@ pub(crate) fn start_guard(
 pub(crate) struct VoiceStart {
     pub prefetched: Option<jarvis_core::obs::Observation>,
     pub clocks: crate::runs::VoiceClocks,
+    /// Pointer at push-to-talk release (for "tıkla" / "click").
+    pub pointer: Option<Point>,
 }
 
 /// Everything a task needs that outlives one task (`jarvis run`, `jarvis listen`).
@@ -247,6 +272,7 @@ impl TaskContext {
         hwnd: Option<isize>,
         cancel: CancellationToken,
         voice: Option<VoiceStart>,
+        reflex: Option<(Reflex, Option<Point>)>,
     ) -> anyhow::Result<TaskOutcome> {
         let (prefetched, clocks) = match voice {
             Some(voice) => (voice.prefetched, voice.clocks),
@@ -280,7 +306,8 @@ impl TaskContext {
                 .unwrap_or(u32::MAX),
             ..PlannerConfig::default()
         };
-        let target_lead = if self.screen.is_some() {
+        // Reflexes skip the highlight lead: they aim at < 15 ms to the OS event (NFR-1).
+        let target_lead = if self.screen.is_some() && reflex.is_none() {
             TARGET_LEAD
         } else {
             Duration::ZERO
@@ -320,13 +347,35 @@ impl TaskContext {
         if let Some(speaker) = &self.speaker {
             planner = planner.with_speaker(Arc::clone(speaker));
         }
-        let outcome = planner.run(task, mode).await;
+        let started_ms = crate::runs::now_ms();
+        let is_reflex = reflex.is_some();
+        let outcome = match reflex {
+            Some((reflex, pointer)) => planner.run_reflex(task, reflex, mode, pointer).await,
+            None => planner.run(task, mode).await,
+        };
         if let Err(err) = recorder.finish() {
             eprintln!("warning: could not write the run log: {err}");
+        }
+        if is_reflex {
+            if let Some(ms) = first_dispatch_ms(&self.paths.run_file(&session), started_ms) {
+                eprintln!(
+                    "reflex: first OS action {ms} ms after the command (NFR-1 target < 15 ms)"
+                );
+            }
         }
         eprintln!("run log: {}", self.paths.run_file(&session).display());
         Ok(outcome)
     }
+}
+
+/// Milliseconds from `started_ms` to the first dispatched action in a run log.
+fn first_dispatch_ms(path: &Path, started_ms: u64) -> Option<u64> {
+    let text = std::fs::read_to_string(path).ok()?;
+    text.lines()
+        .filter_map(|line| serde_json::from_str::<RunRecord>(line).ok())
+        .filter_map(|record| record.dispatched_at)
+        .min()
+        .map(|at| at.saturating_sub(started_ms))
 }
 
 /// Prints a task outcome; `Err` for anything but `done`.
@@ -355,13 +404,27 @@ pub(crate) fn check_drive_allowed(config: &Config, mode: Mode) -> anyhow::Result
 }
 
 pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
+    // Tier 0: short commands run without a model call (docs/07-BRAIN.md §2).
+    ReflexGrammar::warm();
+    let reflex = if args.no_reflex {
+        None
+    } else {
+        ReflexGrammar::new().match_text(args.task, std::time::Instant::now())
+    };
+    if reflex == Some(Reflex::Kill) {
+        println!("nothing is running to stop");
+        return Ok(());
+    }
+    if reflex.is_some() {
+        eprintln!("reflex command: no model call");
+    }
     let Prepared {
         paths,
         config,
         provider,
         adapter,
         decider,
-    } = prepare(args.planner, args.decider)?;
+    } = prepare_with(args.planner, args.decider, reflex.is_some())?;
 
     let live = matches!(args.mode, Mode::Background | Mode::Drive);
     check_drive_allowed(&config, args.mode)?;
@@ -408,8 +471,14 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
     if live {
         eprintln!("mode {}: press Esc twice to stop", args.mode);
     }
-    let outcome =
-        runtime.block_on(context.run_task(args.task, args.mode, args.hwnd, cancel, None))?;
+    let outcome = runtime.block_on(context.run_task(
+        args.task,
+        args.mode,
+        args.hwnd,
+        cancel,
+        None,
+        reflex.map(|reflex| (reflex, crate::desktop::cursor_pos())),
+    ))?;
     drop(guard);
     report_outcome(outcome)
 }

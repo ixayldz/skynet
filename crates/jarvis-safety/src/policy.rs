@@ -38,6 +38,13 @@ verdict = "confirm"
 reason = "deletes items"
 
 [[rule]]
+id = "close"
+when.ops = ["keys"]
+when.chord_in = ["ctrl+w", "ctrl+f4", "alt+f4"]
+verdict = "confirm"
+reason = "closes a tab or window (unsaved work may be lost)"
+
+[[rule]]
 id = "pay"
 when.element_name_regex = "(?i)(pay|öde|buy|satın al|checkout|place order|sipariş|subscribe|abone ol)"
 verdict = "confirm"
@@ -361,6 +368,7 @@ mod tests {
                 "send",
                 "delete",
                 "delete-keys",
+                "close",
                 "pay",
                 "enter-submits",
                 "system-settings"
@@ -395,7 +403,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sub").join("policy.toml");
         let policy = Policy::load_or_create(&path).unwrap();
-        assert_eq!(policy.rules.len(), 6);
+        assert_eq!(policy.rules.len(), 7);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), DEFAULT_POLICY_TOML);
         std::fs::write(&path, "threshold = 0.5\n").unwrap();
         let edited = Policy::load_or_create(&path).unwrap();

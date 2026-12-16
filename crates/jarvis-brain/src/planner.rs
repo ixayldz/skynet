@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use futures::StreamExt;
 use jarvis_core::config::SettleConfig;
-use jarvis_core::ir::{Action, ActionOutcome, ObsId, WaitCond};
+use jarvis_core::ir::{Action, ActionEnvelope, ActionOutcome, ActionSource, ObsId, WaitCond};
 use jarvis_core::mode::Mode;
 use jarvis_core::model::{ModelAdapter, ModelError, StreamEvent};
 use jarvis_core::obs::{Frame, Observation};
@@ -19,7 +19,7 @@ use jarvis_core::traits::{
     Actuator, CompanionState, ExecContext, ObserveRequest, Overlay, OverlayCmd, Perceiver,
     ToastKind,
 };
-use jarvis_safety::{GateContext, GatedAction, SafetyGate};
+use jarvis_safety::{GateContext, GatedAction, SafetyGate, VerdictKind};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
@@ -27,6 +27,7 @@ use crate::decider::{Decider, Decision, DecisionContext, DecisionQuestion, Heuri
 use crate::executor::{Executor, KillCheck};
 use crate::highlight::{action_screen_rect, screen_ink, window_center};
 use crate::prompt::PromptBuilder;
+use crate::reflex::{Reflex, click_at};
 use crate::runlog::{RunEvent, RunRecorder};
 use crate::settle::{SettleParams, SettleResult, wait_settle};
 use crate::state::TaskMachine;
@@ -257,6 +258,201 @@ impl Planner {
     pub fn with_cancel(mut self, cancel: CancellationToken) -> Self {
         self.cancel = cancel;
         self
+    }
+
+    /// Runs a Tier 0 reflex command (`docs/07-BRAIN.md` §2) without a model call: every
+    /// action still goes through the safety gate (with confirmation) and respects `mode`.
+    /// `pointer` is the screen pointer for [`Reflex::ClickAtPointer`].
+    pub async fn run_reflex(
+        &mut self,
+        text: &str,
+        reflex: Reflex,
+        mode: Mode,
+        pointer: Option<jarvis_core::ir::Point>,
+    ) -> TaskOutcome {
+        let started = Instant::now();
+        let prompt = PromptBuilder::new();
+        self.machine = TaskMachine::new(
+            text,
+            mode,
+            "reflex".to_owned(),
+            self.adapter.caps().clone(),
+            self.config.limits,
+            prompt,
+        );
+        self.target_hwnd = self.initial_hwnd;
+        self.gate.start_task(text);
+        self.record(RunEvent::RunStarted {
+            task: text.to_owned(),
+            mode,
+            provider: "reflex".to_owned(),
+        });
+        let outcome = self.reflex_inner(reflex, pointer, started).await;
+        self.record(RunEvent::Finished {
+            outcome: outcome.clone(),
+        });
+        outcome
+    }
+
+    async fn reflex_inner(
+        &mut self,
+        reflex: Reflex,
+        pointer: Option<jarvis_core::ir::Point>,
+        started: Instant,
+    ) -> TaskOutcome {
+        let needs_frame = matches!(reflex, Reflex::ClickAtPointer { .. });
+        let _ = self.machine.start();
+        let prefetched = self.take_prefetched(needs_frame);
+        let was_prefetched = prefetched.is_some();
+        let observation = if let Some(observation) = prefetched {
+            observation
+        } else {
+            let request = ObserveRequest {
+                hwnd: self.target_hwnd,
+                include_frame: needs_frame,
+            };
+            match self.perceiver.observe(request).await {
+                Ok(observation) => observation,
+                Err(error) => {
+                    return TaskOutcome::Failed {
+                        reason: format!("cannot observe the screen: {error}"),
+                    };
+                }
+            }
+        };
+        let obs_id = observation.obs_id;
+        self.record(if was_prefetched {
+            RunEvent::ObservationPrefetched {
+                turn: 0,
+                obs: obs_id,
+            }
+        } else {
+            RunEvent::Observation {
+                turn: 0,
+                obs: obs_id,
+            }
+        });
+        let geometry = observation.frame.as_ref().map(Frame::geometry);
+        // Feeds the observation to the machine; the planner effects it returns are not used.
+        let _ = self.machine.on_event(TaskEvent::Observation(observation));
+        let actions = match reflex {
+            Reflex::Actions(actions) => actions,
+            Reflex::ClickAtPointer { button, count } => {
+                let (Some(pointer), Some(geometry)) = (pointer, geometry) else {
+                    return TaskOutcome::Failed {
+                        reason: "clicking at the pointer needs a screen image of the window"
+                            .to_owned(),
+                    };
+                };
+                vec![click_at(screen_to_frame(pointer, &geometry), button, count)]
+            }
+            Reflex::Kill => return TaskOutcome::Stopped,
+        };
+        // Background has no wheel input: scroll the element under the pointer (or the
+        // focused one) through UI Automation instead.
+        let actions = if self.machine.mode() == Mode::Background {
+            let tree = self.machine.observation().map(|o| o.tree.clone());
+            actions
+                .into_iter()
+                .map(|action| match (&action, &tree) {
+                    (Action::Scroll { at: None, dx, dy }, Some(tree)) => {
+                        scroll_target(tree, pointer).map_or(action.clone(), |el| Action::ScrollEl {
+                            el,
+                            dx: *dx,
+                            dy: *dy,
+                        })
+                    }
+                    _ => action,
+                })
+                .collect()
+        } else {
+            actions
+        };
+        let mut done = Vec::new();
+        for (index, action) in actions.into_iter().enumerate() {
+            if (self.killed)() {
+                return TaskOutcome::Stopped;
+            }
+            let line = u32::try_from(index + 1).unwrap_or(u32::MAX);
+            self.record(RunEvent::LineParsed {
+                turn: 0,
+                line,
+                text: jarvis_ir::serialize_line(&action),
+            });
+            let envelope = ActionEnvelope::new(action.clone(), obs_id, ActionSource::Reflex, line);
+            let Some(gated) = self.check(envelope).await else {
+                return TaskOutcome::Failed {
+                    reason: "no observation for the safety gate".to_owned(),
+                };
+            };
+            match gated.verdict().kind {
+                VerdictKind::Deny => {
+                    return TaskOutcome::Failed {
+                        reason: gated.verdict().reason.clone(),
+                    };
+                }
+                VerdictKind::Confirm => {
+                    let pill = self.show_confirm(&gated);
+                    let approved = self.confirmer.confirm(&gated).await;
+                    self.gate.record_confirmation(&gated, approved, "user");
+                    if let (Some(rect), Some(overlay)) = (pill, &self.overlay) {
+                        overlay.show(OverlayCmd::Confirm {
+                            rect,
+                            text: String::new(),
+                            seconds: 0,
+                        });
+                    }
+                    if !approved {
+                        return TaskOutcome::Failed {
+                            reason: format!(
+                                "you cancelled `{}`",
+                                jarvis_ir::serialize_line(&action)
+                            ),
+                        };
+                    }
+                }
+                VerdictKind::Allow => {}
+            }
+            let gated = if gated.verdict().kind == VerdictKind::Confirm {
+                match gated.approve() {
+                    Ok(approved) => approved,
+                    Err(_) => {
+                        return TaskOutcome::Failed {
+                            reason: "the confirmation could not be applied".to_owned(),
+                        };
+                    }
+                }
+            } else {
+                gated
+            };
+            self.show_target(&action).await;
+            self.record(RunEvent::Dispatched { turn: 0, line });
+            let context = self.exec_context();
+            let outcome = self.executor.execute(&gated, &context).await;
+            self.record(RunEvent::ActionFinished {
+                turn: 0,
+                line,
+                outcome: outcome.clone(),
+            });
+            match outcome {
+                ActionOutcome::Ok | ActionOutcome::Simulated => {
+                    done.push(jarvis_ir::serialize_line(&action));
+                }
+                ActionOutcome::Stale => {
+                    return TaskOutcome::Failed {
+                        reason: "the screen changed; try again".to_owned(),
+                    };
+                }
+                ActionOutcome::Refused(reason) | ActionOutcome::Error(reason) => {
+                    return TaskOutcome::Failed { reason };
+                }
+            }
+        }
+        tracing::debug!(elapsed = ?started.elapsed(), "reflex done");
+        TaskOutcome::Done {
+            summary: done.join("; "),
+            verified: true,
+        }
     }
 
     /// Runs one task to completion.
@@ -836,6 +1032,56 @@ impl Planner {
 }
 
 /// The line a set of effects came from, for the run recorder.
+/// The scrollable element for a reflex scroll: the innermost one under the pointer, else
+/// the focused element's nearest scrollable ancestor, else the first scrollable element.
+fn scroll_target(
+    tree: &jarvis_core::obs::UiTree,
+    pointer: Option<jarvis_core::ir::Point>,
+) -> Option<jarvis_core::ir::ElRef> {
+    use jarvis_core::obs::Pattern;
+    let scrollable = |node: &&jarvis_core::obs::UiNode| node.patterns.contains(&Pattern::Scroll);
+    let contains = |node: &jarvis_core::obs::UiNode, p: jarvis_core::ir::Point| {
+        node.bounds
+            .is_some_and(|b| p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.y + b.h)
+    };
+    if let Some(p) = pointer {
+        if let Some(node) = tree.nodes.iter().rfind(|n| scrollable(n) && contains(n, p)) {
+            return Some(node.el);
+        }
+    }
+    if let Some(focus) = tree.focus {
+        // Nodes are in pre-order: the nearest scrollable ancestor is the last scrollable
+        // node before the focus with a smaller depth chain.
+        let depth = tree.nodes.get(focus).map_or(0, |n| n.depth);
+        let mut want = depth;
+        for node in tree.nodes[..=focus.min(tree.nodes.len().saturating_sub(1))]
+            .iter()
+            .rev()
+        {
+            if node.depth <= want {
+                if node.patterns.contains(&Pattern::Scroll) {
+                    return Some(node.el);
+                }
+                want = node.depth.saturating_sub(1);
+            }
+        }
+    }
+    tree.nodes.iter().find(scrollable).map(|n| n.el)
+}
+
+/// Inverse of the frame→screen mapping (physical screen pixel → frame pixel).
+fn screen_to_frame(
+    point: jarvis_core::ir::Point,
+    geometry: &jarvis_core::obs::FrameGeometry,
+) -> jarvis_core::ir::Point {
+    let x = (f64::from(point.x) - f64::from(geometry.origin_x))
+        / f64::from(geometry.scale_x.max(0.001));
+    let y = (f64::from(point.y) - f64::from(geometry.origin_y))
+        / f64::from(geometry.scale_y.max(0.001));
+    #[allow(clippy::cast_possible_truncation)]
+    jarvis_core::ir::Point::new(x.round() as i32, y.round() as i32)
+}
+
 /// Pill text such as `Press Delete` or `Type into Search`: a verb and the element's name
 /// (never typed text).
 fn confirm_text(action: &Action, tree: &jarvis_core::obs::UiTree) -> String {

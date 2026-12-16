@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use jarvis_audio::{LangHint, MicSource, PttSignal, PushToTalk, SileroVad, VoiceEvent};
-use jarvis_brain::{Speaker, first_observe_request};
+use jarvis_brain::{Reflex, ReflexGrammar, Speaker, first_observe_request};
 use jarvis_core::config::Language;
 use jarvis_core::ir::Point;
 use jarvis_core::mode::Mode;
@@ -124,6 +124,7 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
     // Push-to-talk needs the keyboard hook in every mode; it also arms the kill switch.
     let stop = CancellationToken::new();
     let (guard, killed) = start_guard(&config, &runtime, &stop)?;
+    let kill_switch = guard.kill_switch();
     let (signals_tx, signals) = mpsc::channel(8);
     let (events_tx, mut events) = mpsc::channel(8);
     let speaker = TaskContext::speaker(&config, &runtime, &stop);
@@ -178,6 +179,8 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
         // The running task; voice events keep flowing meanwhile, so a spoken yes/no can
         // answer its confirmation (docs/06-SAFETY.md §4).
         let mut running: Option<TaskFuture<'_>> = None;
+        let mut grammar = ReflexGrammar::new();
+        ReflexGrammar::warm();
         loop {
             let event = tokio::select! {
                 () = stop.cancelled() => return Err(TaskStopped.into()),
@@ -260,6 +263,12 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                     if !args.run {
                         continue;
                     }
+                    let reflex = grammar.match_text(&text, std::time::Instant::now());
+                    if reflex == Some(Reflex::Kill) {
+                        eprintln!("stop");
+                        kill_switch.trigger();
+                        continue;
+                    }
                     if running.is_some() {
                         eprintln!("a task is still running; wait, or press Esc twice to stop it");
                         continue;
@@ -267,9 +276,17 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                     let ctx = &context;
                     let token = stop.child_token();
                     let voice = prefetch.as_ref().map(|p| p.take());
+                    let pointer = voice
+                        .as_ref()
+                        .and_then(|v| v.pointer)
+                        .or_else(crate::desktop::cursor_pos);
+                    if reflex.is_some() {
+                        eprintln!("reflex command: no model call");
+                    }
+                    let reflex = reflex.map(|reflex| (reflex, pointer));
                     let (mode, hwnd) = (args.mode, args.hwnd);
                     running = Some(Box::pin(async move {
-                        ctx.run_task(&text, mode, hwnd, token, voice).await
+                        ctx.run_task(&text, mode, hwnd, token, voice, reflex).await
                     }));
                 }
             }
