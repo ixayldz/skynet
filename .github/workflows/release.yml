@@ -1,0 +1,57 @@
+name: Release
+
+# T5.2: builds the MSIX on a version tag (or by hand). With the repository secrets
+# MSIX_PFX_BASE64 (the code-signing certificate, base64) and MSIX_PFX_PASSWORD it is signed and
+# timestamped; without them it is signed with a throwaway test certificate whose .cer is
+# uploaded next to it (see docs/RELEASE.md). The certificate subject must equal the
+# MSIX_PUBLISHER variable (repository variable, default "CN=Jarvis Dev").
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  msix:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Package and sign
+        shell: pwsh
+        env:
+          PFX_BASE64: ${{ secrets.MSIX_PFX_BASE64 }}
+          JARVIS_SIGN_PFX_PASSWORD: ${{ secrets.MSIX_PFX_PASSWORD }}
+          PUBLISHER: ${{ vars.MSIX_PUBLISHER || 'CN=Jarvis Dev' }}
+        run: |
+          if ($env:PFX_BASE64) {
+            $pfx = Join-Path $env:RUNNER_TEMP "sign.pfx"
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+            $env:JARVIS_SIGN_PFX = $pfx
+            ./scripts/package-msix.ps1 -Publisher $env:PUBLISHER
+            Remove-Item -Force $pfx
+          } else {
+            Write-Warning "no signing secrets: using a test certificate"
+            ./scripts/package-msix.ps1 -Publisher $env:PUBLISHER -TestCert
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-msix
+          path: |
+            target/msix/*.msix
+            target/msix/*.cer
+          if-no-files-found: error

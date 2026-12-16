@@ -28,6 +28,7 @@ Full doc map (for reference):
 | `docs/10-CONFIG.md` | Config file schema, paths, env vars, CLI commands |
 | `docs/11-TESTING-EVAL.md` | Test strategy, fixture app, eval harness, latency measurement |
 | `docs/12-CODING-STANDARDS.md` | Rust rules, dependencies, errors, logging, unsafe, commits |
+| `docs/RELEASE.md` | MSIX packaging, signing, CI release, install |
 | `docs/ROADMAP.md` | Phases and numbered tasks with acceptance criteria |
 | `docs/STATUS.md` | Progress tracker you keep updated |
 | `docs/DECISIONS.md` | Architecture decision records (why things are the way they are) |
