@@ -164,6 +164,7 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
         speaker,
         confirm,
         voice_answers: true,
+        terminal_answers: true,
         use_recipes: true,
     };
     let overlay = context.overlay();

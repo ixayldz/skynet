@@ -213,6 +213,9 @@ pub(crate) struct TaskContext {
     pub voice_answers: bool,
     /// Match saved recipes before asking the planner (`--no-recipe` turns it off).
     pub use_recipes: bool,
+    /// Answer the planner's `ask` lines from the terminal; when off (`jarvis mcp`) a question
+    /// ends the task with `needs_user` so the caller can ask.
+    pub terminal_answers: bool,
 }
 
 impl TaskContext {
@@ -359,10 +362,14 @@ impl TaskContext {
             self.voice_answers,
             confirm_timeout,
         )))
-        .with_responder(Arc::new(TerminalResponder::new(
-            Arc::clone(&self.terminal),
-            Duration::ZERO,
-        )))
+        .with_responder(if self.terminal_answers {
+            Arc::new(TerminalResponder::new(
+                Arc::clone(&self.terminal),
+                Duration::ZERO,
+            )) as Arc<dyn jarvis_runtime::UserResponder>
+        } else {
+            Arc::new(NoAnswers)
+        })
         .with_overlay(self.overlay())
         .with_target_lead(target_lead)
         .with_recorder(recorder.clone())
@@ -437,6 +444,16 @@ impl TaskContext {
         }
         eprintln!("run log: {}", self.paths.run_file(&session).display());
         Ok(outcome)
+    }
+}
+
+/// Nobody answers `ask` lines: the task ends with the question for the caller.
+struct NoAnswers;
+
+#[async_trait::async_trait]
+impl jarvis_runtime::UserResponder for NoAnswers {
+    async fn answer(&self, _question: &str) -> Option<String> {
+        None
     }
 }
 
@@ -536,6 +553,7 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
         confirm,
         voice_answers: false,
         use_recipes: !args.no_recipe,
+        terminal_answers: true,
     };
     if !args.no_wait {
         eprintln!("click the window Jarvis should work in (or leave the desktop as is)");

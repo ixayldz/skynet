@@ -2153,6 +2153,7 @@ dependencies = [
  "jarvis-guard",
  "jarvis-input",
  "jarvis-ir",
+ "jarvis-mcp",
  "jarvis-models",
  "jarvis-runtime",
  "jarvis-safety",
@@ -2240,6 +2241,13 @@ version = "0.1.0"
 [[package]]
 name = "jarvis-mcp"
 version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "jarvis-core",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "jarvis-models"

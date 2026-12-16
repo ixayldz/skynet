@@ -75,3 +75,16 @@ interval > u16 or stitch failure fall back to one encode call. Consequences: enc
 at 720p here depending on frame content and load (median well under budget); the output is standard baseline JPEG with
 restart markers and decodes pixel-identical to the single-threaded encode in tests; a worker thread is spawned per
 frame (measured overhead negligible); no new dependency.
+
+## ADR-13 — Hand-written MCP protocol layer instead of `rmcp` (T5.1)
+Accepted. `docs/12-CODING-STANDARDS.md` §3 lists `rmcp` for MCP. At T5.1, `rmcp` 3.15 needs Rust 1.88 (workspace MSRV
+1.85), pulls `schemars`, proc-macros and (for HTTP) `axum`/`hyper`, and the current MCP revision (2026-07-28) made the
+protocol stateless (`server/discover`, version and client info in each request's `_meta`) while clients in the field
+still use the 2025-xx `initialize` handshake. Jarvis serves exactly six tools and no resources, prompts, sampling or
+server-to-client requests, so the needed surface is small: JSON-RPC dispatch for `initialize` / `server/discover` /
+`ping` / `tools/list` / `tools/call`, version checks (`-32022`), newline-delimited stdio, and a loopback-only
+`POST /mcp` endpoint (JSON responses, `Content-Length` bodies, bearer token compared in constant time, `Host` and
+`Origin` checks against DNS rebinding, `MCP-Protocol-Version` header checks). Decision: implement that in
+`jarvis-mcp` with `serde_json` + `tokio` only (~600 lines with tests), serving both protocol eras. Consequences: no new
+dependency and no MSRV bump; new protocol features (tasks, elicitation, SSE streams) need our own code — revisit
+`rmcp` if the server grows beyond tools or when T5.7 (MCP client) needs the wider surface.

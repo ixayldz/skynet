@@ -22,6 +22,7 @@ mod desktop;
 mod doctor;
 mod eval_cmd;
 mod listen_cmd;
+mod mcp_cmd;
 mod mic_cmd;
 mod models_cmd;
 mod overlay_cmd;
@@ -108,6 +109,27 @@ enum Command {
         /// Tasks directory (default: the nearest `eval/tasks`).
         #[arg(long)]
         dir: Option<PathBuf>,
+    },
+    /// Serve Jarvis as an MCP server (stdio; --http for the localhost endpoint).
+    Mcp {
+        /// Serve `POST /mcp` on `[mcp] http_addr` (needs `[mcp] http_enabled` and a token).
+        #[arg(long)]
+        http: bool,
+        /// Let MCP clients switch to the live modes (background, drive); needs the kill switch.
+        #[arg(long)]
+        allow_live: bool,
+        /// Starting mode: dry-run (default), guide, background or drive.
+        #[arg(long, default_value = "dry-run")]
+        mode: Mode,
+        /// Planner provider string for run_task (default: models.planner).
+        #[arg(long)]
+        planner: Option<String>,
+        /// Decider: `heuristic` or a provider string (default: models.decider).
+        #[arg(long)]
+        decider: Option<String>,
+        /// No screen overlay (then actions that need confirmation are refused).
+        #[arg(long)]
+        no_overlay: bool,
     },
     /// Manage API keys in Windows Credential Manager (values are never shown).
     Keys {
@@ -508,6 +530,21 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             no_overlay,
             no_reflex,
             no_recipe,
+        }),
+        Some(Command::Mcp {
+            http,
+            allow_live,
+            mode,
+            planner,
+            decider,
+            no_overlay,
+        }) => mcp_cmd::mcp(&mcp_cmd::McpArgs {
+            http,
+            allow_live,
+            mode,
+            planner: planner.as_deref(),
+            decider: decider.as_deref(),
+            no_overlay,
         }),
         Some(Command::Recipes { command }) => match command {
             RecipesCommand::List => recipes_cmd::list(),

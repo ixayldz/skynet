@@ -23,6 +23,7 @@ jarvis-input = { path = "../../crates/jarvis-input" }
 jarvis-runtime = { path = "../../crates/jarvis-runtime" }
 jarvis-safety = { path = "../../crates/jarvis-safety" }
 jarvis-ir = { path = "../../crates/jarvis-ir" }
+jarvis-mcp = { path = "../../crates/jarvis-mcp" }
 jarvis-models = { path = "../../crates/jarvis-models" }
 jarvis-uia = { path = "../../crates/jarvis-uia" }
 serde = { workspace = true, features = ["derive"] }

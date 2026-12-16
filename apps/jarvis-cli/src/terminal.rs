@@ -13,6 +13,8 @@ use tokio::sync::{Mutex, mpsc};
 /// One stdin reader shared by confirmations and `ask` answers.
 pub struct Terminal {
     lines: Mutex<mpsc::Receiver<String>>,
+    /// Keeps a detached terminal's channel open, so reads wait instead of failing.
+    _detached: Option<mpsc::Sender<String>>,
 }
 
 impl Terminal {
@@ -35,7 +37,19 @@ impl Terminal {
             })?;
         Ok(Arc::new(Self {
             lines: Mutex::new(rx),
+            _detached: None,
         }))
+    }
+
+    /// A terminal that never reads stdin (stdin carries the MCP protocol in `jarvis mcp`):
+    /// questions wait for the other answer paths (pill, voice) or their timeout.
+    #[must_use]
+    pub fn detached() -> Arc<Self> {
+        let (tx, rx) = mpsc::channel(1);
+        Arc::new(Self {
+            lines: Mutex::new(rx),
+            _detached: Some(tx),
+        })
     }
 
     /// Reads one line, discarding input typed before the prompt was shown.
