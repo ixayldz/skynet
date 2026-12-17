@@ -448,6 +448,24 @@ fn chords_parse_with_plus_keys() {
         chord("ctrl+a++"),
         vec![Key::Ctrl, Key::Char('a'), Key::Char('+')]
     );
+    // `#` and `"` are grammar delimiters, so their keys use the word aliases.
+    assert_eq!(chord("hash+quote"), vec![Key::Char('#'), Key::Char('"')]);
+    assert_eq!(
+        chord("ctrl+hash+shift+quote"),
+        vec![Key::Ctrl, Key::Char('#'), Key::Shift, Key::Char('"')]
+    );
+    assert_eq!(
+        parse("hold hash"),
+        Action::Hold {
+            key: Key::Char('#')
+        }
+    );
+    assert_eq!(
+        parse("release quote"),
+        Action::Release {
+            key: Key::Char('"')
+        }
+    );
 }
 
 #[test]
@@ -618,6 +636,12 @@ fn serialized_line_is_canonical() {
                 chord: vec![Key::Char('+')],
             },
             "keys +",
+        ),
+        (
+            Action::Keys {
+                chord: vec![Key::Char('#'), Key::Char('"')],
+            },
+            "keys hash+quote",
         ),
         (
             Action::Wait {

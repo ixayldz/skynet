@@ -343,6 +343,8 @@ impl fmt::Display for Key {
             Self::Right => f.write_str("right"),
             Self::Space => f.write_str("space"),
             Self::Insert => f.write_str("insert"),
+            Self::Char('#') => f.write_str("hash"),
+            Self::Char('"') => f.write_str("quote"),
             Self::Char(c) => write!(f, "{c}"),
             _ => unreachable!("function keys are handled above"), // invariant: only F1..=F24 remain
         }
@@ -397,6 +399,10 @@ fn named_key(lower: &str) -> Option<Key> {
         "right" => Key::Right,
         "space" => Key::Space,
         "insert" => Key::Insert,
+        // `#` starts a comment and `"` starts a string in the line grammar, so
+        // those two single-character keys use word aliases that also serialize.
+        "hash" => Key::Char('#'),
+        "quote" => Key::Char('"'),
         _ => return None,
     })
 }
@@ -756,15 +762,20 @@ mod tests {
             ("a", Key::Char('a')),
             ("=", Key::Char('=')),
             ("ğ", Key::Char('ğ')),
+            ("hash", Key::Char('#')),
+            ("quote", Key::Char('"')),
+            ("HASH", Key::Char('#')),
         ];
         for (text, key) in cases {
             assert_eq!(text.parse::<Key>().unwrap(), key);
-            if text != "PageUp" && text != "F24" {
+            if !matches!(text, "PageUp" | "F24" | "HASH") {
                 assert_eq!(key.to_string(), text.to_ascii_lowercase());
             }
         }
         assert_eq!(Key::PageUp.to_string(), "pageup");
         assert_eq!(Key::F24.to_string(), "f24");
+        assert_eq!(Key::Char('#').to_string(), "hash");
+        assert_eq!(Key::Char('"').to_string(), "quote");
         for bad in ["", "f0", "f25", "f01", "ab", " ", "control"] {
             assert!(bad.parse::<Key>().is_err(), "{bad:?} should be rejected");
         }

@@ -91,6 +91,8 @@ pub struct ActionEnvelope {
 
 One action per line. Blank lines ignored. Lines starting with `#` are comments (ignored).
 Keywords are lowercase. Strings use double quotes with escapes `\"`, `\\`, `\n`, `\t`.
+Because `#` starts a comment and `"` starts a string, the `#` and `"` keys are written with the
+word aliases `hash` and `quote` (both in `keys` chords and in `hold`/`release`), and serialize that way.
 
 ```ebnf
 line      = action [ ws comment ] ;
@@ -123,7 +125,7 @@ button    = "left" | "right" | "middle" ;
 chord     = key { "+" key } ;                (* ctrl+shift+t, enter, f5, alt+f4 *)
 key       = "ctrl" | "shift" | "alt" | "win" | "enter" | "esc" | "tab" | "backspace" | "delete"
           | "home" | "end" | "pageup" | "pagedown" | "up" | "down" | "left" | "right" | "space"
-          | "insert" | "f" digit [ digit ] | single printable char ;
+          | "insert" | "f" digit [ digit ] | "hash" | "quote" | single printable char ;
 ```
 `wait` defaults: `wait settle` → timeout 3000 ms; `wait ms N` → N is the duration; other conds → trailing int is timeout.
 
