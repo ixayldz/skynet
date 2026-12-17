@@ -102,6 +102,12 @@ pub enum RealtimeEvent {
     Interrupted,
     /// The model finished its turn.
     TurnDone,
+    /// The server will close the connection soon (Gemini `goAway`); the transport
+    /// reconnects automatically and reports [`RealtimeEvent::Ready`] again when it is back.
+    Reconnecting {
+        /// Human-readable time left reported by the provider, if any.
+        time_left: Option<String>,
+    },
     /// An error reported by the server or the connection.
     Error(String),
 }

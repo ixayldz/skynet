@@ -259,11 +259,16 @@ strict JSON answer schema), `LocalOnnxDecider` (Phase 4).
 - **Gemini Live** — `…GenerativeService.BidiGenerateContent?key=…` (the key is a query parameter per the docs;
   error texts scrub it), model `gemini-3.8-live`. Setup: `setup` with `models/<id>`,
   `generationConfig.responseModalities: ["AUDIO"]`, optional `speechConfig`, `systemInstruction`,
-  `tools[].functionDeclarations`, `inputAudioTranscription`, `outputAudioTranscription`. Client: `realtimeInput.audio`
-  (PCM16 16 kHz), `realtimeInput.video` (JPEG frames), `clientContent` with `turnComplete: false` for screen text,
-  `toolResponse.functionResponses`. Server: `setupComplete`, `serverContent` (`modelTurn` audio 24 kHz, transcriptions,
-  `interrupted`, `turnComplete`), `toolCall.functionCalls`, `goAway`. The docs place `responseModalities` both at the
-  setup level and in `generationConfig` in different pages; Jarvis uses `generationConfig`.
+  `tools[].functionDeclarations`, `inputAudioTranscription`, `outputAudioTranscription`,
+  `sessionResumption: {}` (reconnect support, checked against the 2026-12 session management docs). Client:
+  `realtimeInput.audio` (PCM16 16 kHz), `realtimeInput.video` (JPEG frames), `clientContent` with
+  `turnComplete: false` for screen text, `toolResponse.functionResponses`. Server: `setupComplete`, `serverContent`
+  (`modelTurn` audio 24 kHz, transcriptions, `interrupted`, `turnComplete`), `toolCall.functionCalls`,
+  `sessionResumptionUpdate` (`resumable`, `newHandle`), `goAway` (`timeLeft`). `goAway` becomes
+  `RealtimeEvent::Reconnecting { time_left }`; the transport reconnects with the latest handle as
+  `sessionResumption.handle`, holds inputs until the new `Ready`, and re-emits `Ready`. The docs place
+  `responseModalities` both at the setup level and in `generationConfig` in different pages; Jarvis uses
+  `generationConfig`.
 Wire formats are pure functions (`setup` / `encode` / `decode`) with unit tests; the socket uses rustls with the
 Windows root store. The model never gets an action channel of its own: its `act` tool takes IR lines, which go through
 the gate one by one (`jarvis live`, `docs/08-AUDIO.md` §6).

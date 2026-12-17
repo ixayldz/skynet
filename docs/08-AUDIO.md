@@ -74,3 +74,6 @@ If the hold is shorter than 250 ms, treat it as a tap: toggle the panel instead 
   `observe {}` returns the screen.
 - Confirmations: pill, terminal y/N, or a yes/no in the **user's own** input transcript while a confirmation is open;
   the model can never answer one.
+- Reconnect: Gemini Live sessions opt into `sessionResumption`; when the server sends `goAway` the transport opens
+  a new socket with the last resumption handle, pauses input until `setupComplete`, and re-sends the screen.
+  `jarvis live` prints the reconnect and continues (OpenAI sessions still end on socket close).

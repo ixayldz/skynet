@@ -155,15 +155,39 @@ pub(super) fn decode(message: &Value) -> Vec<RealtimeEvent> {
             });
         }
     }
-    if let Some(left) = message.pointer("/goAway/timeLeft") {
-        events.push(RealtimeEvent::Error(format!(
-            "the session is ending soon (time left {left})"
-        )));
+    if let Some(left) = go_away(message) {
+        events.push(RealtimeEvent::Reconnecting {
+            time_left: Some(left),
+        });
     }
     if let Some(error) = message.pointer("/error/message").and_then(Value::as_str) {
         events.push(RealtimeEvent::Error(error.to_owned()));
     }
     events
+}
+
+/// `goAway.timeLeft` (or a plain placeholder) when the server asks to reconnect.
+fn go_away(message: &Value) -> Option<String> {
+    let go = message.get("goAway")?;
+    let left = match go.get("timeLeft") {
+        Some(Value::String(text)) if !text.is_empty() => text.clone(),
+        Some(Value::Number(number)) => format!("{number}s"),
+        _ => "a few seconds".to_owned(),
+    };
+    Some(left)
+}
+
+/// New resumption handle from `sessionResumptionUpdate` when the session is resumable.
+pub(super) fn resumption_handle(message: &Value) -> Option<String> {
+    let update = message.get("sessionResumptionUpdate")?;
+    if update.get("resumable").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    update
+        .get("newHandle")
+        .and_then(Value::as_str)
+        .filter(|handle| !handle.is_empty())
+        .map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -259,6 +283,38 @@ mod tests {
                 name: "act".to_owned(),
                 arguments: json!({"lines": "invoke e4"})
             }]
+        );
+    }
+
+    #[test]
+    fn go_away_and_resumption_updates_are_recognized() {
+        assert_eq!(
+            decode(&json!({"goAway": {"timeLeft": "30s"}})),
+            [RealtimeEvent::Reconnecting {
+                time_left: Some("30s".to_owned())
+            }]
+        );
+        assert_eq!(
+            decode(&json!({"goAway": {}})),
+            [RealtimeEvent::Reconnecting {
+                time_left: Some("a few seconds".to_owned())
+            }]
+        );
+        assert_eq!(
+            resumption_handle(
+                &json!({"sessionResumptionUpdate": {"resumable": true, "newHandle": "h1"}})
+            ),
+            Some("h1".to_owned())
+        );
+        assert_eq!(
+            resumption_handle(
+                &json!({"sessionResumptionUpdate": {"resumable": false, "newHandle": "h1"}})
+            ),
+            None
+        );
+        assert_eq!(
+            decode(&json!({"setupComplete": {}})),
+            [RealtimeEvent::Ready]
         );
     }
 }

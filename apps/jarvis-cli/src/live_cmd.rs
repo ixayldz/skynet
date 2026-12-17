@@ -189,6 +189,7 @@ async fn session(
     let mut tick = tokio::time::interval(MIC_TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut ready = false;
+    let mut ever_ready = false;
     let mut model_text = String::new();
     let mut heard = String::new();
     let mut hinted = false;
@@ -251,15 +252,29 @@ async fn session(
                 };
                 match event {
                     RealtimeEvent::Ready => {
-                        if !ready {
-                            ready = true;
+                        ready = true;
+                        if ever_ready {
+                            eprintln!("live: reconnected — listening");
+                        } else {
+                            ever_ready = true;
                             eprintln!("live: listening — speak");
-                            if let Ok(screen) = observe(ctx, mode, args.hwnd, args.images).await {
-                                let _ = session
-                                    .input
-                                    .send(RealtimeInput::Screen { text: screen.text, jpeg: screen.jpeg })
-                                    .await;
+                        }
+                        if let Ok(screen) = observe(ctx, mode, args.hwnd, args.images).await {
+                            let _ = session
+                                .input
+                                .send(RealtimeInput::Screen { text: screen.text, jpeg: screen.jpeg })
+                                .await;
+                        }
+                    }
+                    RealtimeEvent::Reconnecting { time_left } => {
+                        ready = false;
+                        player.clear();
+                        model_text.clear();
+                        match time_left {
+                            Some(left) => {
+                                eprintln!("live: the session is ending soon ({left}); reconnecting…");
                             }
+                            None => eprintln!("live: reconnecting…"),
                         }
                     }
                     RealtimeEvent::Audio(pcm) => player.push_pcm16(&pcm),
