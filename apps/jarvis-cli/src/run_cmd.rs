@@ -131,6 +131,28 @@ pub(crate) fn prepare_with(
         )) as Arc<dyn ModelAdapter>,
         Err(err) => return Err(err),
     };
+    // `[models] fallback_planner`: used when the planner's key is rejected or it is busy.
+    let fallback_text = config.models.fallback_planner.trim();
+    let adapter = if fallback_text.is_empty() || fallback_text == provider_text.trim() {
+        adapter
+    } else {
+        let built = fallback_text
+            .parse::<ProviderString>()
+            .map_err(|e| e.to_string())
+            .and_then(|fallback| {
+                let key = resolve_key(&catalog, &fallback.vendor, &KeyringStore)
+                    .map_err(|e| e.to_string())?;
+                build_adapter(&fallback, &catalog, &registry, key).map_err(|e| e.to_string())
+            });
+        match built {
+            Ok(fallback) => Arc::new(jarvis_models::FallbackAdapter::new(adapter, fallback))
+                as Arc<dyn ModelAdapter>,
+            Err(err) => {
+                eprintln!("warning: the fallback planner `{fallback_text}` is not usable ({err})");
+                adapter
+            }
+        }
+    };
     let decider_text = decider.unwrap_or(&config.models.decider).trim();
     let decider: Option<Arc<dyn Decider>> = match decider_text {
         "" | "heuristic" => None,

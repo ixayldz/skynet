@@ -93,6 +93,14 @@ pub(crate) async fn act_line(
         .snapshot_async(target, &SnapshotOptions::default())
         .await
         .map_err(|err| format!("could not read the window: {err}"))?;
+    let private = ctx
+        .config
+        .perception
+        .private_mode
+        .then_some(ctx.config.perception.private_app.as_str());
+    if let (_, Some(note)) = jarvis_runtime::private_filter(tree.clone(), private) {
+        return Err(format!("refused: {note}"));
+    }
     let obs_id = ObsId(1);
     let session = match &source {
         ActionSource::Mcp { .. } => format!("mcp-{}", std::process::id()),

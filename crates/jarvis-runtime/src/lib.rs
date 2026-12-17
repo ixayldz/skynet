@@ -15,4 +15,4 @@ pub use jarvis_brain::{
     SettleParams, SettleResult, SettleState, SettleTracker, UserResponder, drive_only, wait_settle,
 };
 pub use jarvis_overlay::{ConfirmChoice, WindowsOverlay};
-pub use perceiver::WindowsPerceiver;
+pub use perceiver::{WindowsPerceiver, private_filter};

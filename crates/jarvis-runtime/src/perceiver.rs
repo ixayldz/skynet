@@ -10,7 +10,7 @@ use jarvis_core::CoreError;
 use jarvis_core::config::{ImagePolicy, PerceptionConfig};
 use jarvis_core::ir::ObsId;
 use jarvis_core::mode::Mode;
-use jarvis_core::obs::{Observation, RenderOptions, frame_marks};
+use jarvis_core::obs::{Observation, RenderOptions, UiTree, frame_marks};
 use jarvis_core::traits::{ObserveRequest, Perceiver, UiChange};
 use jarvis_uia::{SnapshotOptions, SnapshotTarget, Uia};
 use tokio::sync::broadcast;
@@ -27,7 +27,39 @@ pub struct WindowsPerceiver {
     max_elements: usize,
     max_depth: u16,
     image_policy: ImagePolicy,
+    /// Private mode (FR-13): only this process is read and captured.
+    private_app: Option<String>,
     next_obs: AtomicU64,
+}
+
+/// Private mode (FR-13): a window of another app is replaced by an empty tree that names
+/// nothing (no title, no elements), so it never reaches a model; the note says why.
+#[must_use]
+pub fn private_filter(tree: UiTree, private_app: Option<&str>) -> (UiTree, Option<String>) {
+    let Some(app) = private_app else {
+        return (tree, None);
+    };
+    let app = app.trim();
+    if !app.is_empty() && tree.process_name.eq_ignore_ascii_case(app) {
+        return (tree, None);
+    }
+    let hidden = UiTree {
+        nodes: Vec::new(),
+        focus: None,
+        window_title: String::new(),
+        process_name: String::new(),
+        pid: 0,
+        hwnd: 0,
+    };
+    let note = if app.is_empty() {
+        "private mode is on but no app is chosen ([perception] private_app); nothing is read"
+            .to_owned()
+    } else {
+        format!(
+            "private mode: only {app} is read; this window is hidden. Ask the user to switch to {app}"
+        )
+    };
+    (hidden, Some(note))
 }
 
 impl WindowsPerceiver {
@@ -51,6 +83,9 @@ impl WindowsPerceiver {
             max_elements: max_nodes,
             max_depth,
             image_policy: perception.image_policy,
+            private_app: perception
+                .private_mode
+                .then(|| perception.private_app.clone()),
             next_obs: AtomicU64::new(1),
         }
     }
@@ -68,7 +103,12 @@ impl Perceiver for WindowsPerceiver {
             .await
             .map_err(|err| CoreError::Other(err.to_string()))?;
         let obs_id = ObsId(self.next_obs.fetch_add(1, Ordering::Relaxed));
+        let (tree, hidden) = private_filter(tree, self.private_app.as_deref());
         let mut observation = Observation::new(obs_id, self.mode, tree);
+        if let Some(note) = hidden {
+            observation.errors.push(note);
+            return Ok(observation);
+        }
         if req.include_frame && self.image_policy != ImagePolicy::Never {
             let hwnd = (observation.tree.hwnd != 0)
                 .then_some(observation.tree.hwnd)
@@ -124,5 +164,45 @@ impl Perceiver for WindowsPerceiver {
 
     fn subscribe_changes(&self) -> broadcast::Receiver<UiChange> {
         self.uia.subscribe_changes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jarvis_core::ir::ElRef;
+    use jarvis_core::obs::UiNode;
+
+    fn tree(process: &str) -> UiTree {
+        UiTree {
+            nodes: vec![UiNode::new(
+                ElRef::new(1).expect("el"),
+                "window",
+                "Inbox - secret",
+            )],
+            focus: Some(0),
+            window_title: "Inbox - secret".to_owned(),
+            process_name: process.to_owned(),
+            pid: 7,
+            hwnd: 9,
+        }
+    }
+
+    #[test]
+    fn private_mode_reads_only_the_chosen_app() {
+        assert!(
+            private_filter(tree("notepad.exe"), None).1.is_none(),
+            "off: everything"
+        );
+        let (kept, note) = private_filter(tree("OUTLOOK.EXE"), Some("outlook.exe"));
+        assert_eq!((kept.nodes.len(), note), (1, None));
+        let (hidden, note) = private_filter(tree("chrome.exe"), Some("OUTLOOK.EXE"));
+        let note = note.expect("another app must be hidden");
+        assert!(hidden.nodes.is_empty() && hidden.window_title.is_empty() && hidden.hwnd == 0);
+        assert!(note.contains("OUTLOOK.EXE") && !note.contains("secret"));
+        assert!(
+            private_filter(tree("notepad.exe"), Some("  ")).1.is_some(),
+            "no app chosen"
+        );
     }
 }
