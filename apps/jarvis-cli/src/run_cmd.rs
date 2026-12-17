@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use jarvis_brain::{
@@ -188,6 +189,49 @@ pub(crate) fn start_guard(
     Ok((guard, Arc::new(move || kill.is_killed())))
 }
 
+/// Counts the user's own input (not Jarvis' injected events) from the guard: key presses
+/// other than modifiers and Esc, mouse buttons, and moves beyond the pointer tolerance.
+/// Drive-mode tasks pause when it changes (FR-52, `docs/02-ARCHITECTURE.md` §6).
+pub(crate) fn user_input_counter(
+    guard: &Guard,
+    runtime: &tokio::runtime::Runtime,
+) -> Arc<AtomicU64> {
+    let counter = Arc::new(AtomicU64::new(0));
+    let mut events = guard.subscribe();
+    let count = Arc::clone(&counter);
+    runtime.spawn(async move {
+        loop {
+            match events.recv().await {
+                Ok(event) => {
+                    if is_user_input(&event) {
+                        count.fetch_add(1, Ordering::AcqRel);
+                    }
+                }
+                // Dropped events may have been input: count them, staying on the safe side.
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    count.fetch_add(1, Ordering::AcqRel);
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+    counter
+}
+
+/// Whether a guard event is the user taking the keyboard or mouse.
+pub(crate) fn is_user_input(event: &jarvis_guard::GuardEvent) -> bool {
+    use jarvis_guard::GuardEvent;
+    match event {
+        // Shift, Ctrl, Alt (left/right/generic), Win keys and Esc (the kill switch) do not count,
+        // so holding the talk key or answering by voice never pauses a task.
+        GuardEvent::KeyDown { vk } => {
+            !matches!(vk, 0x10 | 0x11 | 0x12 | 0x1B | 0x5B | 0x5C | 0xA0..=0xA5)
+        }
+        GuardEvent::MouseMove { .. } | GuardEvent::MouseButtonDown { .. } => true,
+        _ => false,
+    }
+}
+
 /// A spoken task: the observation prefetched while the user spoke and the voice clocks.
 pub(crate) struct VoiceStart {
     pub prefetched: Option<jarvis_core::obs::Observation>,
@@ -220,6 +264,8 @@ pub(crate) struct TaskContext {
     pub tools: Option<Arc<dyn jarvis_brain::ToolBridge>>,
     /// MCP tools that need no confirmation (`server.tool`).
     pub mcp_allow: Vec<String>,
+    /// User input events seen by the guard; Drive-mode tasks pause on a change (FR-52).
+    pub user_input: Option<Arc<AtomicU64>>,
 }
 
 impl TaskContext {
@@ -392,6 +438,9 @@ impl TaskContext {
         }
         if let Some(tools) = &self.tools {
             planner = planner.with_tools(Arc::clone(tools));
+        }
+        if let Some(counter) = &self.user_input {
+            planner = planner.with_user_input(Arc::clone(counter));
         }
         let started_ms = crate::runs::now_ms();
         let is_reflex = reflex.is_some();
@@ -569,6 +618,9 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
         terminal_answers: true,
         tools,
         mcp_allow,
+        user_input: guard
+            .as_ref()
+            .map(|guard| user_input_counter(guard, &runtime)),
     };
     if !args.no_wait {
         eprintln!("click the window Jarvis should work in (or leave the desktop as is)");
@@ -793,6 +845,18 @@ fn voice_summary(records: &[RunRecord]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_real_user_input_pauses_drive_mode() {
+        use jarvis_guard::GuardEvent;
+        for vk in [0x11u16, 0xA2, 0x10, 0x12, 0x5B, 0x1B] {
+            assert!(!is_user_input(&GuardEvent::KeyDown { vk }), "{vk:#x}");
+        }
+        assert!(is_user_input(&GuardEvent::KeyDown { vk: 0x41 }));
+        assert!(is_user_input(&GuardEvent::MouseMove { dx: 20, dy: 0 }));
+        assert!(!is_user_input(&GuardEvent::PttDown));
+        assert!(!is_user_input(&GuardEvent::Kill));
+    }
     use jarvis_core::secrets::MemoryStore;
 
     #[test]

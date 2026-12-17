@@ -6,6 +6,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -50,6 +51,9 @@ pub trait ToolBridge: Send + Sync {
     /// Calls `tool` of `server` with `args` (a JSON object as text); the result text or the error.
     async fn call(&self, server: &str, tool: &str, args: &str) -> Result<String, String>;
 }
+
+/// User input right after a mark (confirm click, answer) does not pause the task.
+const USER_INPUT_GRACE: Duration = Duration::from_millis(300);
 
 /// Longest MCP result passed back to the planner.
 const MCP_RESULT_MAX: usize = 4000;
@@ -144,6 +148,9 @@ pub struct Planner {
     /// Process of the window the first recorded step ran in.
     executed_app: Option<String>,
     target_lead: Duration,
+    /// Count of user input events from the guard (FR-52); Drive mode pauses on a change.
+    user_input: Option<Arc<AtomicU64>>,
+    input_mark: (u64, Instant),
     config: PlannerConfig,
     machine: TaskMachine,
 }
@@ -196,6 +203,8 @@ impl Planner {
             executed: Vec::new(),
             executed_app: None,
             target_lead: Duration::ZERO,
+            user_input: None,
+            input_mark: (0, Instant::now()),
             config,
             machine,
         }
@@ -227,6 +236,41 @@ impl Planner {
     pub fn with_speaker(mut self, speaker: Arc<dyn Speaker>) -> Self {
         self.speaker = Some(speaker);
         self
+    }
+
+    /// Pauses a Drive-mode task when `counter` (user input events seen by the guard) changes
+    /// while Jarvis acts (FR-52); confirmations and answers do not count.
+    #[must_use]
+    pub fn with_user_input(mut self, counter: Arc<AtomicU64>) -> Self {
+        self.user_input = Some(counter);
+        self
+    }
+
+    /// Starts counting user input from now (task start, after a confirmation or an answer).
+    fn mark_user_input(&mut self) {
+        if let Some(counter) = &self.user_input {
+            self.input_mark = (counter.load(Ordering::Acquire), Instant::now());
+        }
+    }
+
+    /// Whether the user used the mouse or keyboard since the mark, in Drive mode.
+    fn user_interrupted(&mut self) -> bool {
+        let Some(counter) = &self.user_input else {
+            return false;
+        };
+        if self.machine.mode() != Mode::Drive {
+            return false;
+        }
+        let now = counter.load(Ordering::Acquire);
+        if now == self.input_mark.0 {
+            return false;
+        }
+        // Events of the click that answered a confirmation can arrive just after it.
+        if self.input_mark.1.elapsed() < USER_INPUT_GRACE {
+            self.input_mark.0 = now;
+            return false;
+        }
+        true
     }
 
     /// Offers the tools of `bridge` to the planner (`mcp server.tool {json}` lines).
@@ -467,6 +511,7 @@ impl Planner {
                 VerdictKind::Confirm => {
                     let pill = self.show_confirm(&gated);
                     let approved = self.confirmer.confirm(&gated).await;
+                    self.mark_user_input();
                     self.gate.record_confirmation(&gated, approved, "user");
                     if let (Some(rect), Some(overlay)) = (pill, &self.overlay) {
                         overlay.show(OverlayCmd::Confirm {
@@ -809,7 +854,18 @@ impl Planner {
         let started = Instant::now();
         let run_cancel = self.cancel.child_token();
         let mut queue: VecDeque<Effect> = self.machine.start().into();
+        self.mark_user_input();
         while let Some(effect) = queue.pop_front() {
+            if self.user_interrupted() {
+                run_cancel.cancel();
+                self.executor.release_all().await;
+                self.machine.on_event(TaskEvent::UserInput);
+                return self
+                    .machine
+                    .outcome()
+                    .cloned()
+                    .unwrap_or(TaskOutcome::Stopped);
+            }
             if (self.killed)() {
                 run_cancel.cancel();
                 self.machine.on_event(TaskEvent::Killed);
@@ -881,6 +937,7 @@ impl Planner {
                 }
                 Effect::Ask(question) => {
                     let answer = self.responder.answer(&question).await;
+                    self.mark_user_input();
                     queue.extend(self.machine.on_event(TaskEvent::Answer(answer)));
                 }
                 Effect::Verify => {
@@ -1015,6 +1072,10 @@ impl Planner {
                     }
                 }
                 Effect::Execute(gated) => {
+                    if self.user_interrupted() {
+                        self.executor.release_all().await;
+                        return TurnControl::Stop(self.machine.on_event(TaskEvent::UserInput));
+                    }
                     let action = gated.action().clone();
                     if let Some(ctx) = line {
                         self.record(RunEvent::Dispatched {

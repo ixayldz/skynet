@@ -135,6 +135,7 @@ pub fn live(args: &LiveArgs<'_>) -> anyhow::Result<()> {
         terminal_answers: true,
         tools: None,
         mcp_allow: Vec::new(),
+        user_input: None,
     };
     let result = runtime.block_on(session(&context, vendor, &model, &key, args, &cancel));
     drop(guard);

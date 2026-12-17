@@ -172,6 +172,7 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
         terminal_answers: true,
         tools,
         mcp_allow,
+        user_input: Some(crate::run_cmd::user_input_counter(&guard, &runtime)),
         use_recipes: true,
     };
     let overlay = context.overlay();

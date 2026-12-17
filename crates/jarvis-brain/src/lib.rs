@@ -37,5 +37,5 @@ pub use runlog::{RunEvent, RunRecorder};
 pub use settle::{
     OPEN_MAX_MS, SettleParams, SettleResult, SettleState, SettleTracker, wait_settle,
 };
-pub use state::TaskMachine;
+pub use state::{PAUSED_FOR_USER, TaskMachine};
 pub use task::{Effect, TaskEvent, TaskLimits, TaskOutcome, TaskState};

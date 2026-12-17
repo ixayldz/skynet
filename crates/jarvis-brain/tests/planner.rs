@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use jarvis_brain::{
-    Confirmer, Planner, PlannerConfig, TaskLimits, TaskOutcome, ToolBridge, UserResponder,
-    first_observe_request,
+    Confirmer, PAUSED_FOR_USER, Planner, PlannerConfig, TaskLimits, TaskOutcome, ToolBridge,
+    UserResponder, first_observe_request,
 };
 use jarvis_core::config::{ImagePolicy, SafetyConfig, SettleConfig};
 use jarvis_core::fakes::{FakeActuator, FakePerceiver};
@@ -1564,4 +1564,55 @@ async fn mcp_tools_are_not_called_when_refused_or_in_dry_run() {
         tools.calls.lock().expect("calls").is_empty(),
         "dry-run never calls tools"
     );
+}
+
+#[tokio::test]
+async fn drive_mode_pauses_when_the_user_takes_the_mouse() {
+    // A slow model: the user moves the mouse while lines are still arriving.
+    let script =
+        "!delay 15\nfocus e2\ntype \"hello world, this is a long line\"\nfocus e2\ndone \"typed\"";
+    let Harness {
+        planner, actuator, ..
+    } = harness(
+        script,
+        8,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let counter = Arc::new(std::sync::atomic::AtomicU64::new(5));
+    let mut planner = planner.with_user_input(Arc::clone(&counter));
+    let bump = Arc::clone(&counter);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        bump.fetch_add(1, Ordering::Release);
+    });
+    let outcome = planner.run("write hello", Mode::Drive).await;
+    assert_eq!(
+        outcome,
+        TaskOutcome::NeedsUser {
+            question: PAUSED_FOR_USER.to_owned()
+        }
+    );
+    assert!(
+        actuator.release_count() >= 1,
+        "held keys and buttons are released"
+    );
+}
+
+#[tokio::test]
+async fn user_input_does_not_pause_background_mode() {
+    let script = "focus e2\ntype \"hello\"\ndone \"typed hello\"";
+    let Harness { planner, .. } = harness(
+        script,
+        8,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let counter = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    counter.fetch_add(10, Ordering::Release);
+    let mut planner = planner.with_user_input(counter);
+    let outcome = planner.run("write hello", Mode::Background).await;
+    assert!(matches!(outcome, TaskOutcome::Done { .. }), "{outcome:?}");
 }

@@ -239,6 +239,7 @@ impl TaskMachine {
             TaskEvent::ObserveFailed(reason) => self.fail(&reason),
             TaskEvent::TimedOut => self.fail("the task timed out"),
             TaskEvent::Killed => self.stop(),
+            TaskEvent::UserInput => self.pause_for_user(),
         }
     }
 
@@ -628,12 +629,26 @@ impl TaskMachine {
         vec![Effect::Finish(outcome)]
     }
 
+    /// Drive mode and the user took the mouse or keyboard (FR-52): end the task, waiting for them.
+    fn pause_for_user(&mut self) -> Vec<Effect> {
+        self.state = TaskState::AwaitingUser;
+        let outcome = TaskOutcome::NeedsUser {
+            question: PAUSED_FOR_USER.to_owned(),
+        };
+        self.outcome = Some(outcome.clone());
+        vec![Effect::Finish(outcome)]
+    }
+
     fn stop(&mut self) -> Vec<Effect> {
         self.state = TaskState::Stopped;
         self.outcome = Some(TaskOutcome::Stopped);
         vec![Effect::Finish(TaskOutcome::Stopped)]
     }
 }
+
+/// The `needs_user` question after a Drive-mode pause (FR-52).
+pub const PAUSED_FOR_USER: &str =
+    "Paused because you used the mouse or keyboard. Start the task again when you are ready.";
 
 #[cfg(test)]
 mod tests {

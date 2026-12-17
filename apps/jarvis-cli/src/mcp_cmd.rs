@@ -102,6 +102,9 @@ pub fn mcp(args: &McpArgs<'_>) -> anyhow::Result<()> {
         terminal_answers: false,
         tools: None,
         mcp_allow: Vec::new(),
+        user_input: guard
+            .as_ref()
+            .map(|guard| crate::run_cmd::user_input_counter(guard, &runtime)),
     };
     if context.adapter.id().to_string().starts_with("reflex:") {
         eprintln!(

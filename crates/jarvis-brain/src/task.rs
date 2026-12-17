@@ -149,6 +149,8 @@ pub enum TaskEvent {
     /// The task or turn timeout expired.
     TimedOut,
     /// The kill switch fired.
+    /// The user used the mouse or keyboard during a Drive-mode task (FR-52): pause.
+    UserInput,
     Killed,
 }
 
