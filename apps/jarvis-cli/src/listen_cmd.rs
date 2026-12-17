@@ -152,6 +152,11 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
     runtime.spawn(async move { ptt.run(signals, events_tx).await });
 
     let confirm = ConfirmHub::new();
+    let (tools, mcp_allow) = if args.run {
+        runtime.block_on(crate::mcp_tools::start(&config.mcp))
+    } else {
+        (None, Vec::new())
+    };
     let context = TaskContext {
         paths,
         config,
@@ -165,6 +170,8 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
         confirm,
         voice_answers: true,
         terminal_answers: true,
+        tools,
+        mcp_allow,
         use_recipes: true,
     };
     let overlay = context.overlay();

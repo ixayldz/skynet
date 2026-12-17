@@ -710,3 +710,46 @@ fn confirmation_answers_are_audited() {
     assert_eq!(lines[2]["verdict"], "confirmed");
     assert_eq!(lines[2]["rule_id"], "send");
 }
+
+fn mcp(server: &str, tool: &str) -> Action {
+    Action::Mcp {
+        server: server.to_owned(),
+        tool: tool.to_owned(),
+        args: "{}".to_owned(),
+    }
+}
+
+#[test]
+fn mcp_tools_need_confirmation_unless_allowed() {
+    let tree = fixture_tree("notepad.exe", "Untitled - Notepad");
+    let ctx = context(Mode::Background, &tree);
+    let mut gate = new_gate();
+    assert!(is_acting(&mcp("files", "read_file")));
+    assert_eq!(
+        kind_and_rule(&check(&mut gate, mcp("files", "write_file"), &ctx)),
+        (VerdictKind::Confirm, Some("mcp:confirm"))
+    );
+    let mut gate = SafetyGate::new(Policy::default_policy(), &SafetyConfig::default())
+        .with_mcp_allow(vec!["files.read_file".to_owned(), "calendar.*".to_owned()]);
+    gate.start_task("t1");
+    for (server, tool, expected) in [
+        ("files", "read_file", VerdictKind::Allow),
+        ("calendar", "list_events", VerdictKind::Allow),
+        ("files", "write_file", VerdictKind::Confirm),
+        ("filesx", "read_file", VerdictKind::Confirm),
+    ] {
+        assert_eq!(
+            check(&mut gate, mcp(server, tool), &ctx).verdict().kind,
+            expected,
+            "{server}.{tool}"
+        );
+    }
+    let guide = context(Mode::Guide, &tree);
+    assert_eq!(
+        check(&mut gate, mcp("files", "read_file"), &guide)
+            .verdict()
+            .kind,
+        VerdictKind::Deny,
+        "guide mode never calls tools"
+    );
+}

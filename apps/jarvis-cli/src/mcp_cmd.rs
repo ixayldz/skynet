@@ -100,6 +100,8 @@ pub fn mcp(args: &McpArgs<'_>) -> anyhow::Result<()> {
         // Unconfirmed recipes would ask on the terminal, which is the protocol channel here.
         use_recipes: false,
         terminal_answers: false,
+        tools: None,
+        mcp_allow: Vec::new(),
     };
     if context.adapter.id().to_string().starts_with("reflex:") {
         eprintln!(

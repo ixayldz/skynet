@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use jarvis_brain::{
-    Confirmer, Planner, PlannerConfig, TaskLimits, TaskOutcome, UserResponder,
+    Confirmer, Planner, PlannerConfig, TaskLimits, TaskOutcome, ToolBridge, UserResponder,
     first_observe_request,
 };
 use jarvis_core::config::{ImagePolicy, SafetyConfig, SettleConfig};
@@ -1469,4 +1469,99 @@ async fn a_recipe_stops_when_an_element_is_missing() {
         "{outcome:?}"
     );
     assert!(h.actuator.executed().is_empty());
+}
+
+#[derive(Default)]
+struct FakeTools {
+    calls: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl ToolBridge for FakeTools {
+    fn catalog(&self) -> String {
+        "MCP tools:\n- files.read_file {\"path\": string (required)} — Reads a file.".to_owned()
+    }
+
+    async fn call(&self, server: &str, tool: &str, args: &str) -> Result<String, String> {
+        self.calls
+            .lock()
+            .expect("calls")
+            .push(format!("{server}.{tool} {args}"));
+        Ok("hello from the file".to_owned())
+    }
+}
+
+fn mcp_planner(
+    answers: Vec<bool>,
+) -> (
+    Planner,
+    Arc<RecordingAdapter>,
+    Arc<ScriptedConfirmer>,
+    Arc<FakeTools>,
+) {
+    let script = "mcp files.read_file {\"path\": \"a.txt\"}\n---\ndone \"Read it\"";
+    let Harness {
+        planner,
+        adapter,
+        confirmer,
+        ..
+    } = harness(
+        script,
+        4,
+        TaskLimits::default(),
+        ScriptedConfirmer::with_answers(answers),
+        ScriptedResponder::default(),
+    );
+    let tools = Arc::new(FakeTools::default());
+    (
+        planner.with_tools(Arc::clone(&tools) as Arc<dyn ToolBridge>),
+        adapter,
+        confirmer,
+        tools,
+    )
+}
+
+#[tokio::test]
+async fn mcp_lines_call_the_tool_after_the_person_confirms() {
+    let (mut planner, adapter, confirmer, tools) = mcp_planner(vec![true]);
+    let outcome = planner.run("read a.txt", Mode::Background).await;
+    assert!(matches!(outcome, TaskOutcome::Done { .. }), "{outcome:?}");
+    assert_eq!(
+        *tools.calls.lock().expect("calls"),
+        ["files.read_file {\"path\": \"a.txt\"}"]
+    );
+    assert_eq!(
+        confirmer.asked().len(),
+        1,
+        "tools outside the allow list are confirmed"
+    );
+    let requests = adapter.requests();
+    assert!(
+        request_text(&requests[0]).contains("files.read_file"),
+        "the catalog is in the prompt"
+    );
+    assert!(
+        requests
+            .iter()
+            .skip(1)
+            .any(|r| request_text(r).contains("hello from the file")),
+        "the result reaches the planner"
+    );
+}
+
+#[tokio::test]
+async fn mcp_tools_are_not_called_when_refused_or_in_dry_run() {
+    let (mut planner, _, _, tools) = mcp_planner(vec![false]);
+    let _ = planner.run("read a.txt", Mode::Background).await;
+    assert!(
+        tools.calls.lock().expect("calls").is_empty(),
+        "the person said no"
+    );
+
+    let (mut planner, _, _, tools) = mcp_planner(Vec::new());
+    let _ = planner.run("read a.txt", Mode::DryRun).await;
+    assert!(
+        tools.calls.lock().expect("calls").is_empty(),
+        "dry-run never calls tools"
+    );
 }

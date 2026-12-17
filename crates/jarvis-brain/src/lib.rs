@@ -25,7 +25,7 @@ pub use highlight::{action_screen_rect, screen_ink, screen_target, window_center
 pub use loop_guard::LoopGuard;
 pub use model_decider::{DECIDER_TIMEOUT, DeciderRisk, ModelDecider};
 pub use planner::{
-    Confirmer, Planner, PlannerConfig, Speaker, UserResponder, first_observe_request,
+    Confirmer, Planner, PlannerConfig, Speaker, ToolBridge, UserResponder, first_observe_request,
 };
 pub use prompt::{LIVE_PROMPT, PLANNER_PROMPT, PromptBuilder, TurnRecord};
 pub use recipe::{

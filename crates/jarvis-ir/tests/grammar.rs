@@ -758,3 +758,36 @@ fn serialized_line_is_canonical() {
         assert_eq!(parse(line), action, "{line}");
     }
 }
+
+#[test]
+fn mcp_lines_keep_raw_json_arguments() {
+    assert_eq!(
+        parse(r#"mcp files.read_file {"path": "C:\\notes #1.txt"}"#),
+        Action::Mcp {
+            server: "files".to_owned(),
+            tool: "read_file".to_owned(),
+            args: r#"{"path": "C:\\notes #1.txt"}"#.to_owned(),
+        }
+    );
+    assert_eq!(
+        parse("- mcp calendar.list_events"),
+        Action::Mcp {
+            server: "calendar".to_owned(),
+            tool: "list_events".to_owned(),
+            args: "{}".to_owned(),
+        }
+    );
+    let action = parse(r#"mcp git.status {"repo": "D:/jarvis"}"#);
+    assert_eq!(parse(&serialize_line(&action)), action);
+    for bad in [
+        "mcp",
+        "mcp files",
+        "mcp .read {}",
+        "mcp files.read [1]",
+        "mcp fi les.read {}",
+        "mcp files.read \"x\"",
+    ] {
+        parse_err(bad);
+    }
+    parse_err("mcpx e1");
+}

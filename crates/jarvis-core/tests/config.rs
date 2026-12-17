@@ -449,3 +449,43 @@ fn paths_and_config_use_the_same_home_override() {
         Path::new(r"D:\jarvis-config-test").join("jarvis.toml")
     );
 }
+
+#[test]
+fn mcp_servers_load_and_validate() {
+    let config = load_toml(
+        r#"
+[mcp.servers.files]
+command = "D:\\tools\\mcp-files.exe"
+args = ["--root", "C:\\Users\\me\\Documents"]
+allow = ["read_file", "list_directory"]
+
+[mcp.servers.git]
+command = "cmd"
+args = ["/c", "npx", "-y", "some-git-server"]
+"#,
+        &make_env(&[]),
+    )
+    .expect("valid");
+    let files = &config.mcp.servers["files"];
+    assert_eq!(files.args, ["--root", "C:\\Users\\me\\Documents"]);
+    assert_eq!(files.allow, ["read_file", "list_directory"]);
+    assert!(config.mcp.servers["git"].allow.is_empty());
+
+    let errors = invalid_errors(load_toml(
+        r#"
+[mcp.servers."bad name"]
+command = "x"
+[mcp.servers.nocmd]
+args = ["a"]
+[mcp.servers.badlist]
+command = "x"
+allow = "read_file"
+extra = 1
+"#,
+        &make_env(&[]),
+    ));
+    assert_has_error(&errors, "mcp.servers.bad name");
+    assert_has_error(&errors, "mcp.servers.nocmd.command");
+    assert_has_error(&errors, "mcp.servers.badlist.allow");
+    assert_has_error(&errors, "mcp.servers.badlist.extra");
+}

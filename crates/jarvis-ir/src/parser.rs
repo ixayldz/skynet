@@ -82,6 +82,13 @@ pub fn parse_line(line_no: u32, line: &str) -> Result<Option<Action>, ParseError
     let Some(normalized) = strip_noise(line) else {
         return Ok(None);
     };
+    // `mcp server.tool {json}`: the arguments are raw JSON, so it skips the tokenizer.
+    if let Some(rest) = normalized
+        .strip_prefix("mcp")
+        .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+    {
+        return parse_mcp(rest).map(Some).map_err(error);
+    }
     let tokens = tokenize(&normalized).map_err(&error)?;
     if tokens.is_empty() {
         return Ok(None);
@@ -89,6 +96,44 @@ pub fn parse_line(line_no: u32, line: &str) -> Result<Option<Action>, ParseError
     let mut parser = Parser { tokens, pos: 0 };
     let action = parser.parse_action().map_err(error)?;
     Ok(Some(action))
+}
+
+fn is_name(text: &str, extra: &[char]) -> bool {
+    !text.is_empty()
+        && text.len() <= 128
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || extra.contains(&c))
+}
+
+/// `server.tool [{json object}]`; the JSON is checked only for its braces here.
+fn parse_mcp(rest: &str) -> Result<Action, String> {
+    let rest = rest.trim();
+    let (name, args) = match rest.find(char::is_whitespace) {
+        Some(at) => (&rest[..at], rest[at..].trim()),
+        None => (rest, ""),
+    };
+    let Some((server, tool)) = name.split_once('.') else {
+        return Err("expected `mcp <server>.<tool> {json arguments}`".to_owned());
+    };
+    if !is_name(server, &[]) {
+        return Err(format!("invalid MCP server name `{server}`"));
+    }
+    if !is_name(tool, &['.', '/']) {
+        return Err(format!("invalid MCP tool name `{tool}`"));
+    }
+    let args = if args.is_empty() { "{}" } else { args };
+    if !(args.starts_with('{') && args.ends_with('}')) {
+        return Err(
+            "MCP arguments must be one JSON object, e.g. {\"path\": \"C:\\\\notes.txt\"}"
+                .to_owned(),
+        );
+    }
+    Ok(Action::Mcp {
+        server: server.to_owned(),
+        tool: tool.to_owned(),
+        args: args.to_owned(),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

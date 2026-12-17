@@ -25,6 +25,7 @@ mod line_exec;
 mod listen_cmd;
 mod live_cmd;
 mod mcp_cmd;
+mod mcp_tools;
 mod mic_cmd;
 mod models_cmd;
 mod overlay_cmd;

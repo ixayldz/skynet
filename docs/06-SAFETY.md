@@ -21,6 +21,8 @@ pub struct Verdict { pub kind: VerdictKind, pub reason: String, pub rule_id: Opt
    → Confirm with reason `credential entry`.
 4. **User policy rules** (TOML, §3) — first match wins.
 5. **Risk score** (decider, async, parallel with streaming): `risk >= threshold (0.7)` → Confirm.
+5a. **MCP tools** (`mcp server.tool {…}`, T5.7): Confirm (`mcp:confirm`) unless the tool is in that server's `allow`
+   list in `[mcp.servers.<name>]`; tool annotations from servers (e.g. `readOnlyHint`) are never trusted for this.
 6. Default: Allow.
 
 `confirmations = false` in settings turns every **Confirm** into **Allow** except those from hard rules or credential

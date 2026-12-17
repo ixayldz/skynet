@@ -297,6 +297,8 @@ pub struct McpConfig {
     pub http_enabled: bool,
     /// Listen address `host:port` (the token comes from Credential Manager `Jarvis/mcp`).
     pub http_addr: String,
+    /// MCP servers whose tools the planner may use (`[mcp.servers.<name>]`, T5.7).
+    pub servers: BTreeMap<String, McpServerConfig>,
 }
 
 impl Default for McpConfig {
@@ -304,8 +306,21 @@ impl Default for McpConfig {
         Self {
             http_enabled: false,
             http_addr: "127.0.0.1:8766".to_owned(),
+            servers: BTreeMap::new(),
         }
     }
+}
+
+/// One `[mcp.servers.<name>]` entry: a stdio MCP server Jarvis starts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpServerConfig {
+    /// Program to start (an `.exe`; for `.cmd` scripts use `cmd` with `/c`).
+    pub command: String,
+    /// Its arguments.
+    pub args: Vec<String>,
+    /// Tools that run without a confirmation (`*` for all); every other tool asks first.
+    pub allow: Vec<String>,
 }
 
 /// `[logging]` section.

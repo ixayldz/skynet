@@ -12,8 +12,8 @@ use serde_json::{Map, Value};
 
 use super::{
     AudioConfig, BrainConfig, Config, ConfigError, HotkeysConfig, ImagePolicy, Language,
-    LoggingConfig, McpConfig, ModelsConfig, OverrideValue, PerceptionConfig, PointerTolerance,
-    SafetyConfig, SettleConfig,
+    LoggingConfig, McpConfig, McpServerConfig, ModelsConfig, OverrideValue, PerceptionConfig,
+    PointerTolerance, SafetyConfig, SettleConfig,
 };
 use crate::logging::parse_level;
 
@@ -68,7 +68,7 @@ const SAFETY_KEYS: &[&str] = &[
 ];
 const HOTKEYS_KEYS: &[&str] = &["push_to_talk", "kill"];
 const AUDIO_KEYS: &[&str] = &["input_device", "tts_enabled"];
-const MCP_KEYS: &[&str] = &["http_enabled", "http_addr"];
+const MCP_KEYS: &[&str] = &["http_enabled", "http_addr", "servers"];
 const LOGGING_KEYS: &[&str] = &["level"];
 
 const SECTION_KEYS: &[(&str, &[&str])] = &[
@@ -755,10 +755,91 @@ impl Ctx<'_> {
             );
             "127.0.0.1:8766".to_owned()
         };
+        let servers = self.read_mcp_servers();
         McpConfig {
             http_enabled,
             http_addr,
+            servers,
         }
+    }
+
+    fn read_mcp_servers(&mut self) -> BTreeMap<String, McpServerConfig> {
+        let Some(value) = self
+            .root
+            .get("mcp")
+            .and_then(Value::as_object)
+            .and_then(|mcp| mcp.get("servers"))
+        else {
+            return BTreeMap::new();
+        };
+        let Some(table) = value.as_object() else {
+            self.invalid_raw(
+                "mcp.servers",
+                &format!("expected a table of server tables, got {}", describe(value)),
+            );
+            return BTreeMap::new();
+        };
+        let mut servers = BTreeMap::new();
+        for (name, entry) in table {
+            let path = format!("mcp.servers.{name}");
+            let valid_name = !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            if !valid_name {
+                self.invalid_raw(&path, "server names use only letters, digits, `_` and `-`");
+                continue;
+            }
+            let Some(fields) = entry.as_object() else {
+                self.invalid_raw(&path, &format!("expected a table, got {}", describe(entry)));
+                continue;
+            };
+            for key in fields.keys() {
+                if !["command", "args", "allow"].contains(&key.as_str()) {
+                    self.invalid_raw(
+                        &format!("{path}.{key}"),
+                        "unknown key (expected command, args, allow)",
+                    );
+                }
+            }
+            let command = match fields.get("command") {
+                Some(Value::String(command)) if !command.trim().is_empty() => {
+                    command.trim().to_owned()
+                }
+                _ => {
+                    self.invalid_raw(&format!("{path}.command"), "expected the program to start");
+                    continue;
+                }
+            };
+            let mut list = |key: &str| -> Vec<String> {
+                match fields.get(key) {
+                    None => Vec::new(),
+                    Some(Value::Array(items)) if items.iter().all(Value::is_string) => items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect(),
+                    Some(other) => {
+                        self.invalid_raw(
+                            &format!("{path}.{key}"),
+                            &format!("expected a list of strings, got {}", describe(other)),
+                        );
+                        Vec::new()
+                    }
+                }
+            };
+            let args = list("args");
+            let allow = list("allow");
+            servers.insert(
+                name.clone(),
+                McpServerConfig {
+                    command,
+                    args,
+                    allow,
+                },
+            );
+        }
+        servers
     }
 
     fn build_logging(&mut self) -> LoggingConfig {

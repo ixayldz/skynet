@@ -147,6 +147,11 @@ impl TaskMachine {
         self.last_outcome = Some(outcome.clone());
     }
 
+    /// Adds a note for the next request (e.g. an MCP tool result).
+    pub(crate) fn add_note(&mut self, note: String) {
+        self.notes.push(note);
+    }
+
     /// Outcome of the last executed action.
     #[must_use]
     pub fn last_outcome(&self) -> Option<&ActionOutcome> {

@@ -216,6 +216,10 @@ pub(crate) struct TaskContext {
     /// Answer the planner's `ask` lines from the terminal; when off (`jarvis mcp`) a question
     /// ends the task with `needs_user` so the caller can ask.
     pub terminal_answers: bool,
+    /// Tools of the configured MCP servers (`[mcp.servers]`), if any are up.
+    pub tools: Option<Arc<dyn jarvis_brain::ToolBridge>>,
+    /// MCP tools that need no confirmation (`server.tool`).
+    pub mcp_allow: Vec<String>,
 }
 
 impl TaskContext {
@@ -315,7 +319,8 @@ impl TaskContext {
             .map_err(|e| UsageError(e.to_string()))?;
         let session = new_session_name();
         let mut gate = SafetyGate::new(policy, &self.config.safety)
-            .with_audit(AuditLog::new(self.paths.audit_dir()), session.clone());
+            .with_audit(AuditLog::new(self.paths.audit_dir()), session.clone())
+            .with_mcp_allow(self.mcp_allow.clone());
         if let Some(decider) = &self.decider {
             gate = gate.with_risk(Arc::new(DeciderRisk::new(Arc::clone(decider))));
         }
@@ -384,6 +389,9 @@ impl TaskContext {
         .with_cancel(cancel);
         if let Some(speaker) = &self.speaker {
             planner = planner.with_speaker(Arc::clone(speaker));
+        }
+        if let Some(tools) = &self.tools {
+            planner = planner.with_tools(Arc::clone(tools));
         }
         let started_ms = crate::runs::now_ms();
         let is_reflex = reflex.is_some();
@@ -540,6 +548,11 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
     };
     let speaker = TaskContext::speaker(&config, &runtime, &cancel);
     let confirm = ConfirmHub::new();
+    let (tools, mcp_allow) = if reflex.is_some() {
+        (None, Vec::new())
+    } else {
+        runtime.block_on(crate::mcp_tools::start(&config.mcp))
+    };
     let context = TaskContext {
         paths,
         config,
@@ -554,6 +567,8 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
         voice_answers: false,
         use_recipes: !args.no_recipe,
         terminal_answers: true,
+        tools,
+        mcp_allow,
     };
     if !args.no_wait {
         eprintln!("click the window Jarvis should work in (or leave the desktop as is)");

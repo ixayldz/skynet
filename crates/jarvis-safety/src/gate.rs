@@ -73,6 +73,8 @@ pub struct SafetyGate {
     rate: RateGuard,
     run_dialog: RunDialogWatch,
     screen_secrets: Vec<String>,
+    /// MCP tools that run without a confirmation (`server.tool`, `server.*`).
+    mcp_allow: Vec<String>,
 }
 
 impl std::fmt::Debug for SafetyGate {
@@ -104,7 +106,16 @@ impl SafetyGate {
             rate: RateGuard::default(),
             run_dialog: RunDialogWatch::default(),
             screen_secrets: Vec::new(),
+            mcp_allow: Vec::new(),
         }
+    }
+
+    /// MCP tools (`server.tool` or `server.*`) that need no confirmation; every other MCP
+    /// call asks first (T5.7). Tool annotations from servers are never trusted for this.
+    #[must_use]
+    pub fn with_mcp_allow(mut self, allow: Vec<String>) -> Self {
+        self.mcp_allow = allow;
+        self
     }
 
     /// Uses `risk` for step 5 of the evaluation order.
@@ -279,6 +290,18 @@ impl SafetyGate {
                 risk: None,
                 stop_task: false,
             };
+        }
+        // 5a. MCP tools act outside the screen: confirm unless the user allowed the tool.
+        if let Action::Mcp { server, tool, .. } = action {
+            let name = format!("{server}.{tool}");
+            if self
+                .mcp_allow
+                .iter()
+                .any(|pattern| mcp_pattern_matches(pattern, server, tool))
+            {
+                return Verdict::allow(format!("MCP tool {name} is on the allow list"));
+            }
+            return Verdict::confirm(format!("calls the MCP tool {name}"), "mcp:confirm");
         }
         // 6. Default.
         Verdict::allow("no rule matched")
@@ -491,5 +514,18 @@ fn source_text(source: &ActionSource) -> String {
         ActionSource::Planner { model } => format!("planner:{model}"),
         ActionSource::Mcp { client } => format!("mcp:{client}"),
         ActionSource::User => "user".to_owned(),
+    }
+}
+
+/// `server.tool`, `server.*` or `*`.
+fn mcp_pattern_matches(pattern: &str, server: &str, tool: &str) -> bool {
+    let pattern = pattern.trim();
+    if pattern == "*" {
+        return true;
+    }
+    match pattern.split_once('.') {
+        Some((s, "*")) => s == server,
+        Some((s, t)) => s == server && t == tool,
+        None => false,
     }
 }

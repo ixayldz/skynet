@@ -42,6 +42,7 @@ pub enum Action {
 
     // ---- system ----
     Open  { target: String },                        // app name, path, folder, URL
+    Mcp   { server: String, tool: String, args: String },  // MCP tool call (T5.7); args = JSON object text
     Wait  { cond: WaitCond, timeout_ms: u32 },       // max 30_000
 
     // ---- perception / dialog ----
@@ -105,6 +106,7 @@ action    = "invoke" ws el
           | "keys" ws chord
           | "hold" ws key | "release" ws key
           | "hold" ws "mouse" [ ws button ] | "release" ws "mouse" [ ws button ]
+          | "mcp" ws name "." name [ ws json_object ]      (* MCP tool call, T5.7; raw JSON, not tokenized *)
           | "open" ws string
           | "wait" ws ( "settle" | "ms" | "gone" ws el | "exists" ws string | "title" ws string ) [ ws int ]
           | "look" [ ws int ws int ws int ws int ]
@@ -145,6 +147,12 @@ done "Saved the note as not.txt"
   observation; **the stream continues** (one bad line does not kill the turn), but after 3 parse errors in one turn
   the turn is stopped.
 - Round-trip property: `parse(serialize(a)) == a` for every action (property test with `proptest`).
+- `mcp <server>.<tool> [<json object>]` (T5.7, FR-64) calls a tool of a configured MCP server instead of the GUI.
+  It is parsed before tokenizing: the rest of the line is kept as raw JSON text (only `{…}` is checked; `#` inside it
+  is not a comment), names use `[A-Za-z0-9_-]` (tools also `.` and `/`), no arguments means `{}`. The planner only
+  sees this line when servers are connected (the tool catalog is appended to the system prompt). It is an acting
+  op: Guide denies it, Dry-run simulates it without calling the server, and the gate confirms it unless the tool is in
+  the server's `allow` list (`docs/06-SAFETY.md` §1). The result comes back as a note marked as data.
 
 ## 4. JSON tool schema (for models with tool calling)
 

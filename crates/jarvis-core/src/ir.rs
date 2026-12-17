@@ -532,6 +532,15 @@ pub enum Action {
         /// What to open.
         target: String,
     },
+    /// Call a tool of a configured MCP server instead of using the GUI (FR-64).
+    Mcp {
+        /// Server name from `[mcp.servers.<name>]`.
+        server: String,
+        /// Tool name.
+        tool: String,
+        /// Arguments as JSON object text (`{}` when none).
+        args: String,
+    },
     /// Wait for a condition, at most `timeout_ms` (max 30 000).
     Wait {
         /// Condition to wait for.
@@ -623,6 +632,7 @@ impl Action {
             Self::HoldMouse { .. } => "hold_mouse",
             Self::ReleaseMouse { .. } => "release_mouse",
             Self::Open { .. } => "open",
+            Self::Mcp { .. } => "mcp",
             Self::Wait { .. } => "wait",
             Self::Look { .. } => "look",
             Self::Say { .. } => "say",

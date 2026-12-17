@@ -86,6 +86,11 @@ pub fn serialize_line(action: &Action) -> String {
             out.push_str("open ");
             push_string(&mut out, target);
         }
+        Action::Mcp { server, tool, args } => {
+            // Arguments are one JSON object on one line.
+            let args = args.replace(['\n', '\r'], " ");
+            let _ = write!(out, "mcp {server}.{tool} {}", args.trim());
+        }
         Action::Wait { cond, timeout_ms } => serialize_wait(&mut out, cond, *timeout_ms),
         Action::Look { region } => match region {
             Some(rect) => {
