@@ -11,6 +11,7 @@ use jarvis_core::config::Language;
 use jarvis_ir::serialize_line;
 use jarvis_safety::GatedAction;
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 use crate::terminal::Terminal;
 
@@ -130,38 +131,77 @@ impl HubConfirmer {
     }
 }
 
+/// Asks a yes/no question through every channel the person has: the open pill/voice
+/// (`ConfirmHub`), the terminal, and a spoken yes/no while `voice_answers` is on.
+///
+/// The first answer wins; `timeout` `None` waits forever; a cancelled `cancel` or the
+/// timeout cancels (the safe default is `false`). When the speaker is on, the shared
+/// spoken question is played and stopped when the answer arrives.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn ask_with_hub(
+    hub: &ConfirmHub,
+    terminal: &Terminal,
+    speaker: Option<&Arc<dyn Speaker>>,
+    language: Language,
+    voice_answers: bool,
+    timeout: Option<Duration>,
+    cancel: Option<&CancellationToken>,
+    prompt: &str,
+) -> bool {
+    let answer = hub.open();
+    if let Some(speaker) = speaker {
+        speaker.speak(spoken_question(language, voice_answers));
+    }
+    let deadline = async {
+        match timeout {
+            Some(timeout) => tokio::time::sleep(timeout).await,
+            None => std::future::pending::<()>().await,
+        }
+    };
+    let stopped = async {
+        match cancel {
+            Some(cancel) => cancel.cancelled().await,
+            None => std::future::pending::<()>().await,
+        }
+    };
+    let approved = tokio::select! {
+        biased;
+        () = stopped => false,
+        from_hub = answer => from_hub.unwrap_or(false),
+        typed = terminal.confirm(prompt, None) => typed,
+        () = deadline => {
+            eprintln!("no answer in time; cancelled");
+            false
+        }
+    };
+    hub.close();
+    if let Some(speaker) = speaker {
+        speaker.stop();
+    }
+    approved
+}
+
 #[async_trait]
 impl Confirmer for HubConfirmer {
     async fn confirm(&self, gated: &GatedAction) -> bool {
         let line = serialize_line(gated.action());
-        let answer = self.hub.open();
-        if let Some(speaker) = &self.speaker {
-            speaker.speak(spoken_question(self.language, self.voice_answers));
-        }
         let how = if self.voice_answers {
             "y/N, the pill, or hold the talk key and say yes/no"
         } else {
             "y/N or the pill"
         };
         let prompt = format!("confirm `{line}`: {} ({how})", gated.verdict().reason);
-        let deadline = async {
-            match self.timeout {
-                Some(timeout) => tokio::time::sleep(timeout).await,
-                None => std::future::pending::<()>().await,
-            }
-        };
-        let approved = tokio::select! {
-            from_hub = answer => from_hub.unwrap_or(false),
-            typed = self.terminal.confirm(&prompt, None) => typed,
-            () = deadline => {
-                eprintln!("no answer in time; cancelled");
-                false
-            }
-        };
-        self.hub.close();
-        if let Some(speaker) = &self.speaker {
-            speaker.stop();
-        }
+        let approved = ask_with_hub(
+            &self.hub,
+            &self.terminal,
+            self.speaker.as_ref(),
+            self.language,
+            self.voice_answers,
+            self.timeout,
+            None,
+            &prompt,
+        )
+        .await;
         if !approved {
             eprintln!("skipped `{line}`");
         }
@@ -204,5 +244,70 @@ mod tests {
         assert_eq!(rx.await, Ok(false));
         assert!(!hub.is_waiting());
         assert!(!hub.answer(true), "answered once");
+    }
+
+    #[tokio::test]
+    async fn ask_with_hub_takes_the_hub_answer_and_times_out_safely() {
+        let hub = ConfirmHub::new();
+        let terminal = Terminal::detached();
+        let answering = ask_with_hub(
+            &hub,
+            &terminal,
+            None,
+            Language::En,
+            false,
+            Some(Duration::from_secs(5)),
+            None,
+            "run?",
+        );
+        let answer = async {
+            // The hub is opened before the terminal's first await.
+            loop {
+                if hub.is_waiting() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            hub.answer(true)
+        };
+        let (approved, delivered) = tokio::join!(answering, answer);
+        assert!(delivered);
+        assert!(approved);
+        assert!(!hub.is_waiting());
+
+        let timed_out = ask_with_hub(
+            &hub,
+            &terminal,
+            None,
+            Language::En,
+            false,
+            Some(Duration::from_millis(20)),
+            None,
+            "run?",
+        )
+        .await;
+        assert!(!timed_out);
+        assert!(!hub.is_waiting());
+    }
+
+    #[tokio::test]
+    async fn ask_with_hub_stops_when_cancelled() {
+        let hub = ConfirmHub::new();
+        let terminal = Terminal::detached();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let approved = ask_with_hub(
+            &hub,
+            &terminal,
+            None,
+            Language::En,
+            false,
+            None,
+            Some(&cancel),
+            "run?",
+        )
+        .await;
+        assert!(!approved);
+        assert!(!hub.is_waiting());
     }
 }

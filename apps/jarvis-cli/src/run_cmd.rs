@@ -11,12 +11,12 @@ use jarvis_brain::{
     Decider, DeciderRisk, HeuristicDecider, ModelDecider, Reflex, ReflexGrammar, TaskOutcome,
 };
 use jarvis_core::config::Config;
-use jarvis_core::ir::Point;
+use jarvis_core::ir::{Point, Rect};
 use jarvis_core::mode::Mode;
 use jarvis_core::model::ModelAdapter;
 use jarvis_core::paths::Paths;
 use jarvis_core::secrets::{KeyringStore, SecretStore};
-use jarvis_core::traits::Overlay;
+use jarvis_core::traits::{Overlay, OverlayCmd};
 use jarvis_guard::Guard;
 use jarvis_models::{Catalog, ProviderString, Registry, create_adapter, key_env_for};
 use jarvis_runtime::{
@@ -396,7 +396,8 @@ impl TaskContext {
     }
 
     /// The saved recipe for `task`, if one matches and the user agrees (asked until it has
-    /// run successfully [`jarvis_brain::TRUSTED_AFTER`] times).
+    /// run successfully [`jarvis_brain::TRUSTED_AFTER`] times) through the pill, the
+    /// terminal and, in `listen`, a spoken yes/no.
     async fn pick_recipe(
         &self,
         task: &str,
@@ -405,18 +406,42 @@ impl TaskContext {
         let recipes = crate::recipes_cmd::load_all(&self.paths.recipes_dir());
         let (recipe, params) = match_recipe(&recipes, task, self.adapter.as_ref(), cancel).await?;
         if recipe.success_count < jarvis_brain::TRUSTED_AFTER {
-            let question = format!(
-                "Run the saved routine `{}` (no model call)? [y/N]",
-                recipe
-                    .utterance_examples
-                    .first()
-                    .map_or(recipe.id.as_str(), String::as_str)
-            );
-            if !self
-                .terminal
-                .confirm(&question, Some(Duration::from_secs(15)))
-                .await
-            {
+            let example = recipe
+                .utterance_examples
+                .first()
+                .map_or(recipe.id.as_str(), String::as_str);
+            let question = format!("Run the saved routine `{example}` (no model call)?");
+            let how = if self.voice_answers {
+                "y/N, the pill, or hold the talk key and say yes/no"
+            } else {
+                "y/N or the pill"
+            };
+            let timeout = Duration::from_secs(15);
+            let overlay = self.overlay();
+            let pointer = crate::desktop::cursor_pos().unwrap_or(Point::new(0, 0));
+            let rect = Rect::new(pointer.x, pointer.y, 1, 1);
+            overlay.show(OverlayCmd::Confirm {
+                rect,
+                text: "Run saved routine".to_owned(),
+                seconds: u32::try_from(timeout.as_secs()).unwrap_or(u32::MAX),
+            });
+            let approved = crate::confirm::ask_with_hub(
+                &self.confirm,
+                &self.terminal,
+                self.speaker.as_ref(),
+                self.config.language,
+                self.voice_answers,
+                Some(timeout),
+                Some(cancel),
+                &format!("{question} ({how})"),
+            )
+            .await;
+            overlay.show(OverlayCmd::Confirm {
+                rect,
+                text: String::new(),
+                seconds: 0,
+            });
+            if !approved {
                 return None;
             }
         }
