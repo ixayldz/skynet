@@ -161,6 +161,113 @@ async fn errors_are_plain_and_never_contain_the_key() {
 }
 
 #[tokio::test]
+async fn streamed_events_yield_partials_and_the_final_transcript() {
+    let server = MockServer::start().await;
+    let sse = concat!(
+        ": keep-alive\r\n\r\n",
+        "data: {\"type\":\"transcript.text.delta\",\"delta\":\"Arama \"}\r\n\r\n",
+        "data: {\"type\":\"transcript.text.segment\",\"segment\":\"ignored\"}\r\n\r\n",
+        "data: {\"type\":\"transcript.text.delta\",\"delta\":\"kutusuna kedi yaz\"}\r\n\r\n",
+        "data: {\"type\":\"transcript.text.done\",\"text\":\" Arama kutusuna kedi yaz \",\"languages\":[{\"code\":\"tr\"}]}\r\n\r\n",
+    );
+    Mock::given(method("POST"))
+        .and(path("/audio/transcriptions"))
+        .and(FormField("stream", "true"))
+        .and(FormField("language", "tr"))
+        .and(WavFile)
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(sse, "text/event-stream; charset=utf-8"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let stt = OpenAiCompatibleStt::new(&server.uri(), "gpt-4o-mini-transcribe", None).unwrap();
+    let mut session = stt.start(LangHint::Tr).await.unwrap();
+    session.audio_tx.send(vec![0.1; 16_000]).await.unwrap();
+    drop(session.audio_tx);
+    let mut events = Vec::new();
+    while let Some(event) = session.events.recv().await {
+        events.push(event);
+    }
+    assert_eq!(
+        events,
+        vec![
+            SttEvent::Partial("Arama ".to_owned()),
+            SttEvent::Partial("kutusuna kedi yaz".to_owned()),
+            SttEvent::Final {
+                text: "Arama kutusuna kedi yaz".to_owned(),
+                lang: "tr".to_owned(),
+                confidence: 1.0,
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn servers_without_streaming_fall_back_to_a_plain_request() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/audio/transcriptions"))
+        .and(FormField("stream", "true"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+            "error": {"message": "Streaming is only supported for gpt-4o-transcribe models"}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/audio/transcriptions"))
+        .and(NoFormField("stream"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "text": "hello world",
+            "language": "english"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let stt = OpenAiCompatibleStt::new(&server.uri(), "local-whisper", None).unwrap();
+    let mut session = stt.start(LangHint::Auto).await.unwrap();
+    session.audio_tx.send(vec![0.1; 16_000]).await.unwrap();
+    drop(session.audio_tx);
+    let first = session.events.recv().await.unwrap();
+    assert_eq!(
+        first,
+        SttEvent::Final {
+            text: "hello world".to_owned(),
+            lang: "en".to_owned(),
+            confidence: 1.0,
+        }
+    );
+    assert!(session.events.recv().await.is_none());
+}
+
+#[tokio::test]
+async fn a_truncated_stream_is_an_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/audio/transcriptions"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            "data: {\"type\":\"transcript.text.delta\",\"delta\":\"hello\"}\n\n",
+            "text/event-stream",
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let stt = OpenAiCompatibleStt::new(&server.uri(), "gpt-4o-transcribe", None).unwrap();
+    let mut session = stt.start(LangHint::En).await.unwrap();
+    session.audio_tx.send(vec![0.1; 16_000]).await.unwrap();
+    drop(session.audio_tx);
+    assert_eq!(
+        session.events.recv().await.unwrap(),
+        SttEvent::Partial("hello".to_owned())
+    );
+    assert_eq!(
+        session.events.recv().await.unwrap(),
+        SttEvent::Error("speech service stream ended without a transcript".to_owned())
+    );
+}
+
+#[tokio::test]
 async fn unreachable_server_is_reported() {
     // Port 9 (discard) on localhost is not listening.
     let stt = OpenAiCompatibleStt::new("http://127.0.0.1:9", "whisper-1", None).unwrap();

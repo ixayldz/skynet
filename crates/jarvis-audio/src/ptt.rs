@@ -39,6 +39,8 @@ pub enum VoiceEvent {
         /// Seconds of speech sent.
         seconds: f32,
     },
+    /// Text so far from a streaming STT adapter (cumulative, not final).
+    Partial(String),
     /// The final transcript.
     Transcript {
         /// Recognized text.
@@ -206,7 +208,10 @@ impl PushToTalk {
         drop(session.audio_tx);
         while let Some(event) = session.events.recv().await {
             match event {
-                SttEvent::Partial(_) => {}
+                SttEvent::Partial(text) => {
+                    // Best-effort, like STT partials: never block the final transcript.
+                    let _ = events.try_send(VoiceEvent::Partial(text));
+                }
                 SttEvent::Final { text, lang, .. } => {
                     if text.trim().is_empty() {
                         return VoiceEvent::NoSpeech;

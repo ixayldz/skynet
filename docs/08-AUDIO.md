@@ -26,8 +26,12 @@ pub enum SttEvent { Partial(String), Final { text: String, lang: String, confide
 pub enum LangHint { Auto, Tr, En }
 ```
 Implementations (in order):
-1. `OpenAiCompatibleStt` — `POST {base}/audio/transcriptions` with a WAV of the utterance (final only). Works with
-   OpenAI and local servers that implement the endpoint (e.g. faster-whisper servers). Partial: none.
+1. `OpenAiCompatibleStt` — `POST {base}/audio/transcriptions` with a WAV of the utterance. Works with
+   OpenAI and local servers that implement the endpoint (e.g. faster-whisper servers). Sends `stream=true`
+   for streaming-capable models (`gpt-transcribe`, `gpt-4o-transcribe`, `gpt-4o-mini-transcribe`): SSE
+   `transcript.text.delta` events become `SttEvent::Partial` and `transcript.text.done` the `Final`
+   transcript. `whisper-1`, plain JSON replies and servers that reject streaming (400/422/501) fall back
+   to the final-only JSON response; partials are best-effort and never block the final result.
 2. `WhisperLocalStt` (P1) — `whisper-rs` (whisper.cpp), model file chosen in settings (`base`/`small`/`large-v3-turbo`
    class); partials by re-decoding the growing buffer every 500 ms on GPU builds.
 3. `StreamingCloudStt` (P2) — realtime transcription over WebSocket (provider-specific).

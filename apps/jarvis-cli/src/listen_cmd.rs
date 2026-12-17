@@ -247,6 +247,9 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                     overlay.show(OverlayCmd::MicIndicator { on: false });
                     eprintln!("transcribing {seconds:.1} s…");
                 }
+                VoiceEvent::Partial(text) => {
+                    eprintln!("… {text}");
+                }
                 VoiceEvent::Failed(message) => {
                     overlay.show(OverlayCmd::Toast {
                         text: message.clone(),

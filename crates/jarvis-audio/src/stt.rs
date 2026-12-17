@@ -1,5 +1,6 @@
 //! Speech to text (`docs/08-AUDIO.md` §3): the [`Stt`] trait and the OpenAI-compatible
-//! adapter (`POST {base}/audio/transcriptions` with a WAV of the utterance, final only).
+//! adapter (`POST {base}/audio/transcriptions` with a WAV of the utterance; streaming
+//! partials via `stream=true` when the service supports them).
 
 use std::time::Duration;
 
@@ -154,15 +155,12 @@ impl OpenAiCompatibleStt {
         })
     }
 
-    /// Transcribes one finished utterance.
-    ///
-    /// # Errors
-    /// Returns a plain-language message (never containing the key).
-    pub async fn transcribe(&self, samples: &[f32], lang: LangHint) -> Result<SttEvent, String> {
-        if samples.is_empty() {
-            return Err("no audio was recorded".to_owned());
-        }
-        let wav = encode_wav(samples, SAMPLE_RATE);
+    fn form(
+        &self,
+        wav: Vec<u8>,
+        lang: LangHint,
+        stream: bool,
+    ) -> Result<reqwest::multipart::Form, String> {
         let file = reqwest::multipart::Part::bytes(wav)
             .file_name("utterance.wav")
             .mime_str("audio/wav")
@@ -174,6 +172,13 @@ impl OpenAiCompatibleStt {
         if let Some(code) = lang.code() {
             form = form.text("language", code);
         }
+        if stream {
+            form = form.text("stream", "true");
+        }
+        Ok(form)
+    }
+
+    fn post(&self, form: reqwest::multipart::Form) -> reqwest::RequestBuilder {
         let mut request = self
             .client
             .post(format!("{}/audio/transcriptions", self.base_url))
@@ -181,41 +186,247 @@ impl OpenAiCompatibleStt {
         if let Some(key) = &self.key {
             request = request.bearer_auth(key);
         }
-        let response = request.send().await.map_err(|e| {
-            if e.is_timeout() {
-                "speech recognition timed out".to_owned()
-            } else {
-                format!("cannot reach the speech service: {}", without_url(&e))
-            }
-        })?;
+        request
+    }
+
+    /// Transcribes one finished utterance without streaming (`whisper-1` and servers
+    /// without `stream=true` support); returns the final transcript.
+    ///
+    /// # Errors
+    /// Returns a plain-language message (never containing the key).
+    pub async fn transcribe(&self, samples: &[f32], lang: LangHint) -> Result<SttEvent, String> {
+        if samples.is_empty() {
+            return Err("no audio was recorded".to_owned());
+        }
+        let wav = encode_wav(samples, SAMPLE_RATE);
+        let form = self.form(wav, lang, false)?;
+        let response = self
+            .post(form)
+            .send()
+            .await
+            .map_err(|e| request_failed(&e))?;
         let status = response.status();
         if !status.is_success() {
-            let hint = match status.as_u16() {
-                401 | 403 => " (check the API key)",
-                404 => " (does this server implement /audio/transcriptions?)",
-                413 => " (the recording is too long)",
-                429 => " (rate limited; try again shortly)",
-                _ => "",
-            };
-            return Err(format!("speech service answered {status}{hint}"));
+            return Err(reply_error(status));
         }
-        let body: TranscriptionJson = response
-            .json()
+        parse_json_reply(response, lang).await
+    }
+
+    /// Whether `stream=true` can return SSE transcription events for this model.
+    /// `whisper-1` is final-only on `OpenAI`.
+    fn supports_streaming(&self) -> bool {
+        !self.model.eq_ignore_ascii_case("whisper-1")
+    }
+
+    /// Transcribes with `stream=true`, forwarding `SttEvent::Partial` on `partials` and
+    /// returning the final transcript. Plain JSON replies and servers that reject
+    /// streaming (400/422/501) fall back to [`Self::transcribe`].
+    async fn transcribe_streaming(
+        &self,
+        samples: &[f32],
+        lang: LangHint,
+        partials: &mpsc::Sender<SttEvent>,
+    ) -> Result<SttEvent, String> {
+        if samples.is_empty() {
+            return Err("no audio was recorded".to_owned());
+        }
+        let wav = encode_wav(samples, SAMPLE_RATE);
+        let form = self.form(wav, lang, true)?;
+        let response = self
+            .post(form)
+            .send()
             .await
-            .map_err(|e| format!("unexpected speech service reply: {}", without_url(&e)))?;
-        let detected = body
-            .languages
-            .first()
-            .map(|l| l.code.clone())
-            .or_else(|| body.language.as_deref().map(language_code));
-        let lang = detected
-            .or_else(|| lang.code().map(str::to_owned))
-            .unwrap_or_else(|| "auto".to_owned());
-        Ok(SttEvent::Final {
-            text: body.text.trim().to_owned(),
-            lang,
-            confidence: 1.0,
-        })
+            .map_err(|e| request_failed(&e))?;
+        let status = response.status();
+        if matches!(status.as_u16(), 400 | 422 | 501) {
+            return self.transcribe(samples, lang).await;
+        }
+        if !status.is_success() {
+            return Err(reply_error(status));
+        }
+        let is_sse = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));
+        if !is_sse {
+            // Servers that ignore `stream=true` (or are older) answer with JSON.
+            return parse_json_reply(response, lang).await;
+        }
+        let mut response = response;
+        let mut decoder = SseDecoder::default();
+        loop {
+            let chunk = response
+                .chunk()
+                .await
+                .map_err(|e| format!("speech service stream failed: {}", without_url(&e)))?;
+            let Some(chunk) = chunk else { break };
+            for data in decoder.push(&chunk) {
+                if let Some(event) = on_stream_data(&data, lang, partials)? {
+                    return Ok(event);
+                }
+            }
+        }
+        if let Some(data) = decoder.finish() {
+            if let Some(event) = on_stream_data(&data, lang, partials)? {
+                return Ok(event);
+            }
+        }
+        Err("speech service stream ended without a transcript".to_owned())
+    }
+}
+
+async fn parse_json_reply(response: reqwest::Response, lang: LangHint) -> Result<SttEvent, String> {
+    let body: TranscriptionJson = response
+        .json()
+        .await
+        .map_err(|e| format!("unexpected speech service reply: {}", without_url(&e)))?;
+    let detected = body
+        .languages
+        .first()
+        .map(|l| l.code.clone())
+        .or_else(|| body.language.as_deref().map(language_code));
+    Ok(final_event(&body.text, detected, lang))
+}
+
+fn final_event(text: &str, detected: Option<String>, lang: LangHint) -> SttEvent {
+    let lang = detected
+        .or_else(|| lang.code().map(str::to_owned))
+        .unwrap_or_else(|| "auto".to_owned());
+    SttEvent::Final {
+        text: text.trim().to_owned(),
+        lang,
+        confidence: 1.0,
+    }
+}
+
+fn request_failed(err: &reqwest::Error) -> String {
+    if err.is_timeout() {
+        "speech recognition timed out".to_owned()
+    } else {
+        format!("cannot reach the speech service: {}", without_url(err))
+    }
+}
+
+fn reply_error(status: reqwest::StatusCode) -> String {
+    let hint = match status.as_u16() {
+        401 | 403 => " (check the API key)",
+        404 => " (does this server implement /audio/transcriptions?)",
+        413 => " (the recording is too long)",
+        429 => " (rate limited; try again shortly)",
+        _ => "",
+    };
+    format!("speech service answered {status}{hint}")
+}
+
+/// One `data:` payload of the transcription event stream (`OpenAI` Audio streaming).
+#[derive(Deserialize)]
+#[serde(tag = "type")]
+enum StreamEvent {
+    #[serde(rename = "transcript.text.delta")]
+    Delta { delta: String },
+    #[serde(rename = "transcript.text.done")]
+    Done {
+        text: String,
+        #[serde(default)]
+        languages: Vec<DetectedLanguage>,
+        #[serde(default)]
+        language: Option<String>,
+    },
+    #[serde(rename = "error")]
+    Error,
+    #[serde(other)]
+    Other,
+}
+
+/// Handles one SSE data payload; returns the final event when the stream is done.
+fn on_stream_data(
+    data: &str,
+    lang: LangHint,
+    partials: &mpsc::Sender<SttEvent>,
+) -> Result<Option<SttEvent>, String> {
+    if data.trim().is_empty() || data.trim() == "[DONE]" {
+        return Ok(None);
+    }
+    let event: StreamEvent = serde_json::from_str(data)
+        .map_err(|e| format!("unexpected speech service stream event: {e}"))?;
+    match event {
+        StreamEvent::Delta { delta } => {
+            // Partials are best-effort; never block the final transcript on a slow reader.
+            let _ = partials.try_send(SttEvent::Partial(delta));
+            Ok(None)
+        }
+        StreamEvent::Done {
+            text,
+            languages,
+            language,
+        } => {
+            let detected = languages
+                .first()
+                .map(|l| l.code.clone())
+                .or_else(|| language.as_deref().map(language_code));
+            Ok(Some(final_event(&text, detected, lang)))
+        }
+        StreamEvent::Error => Err("speech service streamed an error".to_owned()),
+        StreamEvent::Other => Ok(None),
+    }
+}
+
+/// Minimal Server-Sent Events decoder: bytes in, `data` payloads out.
+///
+/// Handles chunk boundaries anywhere (including inside `\r\n` and multibyte UTF-8),
+/// multi-line `data:` fields, `:` comment keep-alives and other fields (ignored).
+#[derive(Debug, Default)]
+struct SseDecoder {
+    buffer: Vec<u8>,
+    data: Vec<String>,
+}
+
+impl SseDecoder {
+    fn push(&mut self, bytes: &[u8]) -> Vec<String> {
+        self.buffer.extend_from_slice(bytes);
+        let mut events = Vec::new();
+        let mut start = 0;
+        while let Some(offset) = self.buffer[start..].iter().position(|&b| b == b'\n') {
+            let end = start + offset;
+            let mut line = &self.buffer[start..end];
+            if line.last() == Some(&b'\r') {
+                line = &line[..line.len() - 1];
+            }
+            let line = String::from_utf8_lossy(line).into_owned();
+            start = end + 1;
+            if line.is_empty() {
+                if !self.data.is_empty() {
+                    events.push(self.data.join("\n"));
+                    self.data.clear();
+                }
+            } else if let Some(value) = line.strip_prefix("data:") {
+                self.data
+                    .push(value.strip_prefix(' ').unwrap_or(value).to_owned());
+            }
+        }
+        self.buffer.drain(..start);
+        events
+    }
+
+    fn finish(&mut self) -> Option<String> {
+        if !self.buffer.is_empty() {
+            let rest = std::mem::take(&mut self.buffer);
+            let line = String::from_utf8_lossy(&rest)
+                .trim_end_matches('\r')
+                .to_owned();
+            if let Some(value) = line.strip_prefix("data:") {
+                self.data
+                    .push(value.strip_prefix(' ').unwrap_or(value).to_owned());
+            }
+        }
+        if self.data.is_empty() {
+            None
+        } else {
+            let event = self.data.join("\n");
+            self.data.clear();
+            Some(event)
+        }
     }
 }
 
@@ -241,7 +452,7 @@ fn without_url(err: &reqwest::Error) -> String {
 impl Stt for OpenAiCompatibleStt {
     async fn start(&self, lang: LangHint) -> Result<SttSession, SttError> {
         let (audio_tx, mut audio_rx) = mpsc::channel::<Vec<f32>>(64);
-        let (events_tx, events) = mpsc::channel(4);
+        let (events_tx, events) = mpsc::channel(16);
         let adapter = self.clone();
         tokio::spawn(async move {
             let cap = SAMPLE_RATE as usize * MAX_UTTERANCE_SECONDS;
@@ -250,7 +461,14 @@ impl Stt for OpenAiCompatibleStt {
                 let room = cap.saturating_sub(samples.len());
                 samples.extend_from_slice(&chunk[..chunk.len().min(room)]);
             }
-            let event = match adapter.transcribe(&samples, lang).await {
+            let result = if adapter.supports_streaming() {
+                adapter
+                    .transcribe_streaming(&samples, lang, &events_tx)
+                    .await
+            } else {
+                adapter.transcribe(&samples, lang).await
+            };
+            let event = match result {
                 Ok(event) => event,
                 Err(message) => SttEvent::Error(message),
             };
@@ -273,6 +491,21 @@ mod tests {
         assert_eq!(LangHint::Tr.code(), Some("tr"));
         assert_eq!(LangHint::Auto.code(), None);
         assert_eq!(language_code("Turkish"), "tr");
+    }
+
+    #[test]
+    fn sse_decoder_handles_split_chunks_and_finish() {
+        let stream = ": ping\r\n\r\ndata: {\"a\":\"ğ\"}\r\n\r\ndata: tail";
+        let bytes = stream.as_bytes();
+        for split in 0..=bytes.len() {
+            let mut decoder = SseDecoder::default();
+            let mut events = decoder.push(&bytes[..split]);
+            events.extend(decoder.push(&bytes[split..]));
+            if let Some(last) = decoder.finish() {
+                events.push(last);
+            }
+            assert_eq!(events, vec!["{\"a\":\"ğ\"}", "tail"], "split {split}");
+        }
     }
 
     #[test]

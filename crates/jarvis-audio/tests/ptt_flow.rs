@@ -43,9 +43,9 @@ impl AudioSource for FakeSource {
     }
 }
 
-/// Records how much audio it got and the language hint; answers with `reply`.
+/// Records how much audio it got and the language hint; answers with `replies`.
 struct FakeStt {
-    reply: SttEvent,
+    replies: Vec<SttEvent>,
     got: Received,
 }
 
@@ -53,8 +53,8 @@ struct FakeStt {
 impl Stt for FakeStt {
     async fn start(&self, lang: LangHint) -> Result<SttSession, SttError> {
         let (audio_tx, mut audio_rx) = mpsc::channel::<Vec<f32>>(8);
-        let (events_tx, events) = mpsc::channel(2);
-        let reply = self.reply.clone();
+        let (events_tx, events) = mpsc::channel(8);
+        let replies = self.replies.clone();
         let got = Arc::clone(&self.got);
         tokio::spawn(async move {
             let mut total = 0;
@@ -62,7 +62,11 @@ impl Stt for FakeStt {
                 total += chunk.len();
             }
             got.lock().unwrap().push((total, lang));
-            let _ = events_tx.send(reply).await;
+            for reply in replies {
+                if events_tx.send(reply).await.is_err() {
+                    break;
+                }
+            }
         });
         Ok(SttSession { audio_tx, events })
     }
@@ -78,6 +82,14 @@ fn speech_with_silence() -> (Vec<f32>, usize) {
 }
 
 fn flow(samples: Vec<f32>, reply: SttEvent, fail: bool) -> (PushToTalk, Arc<FakeSource>, Received) {
+    flow_replies(samples, vec![reply], fail)
+}
+
+fn flow_replies(
+    samples: Vec<f32>,
+    replies: Vec<SttEvent>,
+    fail: bool,
+) -> (PushToTalk, Arc<FakeSource>, Received) {
     let source = Arc::new(FakeSource {
         samples,
         opened: Mutex::new(0),
@@ -85,7 +97,7 @@ fn flow(samples: Vec<f32>, reply: SttEvent, fail: bool) -> (PushToTalk, Arc<Fake
     });
     let got = Arc::new(Mutex::new(Vec::new()));
     let stt = Arc::new(FakeStt {
-        reply,
+        replies,
         got: Arc::clone(&got),
     });
     let ptt = PushToTalk::new(
@@ -145,6 +157,37 @@ async fn a_hold_records_trims_and_transcribes() {
     assert!(
         sent + 16_000 >= speech_len,
         "speech kept ({sent}, speech {speech_len})"
+    );
+}
+
+#[tokio::test]
+async fn streamed_partials_are_forwarded_before_the_transcript() {
+    let (audio, _) = speech_with_silence();
+    let replies = vec![
+        SttEvent::Partial("arama".to_owned()),
+        SttEvent::Partial("arama kutusuna kedi".to_owned()),
+        SttEvent::Final {
+            text: "arama kutusuna kedi yaz".to_owned(),
+            lang: "tr".to_owned(),
+            confidence: 1.0,
+        },
+    ];
+    let (ptt, _, _) = flow_replies(audio, replies, false);
+    let events = hold(ptt, Duration::from_millis(300)).await;
+    assert_eq!(events.len(), 5, "{events:?}");
+    assert_eq!(events[0], VoiceEvent::Listening);
+    assert!(matches!(events[1], VoiceEvent::Transcribing { .. }));
+    assert_eq!(events[2], VoiceEvent::Partial("arama".to_owned()));
+    assert_eq!(
+        events[3],
+        VoiceEvent::Partial("arama kutusuna kedi".to_owned())
+    );
+    assert_eq!(
+        events[4],
+        VoiceEvent::Transcript {
+            text: "arama kutusuna kedi yaz".to_owned(),
+            lang: "tr".to_owned()
+        }
     );
 }
 
