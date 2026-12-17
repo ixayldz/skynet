@@ -118,6 +118,12 @@ impl Gemini {
             }]}]);
             body["toolConfig"] = json!({ "functionCallingConfig": { "mode": "AUTO" } });
         }
+        if req.tools == ToolMode::NativeComputerUse {
+            // FR-33: Gemini's own computer-use actions, translated to IR lines.
+            body["tools"] = json!([{ "computerUse": {
+                "environment": crate::computer_use::GEMINI_ENVIRONMENT
+            } }]);
+        }
         body
     }
 
@@ -169,6 +175,10 @@ pub struct GeminiParser {
     blocked: Option<String>,
     calls: u32,
     done: bool,
+    /// Size of the screenshot sent with a native computer-use request (FR-33): Gemini's
+    /// computer-use coordinates are normalized to 0–999 and scaled to it.
+    computer_frame: Option<(u32, u32)>,
+    computer_use: bool,
 }
 
 impl GeminiParser {
@@ -179,6 +189,14 @@ impl GeminiParser {
             splitter: LineSplitter::new(),
             ..Self::default()
         }
+    }
+
+    /// Translates Gemini computer-use calls to IR lines, scaled to `frame` (width, height).
+    #[must_use]
+    pub fn with_computer_use(mut self, frame: Option<(u32, u32)>) -> Self {
+        self.computer_use = true;
+        self.computer_frame = frame;
+        self
     }
 
     /// Feeds one SSE `data` payload (one response chunk).
@@ -264,6 +282,19 @@ impl GeminiParser {
         self.calls += 1;
         let name = call["name"].as_str().unwrap_or_default().to_owned();
         let args = call.get("args").cloned().unwrap_or_else(|| json!({}));
+        if self.computer_use && name != "act" {
+            let lines = match self.computer_frame {
+                Some(frame) => crate::computer_use::translate_gemini_lines(&name, &args, frame),
+                None if matches!(name.as_str(), "take_screenshot" | "wait" | "wait_5_seconds") => {
+                    crate::computer_use::translate_gemini_lines(&name, &args, (1, 1))
+                }
+                None => vec![format!(
+                    "computer.{name} (no screenshot was sent; use look first)"
+                )],
+            };
+            out.extend(lines.into_iter().map(StreamEvent::ActLine));
+            return;
+        }
         if name == "act" {
             match &args["lines"] {
                 Value::Array(lines) => {
@@ -350,14 +381,30 @@ impl ModelAdapter for Gemini {
         let body = self.build_body(&req);
         let started = Instant::now();
         let response = send_with_retry(|| self.send(&body), &cancel).await?;
+        let mut parser = GeminiParser::new();
+        if req.tools == ToolMode::NativeComputerUse {
+            parser = parser.with_computer_use(last_image_size(&req));
+        }
         Ok(turn_stream(
             response,
-            GeminiParser::new(),
+            parser,
             cancel,
             started,
             self.first_token_timeout,
         ))
     }
+}
+
+/// Width and height of the newest image in the request (the screenshot the model sees).
+fn last_image_size(req: &ChatRequest) -> Option<(u32, u32)> {
+    req.messages.iter().rev().find_map(|message| {
+        message.content.iter().rev().find_map(|block| match block {
+            Block::Image { width, height, .. } if *width > 0 && *height > 0 => {
+                Some((*width, *height))
+            }
+            _ => None,
+        })
+    })
 }
 
 #[cfg(test)]

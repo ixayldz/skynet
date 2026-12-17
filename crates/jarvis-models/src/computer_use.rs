@@ -202,6 +202,296 @@ pub fn translate_lines(member: &str, input: &Value) -> Vec<String> {
     }
 }
 
+/// `OpenAI`'s GA computer tool (`tools: [{"type": "computer"}]`, Responses API).
+pub const OPENAI_COMPUTER_TOOL: &str = "computer";
+
+/// A key list (`["CTRL", "S"]`, `["Enter"]`) as IR keys.
+fn key_list(value: &Value) -> Option<Vec<Key>> {
+    let keys: Option<Vec<Key>> = value.as_array()?.iter().map(|k| key(k.as_str()?)).collect();
+    keys.filter(|keys| !keys.is_empty())
+}
+
+fn xy(input: &Value, fx: &str, fy: &str) -> Option<Point> {
+    let x = i32::try_from(input[fx].as_i64()?).ok()?;
+    let y = i32::try_from(input[fy].as_i64()?).ok()?;
+    Some(Point::new(x, y))
+}
+
+/// Pixel scroll distance to wheel notches (about 100 px per notch, at least one).
+fn notches(pixels: i64) -> i32 {
+    if pixels == 0 {
+        return 0;
+    }
+    let n = (pixels.abs() + 50) / 100;
+    let n = i32::try_from(n.clamp(1, 50)).unwrap_or(1);
+    if pixels < 0 { -n } else { n }
+}
+
+/// Translates one action of an `OpenAI` `computer_call` (`actions[]` entry) into IR actions.
+/// Coordinates are screenshot (frame) pixels; `scroll_y` > 0 scrolls down.
+///
+/// # Errors
+/// A message for actions Jarvis cannot express (fed back as a parse error).
+pub fn translate_openai(action: &Value) -> Result<Vec<Action>, String> {
+    let kind = action["type"].as_str().unwrap_or_default();
+    let held = match action.get("keys").filter(|k| !k.is_null()) {
+        Some(keys) if kind != "keypress" => {
+            key_list(keys).ok_or_else(|| format!("unknown held keys {keys}"))?
+        }
+        _ => Vec::new(),
+    };
+    let at = || xy(action, "x", "y").ok_or_else(|| format!("`{kind}` needs x and y"));
+    let inner = match kind {
+        "screenshot" => vec![Action::Look { region: None }],
+        "click" => {
+            let button = match action["button"].as_str().unwrap_or("left") {
+                "left" => MouseButton::Left,
+                "right" => MouseButton::Right,
+                "wheel" | "middle" => MouseButton::Middle,
+                other => return Err(format!("mouse button `{other}` is not supported")),
+            };
+            vec![Action::Click {
+                at: at()?,
+                button,
+                count: 1,
+            }]
+        }
+        "double_click" => vec![Action::Click {
+            at: at()?,
+            button: MouseButton::Left,
+            count: 2,
+        }],
+        "move" => vec![Action::Move { at: at()? }],
+        "drag" => {
+            let path: Vec<Point> = action["path"]
+                .as_array()
+                .map(|p| p.iter().filter_map(|pt| xy(pt, "x", "y")).collect())
+                .unwrap_or_default();
+            let (Some(from), Some(to)) = (path.first(), path.last()) else {
+                return Err("`drag` needs a path of at least two points".to_owned());
+            };
+            if path.len() < 2 {
+                return Err("`drag` needs a path of at least two points".to_owned());
+            }
+            vec![Action::Drag {
+                from: *from,
+                to: *to,
+                button: MouseButton::Left,
+            }]
+        }
+        "scroll" => {
+            let dx = notches(action["scroll_x"].as_i64().unwrap_or(0));
+            // IR: +dy is up; OpenAI's scroll_y > 0 scrolls down.
+            let dy = -notches(action["scroll_y"].as_i64().unwrap_or(0));
+            vec![Action::Scroll {
+                at: xy(action, "x", "y"),
+                dx,
+                dy,
+            }]
+        }
+        "type" => vec![Action::Type {
+            text: action["text"]
+                .as_str()
+                .ok_or("`type` needs `text`")?
+                .to_owned(),
+        }],
+        "keypress" => vec![Action::Keys {
+            chord: key_list(&action["keys"]).ok_or("`keypress` needs known `keys`")?,
+        }],
+        "wait" => vec![wait(1000)],
+        other => {
+            return Err(format!(
+                "computer action `{other}` is not supported by Jarvis"
+            ));
+        }
+    };
+    Ok(with_modifiers(&held, inner))
+}
+
+/// IR lines for an `OpenAI` `computer_call` item (all of its `actions`, in order).
+#[must_use]
+pub fn translate_openai_lines(item: &Value) -> Vec<String> {
+    let actions = item["actions"]
+        .as_array()
+        .cloned()
+        .or_else(|| item.get("action").map(|a| vec![a.clone()]))
+        .unwrap_or_default();
+    let mut lines = Vec::new();
+    for action in &actions {
+        match translate_openai(action) {
+            Ok(done) => lines.extend(done.iter().map(jarvis_ir::serialize_line)),
+            Err(reason) => {
+                let kind = action["type"].as_str().unwrap_or("action");
+                lines.push(format!("computer.{kind} ({reason})"));
+                break;
+            }
+        }
+    }
+    lines
+}
+
+/// Gemini's computer-use tool for the desktop (`tools: [{"computerUse": {...}}]`).
+pub const GEMINI_ENVIRONMENT: &str = "ENVIRONMENT_DESKTOP";
+
+/// Translates one Gemini computer-use function call. Coordinates are normalized to
+/// 0–999 and scaled to the `frame` (width, height) the model saw. A `safety_decision` of
+/// `require_confirmation` becomes an `ask`, so the person decides first.
+///
+/// # Errors
+/// A message for calls Jarvis cannot express (fed back as a parse error).
+pub fn translate_gemini(
+    name: &str,
+    args: &Value,
+    frame: (u32, u32),
+) -> Result<Vec<Action>, String> {
+    if args
+        .pointer("/safety_decision/decision")
+        .and_then(Value::as_str)
+        == Some("require_confirmation")
+    {
+        let why = args
+            .pointer("/safety_decision/explanation")
+            .and_then(Value::as_str)
+            .unwrap_or("the model wants a confirmation");
+        return Ok(vec![Action::Ask {
+            question: format!("The model wants to `{name}`: {why}. Should I go ahead?"),
+        }]);
+    }
+    let (w, h) = (i64::from(frame.0.max(1)), i64::from(frame.1.max(1)));
+    let scale = |fx: &str, fy: &str| -> Result<Point, String> {
+        let x = args[fx]
+            .as_i64()
+            .ok_or_else(|| format!("`{name}` needs `{fx}`"))?;
+        let y = args[fy]
+            .as_i64()
+            .ok_or_else(|| format!("`{name}` needs `{fy}`"))?;
+        let px = i32::try_from(x.clamp(0, 999) * w / 1000).unwrap_or(0);
+        let py = i32::try_from(y.clamp(0, 999) * h / 1000).unwrap_or(0);
+        Ok(Point::new(px, py))
+    };
+    let click = |button: MouseButton, count: u8| -> Result<Vec<Action>, String> {
+        Ok(vec![Action::Click {
+            at: scale("x", "y")?,
+            button,
+            count,
+        }])
+    };
+    match name {
+        "click" | "click_at" => click(MouseButton::Left, 1),
+        "double_click" => click(MouseButton::Left, 2),
+        "triple_click" => click(MouseButton::Left, 3),
+        "middle_click" => click(MouseButton::Middle, 1),
+        "right_click" => click(MouseButton::Right, 1),
+        "move" | "hover_at" => Ok(vec![Action::Move {
+            at: scale("x", "y")?,
+        }]),
+        "mouse_down" => Ok(vec![
+            Action::Move {
+                at: scale("x", "y")?,
+            },
+            Action::HoldMouse {
+                button: MouseButton::Left,
+            },
+        ]),
+        "mouse_up" => Ok(vec![
+            Action::Move {
+                at: scale("x", "y")?,
+            },
+            Action::ReleaseMouse {
+                button: MouseButton::Left,
+            },
+        ]),
+        "drag_and_drop" => Ok(vec![Action::Drag {
+            from: scale("start_x", "start_y")?,
+            to: scale("end_x", "end_y")?,
+            button: MouseButton::Left,
+        }]),
+        "type" | "type_text_at" => {
+            let mut out = Vec::new();
+            if args.get("x").is_some() && args.get("y").is_some() {
+                out.push(Action::Click {
+                    at: scale("x", "y")?,
+                    button: MouseButton::Left,
+                    count: 1,
+                });
+            }
+            out.push(Action::Type {
+                text: args["text"]
+                    .as_str()
+                    .ok_or("`type` needs `text`")?
+                    .to_owned(),
+            });
+            if args["press_enter"].as_bool() == Some(true) {
+                out.push(Action::Keys {
+                    chord: vec![key("enter").ok_or("enter key")?],
+                });
+            }
+            Ok(out)
+        }
+        "press_key" => Ok(vec![Action::Keys {
+            chord: chord(args["key"].as_str().ok_or("`press_key` needs `key`")?)
+                .ok_or("unknown key")?,
+        }]),
+        "hotkey" | "key_combination" => {
+            let keys = key_list(&args["keys"])
+                .or_else(|| args["keys"].as_str().and_then(chord))
+                .ok_or("`hotkey` needs known `keys`")?;
+            Ok(vec![Action::Keys { chord: keys }])
+        }
+        "key_down" => Ok(vec![Action::Hold {
+            key: key(args["key"].as_str().ok_or("`key_down` needs `key`")?).ok_or("unknown key")?,
+        }]),
+        "key_up" => Ok(vec![Action::Release {
+            key: key(args["key"].as_str().ok_or("`key_up` needs `key`")?).ok_or("unknown key")?,
+        }]),
+        "scroll" | "scroll_at" => {
+            let n = notches(args["magnitude_in_pixels"].as_i64().unwrap_or(300)).max(1);
+            let (dx, dy) = match args["direction"].as_str() {
+                Some("up") => (0, n),
+                Some("down") => (0, -n),
+                Some("left") => (-n, 0),
+                Some("right") => (n, 0),
+                _ => return Err("`scroll` needs `direction` up/down/left/right".to_owned()),
+            };
+            let at = scale("x", "y").ok();
+            Ok(vec![Action::Scroll { at, dx, dy }])
+        }
+        "wait" | "wait_5_seconds" => {
+            let seconds = if name == "wait_5_seconds" {
+                serde_json::json!(5)
+            } else {
+                args["seconds"].clone()
+            };
+            Ok(vec![wait(ms(&seconds))])
+        }
+        "take_screenshot" => Ok(vec![Action::Look { region: None }]),
+        "navigate" => Ok(vec![Action::Open {
+            target: args["url"]
+                .as_str()
+                .ok_or("`navigate` needs `url`")?
+                .to_owned(),
+        }]),
+        "go_back" => Ok(vec![Action::Keys {
+            chord: chord("alt+left").ok_or("keys")?,
+        }]),
+        "go_forward" => Ok(vec![Action::Keys {
+            chord: chord("alt+right").ok_or("keys")?,
+        }]),
+        other => Err(format!(
+            "computer action `{other}` is not supported by Jarvis"
+        )),
+    }
+}
+
+/// IR lines for one Gemini computer-use call.
+#[must_use]
+pub fn translate_gemini_lines(name: &str, args: &Value, frame: (u32, u32)) -> Vec<String> {
+    match translate_gemini(name, args, frame) {
+        Ok(actions) => actions.iter().map(jarvis_ir::serialize_line).collect(),
+        Err(reason) => vec![format!("computer.{name} ({reason})")],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -339,6 +629,75 @@ mod tests {
                     "{member} → {line}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn openai_batched_actions_become_lines_in_order() {
+        let item = json!({"type": "computer_call", "call_id": "c", "actions": [
+            {"type": "click", "button": "left", "x": 405, "y": 157},
+            {"type": "type", "text": "penguin"},
+            {"type": "keypress", "keys": ["CTRL", "S"]},
+            {"type": "scroll", "x": 10, "y": 20, "scroll_x": 0, "scroll_y": 300},
+            {"type": "click", "button": "left", "x": 1, "y": 2, "keys": ["SHIFT"]},
+            {"type": "screenshot"}
+        ]});
+        assert_eq!(
+            translate_openai_lines(&item),
+            [
+                "click 405 157",
+                "type \"penguin\"",
+                "keys ctrl+s",
+                "scroll 0 -3 at 10 20",
+                "hold shift",
+                "click 1 2",
+                "release shift",
+                "look"
+            ]
+        );
+        let bad = translate_openai_lines(&json!({"actions": [{"type": "teleport"}]}));
+        assert!(bad[0].starts_with("computer.teleport"), "{bad:?}");
+        assert!(jarvis_ir::parse_line(1, &bad[0]).is_err());
+    }
+
+    #[test]
+    fn gemini_normalized_coordinates_scale_to_the_frame() {
+        let frame = (1280, 720);
+        assert_eq!(
+            translate_gemini_lines("click", &json!({"x": 500, "y": 500, "intent": "x"}), frame),
+            ["click 640 360"]
+        );
+        assert_eq!(
+            translate_gemini_lines("type", &json!({"text": "kedi", "press_enter": true}), frame),
+            ["type \"kedi\"", "keys enter"]
+        );
+        assert_eq!(
+            translate_gemini_lines(
+                "scroll",
+                &json!({"x": 0, "y": 999, "direction": "down"}),
+                frame
+            ),
+            ["scroll 0 -3 at 0 719"]
+        );
+        assert_eq!(
+            translate_gemini_lines("hotkey", &json!({"keys": ["control", "c"]}), frame),
+            ["keys ctrl+c"]
+        );
+        let confirm = translate_gemini_lines(
+            "click",
+            &json!({"x": 1, "y": 1, "safety_decision": {"decision": "require_confirmation", "explanation": "Pays"}}),
+            frame,
+        );
+        assert!(
+            confirm[0].starts_with("ask ") && confirm[0].contains("Pays"),
+            "{confirm:?}"
+        );
+        for line in translate_gemini_lines(
+            "drag_and_drop",
+            &json!({"start_x": 0, "start_y": 0, "end_x": 999, "end_y": 999}),
+            frame,
+        ) {
+            assert!(jarvis_ir::parse_line(1, &line).is_ok(), "{line}");
         }
     }
 }

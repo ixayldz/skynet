@@ -130,3 +130,19 @@ async fn blocked_prompts_and_http_errors_map() {
         .err();
     assert_eq!(err, Some(ModelError::Auth));
 }
+
+#[test]
+fn gemini_computer_use_calls_scale_to_the_sent_screenshot() {
+    let mut parser = jarvis_models::GeminiParser::new().with_computer_use(Some((1000, 500)));
+    let events = parser.push(
+        r#"{"candidates":[{"content":{"parts":[{"functionCall":{"name":"click","args":{"x":500,"y":500,"intent":"search box"}}}]}}]}"#,
+    );
+    let lines: Vec<String> = events
+        .into_iter()
+        .filter_map(|e| match e {
+            jarvis_core::model::StreamEvent::ActLine(line) => Some(line),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines, ["click 500 250"]);
+}

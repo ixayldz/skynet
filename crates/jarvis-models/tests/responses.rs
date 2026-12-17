@@ -124,3 +124,19 @@ async fn failed_responses_and_http_errors_map() {
         .err();
     assert_eq!(err, Some(ModelError::Auth));
 }
+
+#[test]
+fn openai_computer_calls_become_ir_lines() {
+    let mut parser = jarvis_models::ResponsesParser::new();
+    let events = parser.push(
+        r#"{"type":"response.output_item.done","item":{"type":"computer_call","call_id":"c","actions":[{"type":"click","button":"left","x":5,"y":6},{"type":"type","text":"hi"}]}}"#,
+    );
+    let lines: Vec<String> = events
+        .into_iter()
+        .filter_map(|e| match e {
+            jarvis_core::model::StreamEvent::ActLine(line) => Some(line),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines, ["click 5 6", "type \"hi\""]);
+}

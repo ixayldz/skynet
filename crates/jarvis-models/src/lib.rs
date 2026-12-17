@@ -23,8 +23,9 @@ mod transport;
 pub use anthropic::{ANTHROPIC_VERSION, AnthropicMessages, MessagesParser};
 pub use catalog::{AdapterKind, Catalog, CatalogError, CatalogModel, DEFAULT_VENDORS_TOML, Vendor};
 pub use computer_use::{
-    ANTHROPIC_COMPUTER_TOOLSET, COMPUTER_TOOLSET_NAME, translate as translate_computer_call,
-    translate_lines as translate_computer_lines,
+    ANTHROPIC_COMPUTER_TOOLSET, COMPUTER_TOOLSET_NAME, GEMINI_ENVIRONMENT, OPENAI_COMPUTER_TOOL,
+    translate as translate_computer_call, translate_gemini, translate_gemini_lines,
+    translate_lines as translate_computer_lines, translate_openai, translate_openai_lines,
 };
 pub use factory::{create_adapter, key_env_for};
 pub use fake::FakeAdapter;

@@ -107,6 +107,10 @@ impl OpenAiResponses {
             }]);
             body["tool_choice"] = json!("auto");
         }
+        if req.tools == ToolMode::NativeComputerUse {
+            // FR-33: OpenAI's GA computer tool; each `computer_call` is translated to IR lines.
+            body["tools"] = json!([{ "type": crate::computer_use::OPENAI_COMPUTER_TOOL }]);
+        }
         body
     }
 
@@ -243,6 +247,11 @@ impl ResponsesParser {
                             out.push(StreamEvent::ActLine(line.text));
                         }
                     }
+                }
+            }
+            "response.output_item.done" if event["item"]["type"] == "computer_call" => {
+                for line in crate::computer_use::translate_openai_lines(&event["item"]) {
+                    out.push(StreamEvent::ActLine(line));
                 }
             }
             "response.completed" | "response.incomplete" => {

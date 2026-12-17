@@ -183,6 +183,14 @@ detected capabilities.
   models on the Claude API). Each member call (`tool_use` with `toolset_name: "computer"`) is translated to IR lines
   (`jarvis-models::computer_use`) and goes through the normal parser, gate and executor; coordinates are in the
   screenshot (= frame) pixels we sent. Earlier turns are kept as text IR lines, so no `tool_result` pairs are sent.
+  OpenAI (Responses, checked 2026-12): `tools: [{"type": "computer"}]` (GA; the old `computer_use_preview` is not
+  used); each `computer_call` item carries a batched `actions[]` (click/double_click/drag/move/scroll/keypress/type/
+  wait/screenshot, held `keys`), translated on `response.output_item.done`; pixel `scroll_x/scroll_y` become wheel
+  notches (~100 px each, `scroll_y` > 0 = down). Gemini (checked 2026-12): `tools: [{"computerUse": {"environment":
+  "ENVIRONMENT_DESKTOP"}}]`; function calls (click, double/triple/middle/right_click, move, mouse_down/up,
+  drag_and_drop, type with `press_enter`, press_key, hotkey, key_down/up, scroll with direction + pixels, wait,
+  take_screenshot) use coordinates normalized to 0–999, scaled to the size of the newest image in the request; a
+  `safety_decision` of `require_confirmation` becomes an `ask` line for the person.
 
 ### 4.3 `OpenAiResponses`
 - `POST {base}/responses`, `stream: true`. Events include `response.output_text.delta`,
