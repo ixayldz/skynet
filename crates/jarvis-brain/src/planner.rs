@@ -1233,6 +1233,7 @@ impl Planner {
         let target_elevated = elevated.as_ref().is_some_and(|is_elevated| {
             observation.tree.hwnd != 0 && is_elevated(observation.tree.hwnd)
         });
+        let url_host = jarvis_safety::url_host(&observation.tree);
         let context = GateContext {
             mode: machine.mode(),
             killed,
@@ -1241,7 +1242,7 @@ impl Planner {
             geometry: observation.frame.as_ref().map(Frame::geometry),
             target_elevated,
             user_task: machine.task(),
-            url_host: None,
+            url_host: url_host.as_deref(),
             now: Instant::now(),
         };
         Some(gate.check(envelope, &context).await)

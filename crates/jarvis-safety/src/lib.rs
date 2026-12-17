@@ -12,6 +12,7 @@ mod gate;
 mod hard;
 mod policy;
 mod risk;
+mod url;
 
 use std::fmt;
 
@@ -22,6 +23,7 @@ pub use gate::{GateContext, SafetyGate};
 pub use hard::{MAX_ACTIONS_PER_SECOND, MAX_ACTIONS_PER_TASK, is_acting};
 pub use policy::{DEFAULT_POLICY_TOML, Policy, PolicyError, Rule, RuleWhen};
 pub use risk::{NoRisk, RiskScorer};
+pub use url::url_host;
 
 /// Rule ids of compiled-in hard rules start with this prefix; they are never relaxed.
 pub const HARD_RULE_PREFIX: &str = "hard:";

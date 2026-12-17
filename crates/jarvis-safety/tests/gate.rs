@@ -383,6 +383,52 @@ fn rule_system_settings() {
     );
 }
 
+#[test]
+fn rule_url_host_matches_the_browser_address_bar() {
+    let policy = Policy::from_toml(
+        "[[rule]]\nid = \"bank\"\nwhen.url_host_regex = \"(?i)^(www\\\\.)?bank\\\\.example$\"\nwhen.ops = [\"invoke\"]\nverdict = \"confirm\"\nreason = \"banking site\"\n",
+    )
+    .unwrap();
+    let mut gate = SafetyGate::new(policy, &SafetyConfig::default());
+    gate.start_task("t1");
+
+    let mut bar = node(
+        9,
+        "edit",
+        "Address and search bar",
+        Rect::new(10, 10, 400, 30),
+    );
+    bar.automation_id = "addressEditBox".to_owned();
+    bar.value = Some("https://bank.example/transfer".to_owned());
+    let mut bank = fixture_tree("chrome.exe", "Bank - Google Chrome");
+    bank.nodes.push(bar);
+    let host = jarvis_safety::url_host(&bank);
+    assert_eq!(host.as_deref(), Some("bank.example"));
+    let ctx = GateContext {
+        tree: Some(&bank),
+        obs_id: Some(ObsId(7)),
+        url_host: host.as_deref(),
+        ..GateContext::new(Mode::Background, "transfer money")
+    };
+    assert_eq!(
+        kind_and_rule(&check(&mut gate, Action::Invoke { el: el(8) }, &ctx)),
+        (VerdictKind::Confirm, Some("bank"))
+    );
+
+    // Without the address-bar host the URL rule does not match.
+    let other = fixture_tree("chrome.exe", "Mail - Google Chrome");
+    assert_eq!(
+        check(
+            &mut gate,
+            Action::Invoke { el: el(8) },
+            &context(Mode::Background, &other)
+        )
+        .verdict()
+        .kind,
+        VerdictKind::Allow
+    );
+}
+
 // ---- confirmations = false ----
 
 #[test]

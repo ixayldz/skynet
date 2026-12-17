@@ -110,11 +110,13 @@ pub(crate) async fn act_line(
         .with_audit(AuditLog::new(ctx.paths.audit_dir()), session.clone());
     gate.start_task(session);
     gate.note_observation(&tree);
+    let url_host = jarvis_safety::url_host(&tree);
     let gate_ctx = GateContext {
         killed: (ctx.killed)(),
         tree: Some(&tree),
         obs_id: Some(obs_id),
         target_elevated: tree.hwnd != 0 && jarvis_input::window_is_elevated(tree.hwnd),
+        url_host: url_host.as_deref(),
         ..GateContext::new(mode, line)
     };
     let mut gated = gate

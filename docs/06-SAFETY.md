@@ -88,7 +88,9 @@ reason = "changes system settings"
 ```
 Rule matching fields available: `ops`, `element_name_regex`, `element_control_type_in`, `process_in`,
 `window_title_regex`, `text_regex`, `text_contains_newline`, `chord_in`, `focus_control_type_in`, `url_host_regex`
-(when a browser address bar is readable).
+(when a browser address bar is readable: Chromium `addressEditBox`, Firefox `urlbar-input`, or a localized address-bar
+name on an edit node; the host is parsed from full or scheme-less URLs, while search queries and password fields yield
+no host).
 
 ## 4. Confirmation flow
 1. Gate returns `Confirm` → executor pauses the action queue (later lines keep being parsed and gated but not run).

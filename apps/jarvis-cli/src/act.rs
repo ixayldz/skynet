@@ -102,11 +102,13 @@ pub fn act(args: &ActArgs<'_>) -> anyhow::Result<()> {
     gate.start_task("cli-act");
     gate.note_observation(&tree);
     let target_elevated = tree.hwnd != 0 && jarvis_input::window_is_elevated(tree.hwnd);
+    let url_host = jarvis_safety::url_host(&tree);
     let ctx = GateContext {
         killed: killed(),
         tree: Some(&tree),
         obs_id: Some(obs_id),
         target_elevated,
+        url_host: url_host.as_deref(),
         ..GateContext::new(args.mode, args.line)
     };
     let mut gated = gate.check_sync(
