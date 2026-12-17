@@ -2,10 +2,13 @@
 //! (`docs/05-WINDOWS-PLATFORM.md` §1–§2).
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use jarvis_capture::{CaptureOptions, CaptureTarget, capture_once, draw_marks};
+use jarvis_capture::{
+    Capture, CaptureOptions, CaptureTarget, CapturedFrame, capture_once, draw_marks,
+};
 use jarvis_core::CoreError;
 use jarvis_core::config::{ImagePolicy, PerceptionConfig};
 use jarvis_core::ir::ObsId;
@@ -17,6 +20,17 @@ use tokio::sync::broadcast;
 
 /// How long one frame may take before the observation goes without it.
 const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long an unused capture session is kept. Reusing it across the observations of a
+/// task avoids the ~390 ms WGC session startup per frame; an idle session is closed after
+/// this time (0 fps, no capture indicator between tasks).
+const SESSION_IDLE_TTL: Duration = Duration::from_secs(5);
+
+/// A capture session cached for one target window.
+struct CachedSession {
+    target: CaptureTarget,
+    capture: Arc<Capture>,
+    last_used: Instant,
+}
 
 /// Produces observations from the live desktop.
 pub struct WindowsPerceiver {
@@ -29,6 +43,8 @@ pub struct WindowsPerceiver {
     image_policy: ImagePolicy,
     /// Private mode (FR-13): only this process is read and captured.
     private_app: Option<String>,
+    /// The live capture session of the current target, reused across observations.
+    sessions: Arc<Mutex<Option<CachedSession>>>,
     next_obs: AtomicU64,
 }
 
@@ -86,8 +102,134 @@ impl WindowsPerceiver {
             private_app: perception
                 .private_mode
                 .then(|| perception.private_app.clone()),
+            sessions: Arc::new(Mutex::new(None)),
             next_obs: AtomicU64::new(1),
         }
+    }
+
+    /// Returns the live capture session for `target`, reusing the cached one when it is
+    /// for the same target and fresh; starts one on the blocking pool otherwise.
+    async fn capture_session(&self, target: CaptureTarget) -> Result<Arc<Capture>, String> {
+        let sessions = Arc::clone(&self.sessions);
+        let options = self.capture.clone();
+        let (capture, fresh) =
+            tokio::task::spawn_blocking(move || -> Result<(Arc<Capture>, bool), String> {
+                let mut guard = sessions.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(cached) = guard.as_ref() {
+                    if cached.target == target && cached.last_used.elapsed() < SESSION_IDLE_TTL {
+                        return Ok((Arc::clone(&cached.capture), false));
+                    }
+                }
+                // Drop any stale session on this blocking thread; `Capture::drop` joins its thread.
+                *guard = None;
+                let capture =
+                    Arc::new(Capture::start(target, options).map_err(|err| err.to_string())?);
+                *guard = Some(CachedSession {
+                    target,
+                    capture: Arc::clone(&capture),
+                    last_used: Instant::now(),
+                });
+                Ok((capture, true))
+            })
+            .await
+            .map_err(|err| format!("frame capture task failed: {err}"))??;
+        if fresh {
+            self.spawn_reaper(target, &capture);
+        }
+        Ok(capture)
+    }
+
+    /// Closes the cached session when no frame is requested for [`SESSION_IDLE_TTL`], so
+    /// an idle Jarvis holds no capture session (0 fps, no capture indicator).
+    fn spawn_reaper(&self, target: CaptureTarget, capture: &Arc<Capture>) {
+        let sessions = Arc::clone(&self.sessions);
+        let watched = Arc::clone(capture);
+        tokio::spawn(async move {
+            let mut wait = SESSION_IDLE_TTL;
+            loop {
+                tokio::time::sleep(wait).await;
+                let sessions = Arc::clone(&sessions);
+                let watched = Arc::clone(&watched);
+                let checked = tokio::task::spawn_blocking(move || {
+                    let mut guard = sessions.lock().unwrap_or_else(PoisonError::into_inner);
+                    let idle = guard.as_ref().and_then(|cached| {
+                        (cached.target == target && Arc::ptr_eq(&cached.capture, &watched))
+                            .then(|| cached.last_used.elapsed())
+                    })?;
+                    if idle >= SESSION_IDLE_TTL {
+                        guard.take();
+                        None
+                    } else {
+                        Some(SESSION_IDLE_TTL.saturating_sub(idle))
+                    }
+                })
+                .await;
+                match checked {
+                    Ok(Some(remaining)) => wait = remaining.max(Duration::from_millis(1)),
+                    _ => break,
+                }
+            }
+        });
+    }
+
+    /// Captures one frame for `target`, reusing its session and retrying once with a
+    /// fresh session when the cached one fails.
+    async fn capture_frame(&self, target: CaptureTarget) -> Result<CapturedFrame, String> {
+        if target == CaptureTarget::ForegroundWindow {
+            // The foreground window is resolved when a session starts, so never cache it.
+            let options = self.capture.clone();
+            return tokio::task::spawn_blocking(move || {
+                capture_once(target, options, FRAME_TIMEOUT)
+            })
+            .await
+            .map_err(|err| format!("frame capture task failed: {err}"))?
+            .map_err(|err| err.to_string());
+        }
+        let mut last_error = None;
+        for attempt in 0..2 {
+            let capture = self.capture_session(target).await?;
+            match capture.capture_next_async(FRAME_TIMEOUT).await {
+                Ok(captured) => {
+                    self.mark_used(target, &capture);
+                    return Ok(captured);
+                }
+                Err(err) => {
+                    self.discard_session(target, &capture).await;
+                    tracing::debug!(
+                        error = %err,
+                        attempt,
+                        "capture session failed; a fresh session is started"
+                    );
+                    last_error = Some(err.to_string());
+                }
+            }
+        }
+        Err(last_error.unwrap_or_else(|| "frame capture failed".to_owned()))
+    }
+
+    fn mark_used(&self, target: CaptureTarget, capture: &Arc<Capture>) {
+        let mut guard = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cached) = guard.as_mut() {
+            if cached.target == target && Arc::ptr_eq(&cached.capture, capture) {
+                cached.last_used = Instant::now();
+            }
+        }
+    }
+
+    async fn discard_session(&self, target: CaptureTarget, capture: &Arc<Capture>) {
+        let sessions = Arc::clone(&self.sessions);
+        let failed = Arc::clone(capture);
+        let _ = tokio::task::spawn_blocking(move || {
+            let stale = {
+                let mut guard = sessions.lock().unwrap_or_else(PoisonError::into_inner);
+                let matches = guard.as_ref().is_some_and(|cached| {
+                    cached.target == target && Arc::ptr_eq(&cached.capture, &failed)
+                });
+                if matches { guard.take() } else { None }
+            };
+            drop(stale);
+        })
+        .await;
     }
 }
 
@@ -114,12 +256,8 @@ impl Perceiver for WindowsPerceiver {
                 .then_some(observation.tree.hwnd)
                 .or(req.hwnd);
             let target = hwnd.map_or(CaptureTarget::ForegroundWindow, CaptureTarget::Window);
-            let options = self.capture.clone();
-            let captured =
-                tokio::task::spawn_blocking(move || capture_once(target, options, FRAME_TIMEOUT))
-                    .await;
-            match captured {
-                Ok(Ok(captured)) => {
+            match self.capture_frame(target).await {
+                Ok(captured) => {
                     let frame = captured.frame;
                     let options = RenderOptions {
                         obs_id,
@@ -151,12 +289,9 @@ impl Perceiver for WindowsPerceiver {
                         }
                     }
                 }
-                Ok(Err(err)) => observation
-                    .errors
-                    .push(format!("frame capture failed: {err}")),
                 Err(err) => observation
                     .errors
-                    .push(format!("frame capture task failed: {err}")),
+                    .push(format!("frame capture failed: {err}")),
             }
         }
         Ok(observation)

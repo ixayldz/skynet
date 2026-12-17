@@ -3,7 +3,7 @@
 use thiserror::Error;
 
 /// Something went wrong while capturing or processing a screen frame.
-#[derive(Debug, Error)]
+#[derive(Debug, Error, Clone)]
 pub enum CaptureError {
     /// WinRT could not be initialized on the capture thread.
     #[error("could not initialize WinRT: {0}")]

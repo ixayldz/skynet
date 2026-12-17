@@ -54,6 +54,10 @@ Enable only the features you need in each crate's `Cargo.toml`. Typical features
 - Keep a 64×36 grayscale thumbnail of each frame; `changed = mean_abs_diff > threshold` (default 2.0/255).
   This feeds the settle detector. Skip encoding when unchanged and nobody requested a new frame.
 - Frame rate: capture on change only; cap at 30 fps while acting, 2 fps idle, 0 when no session.
+  `WindowsPerceiver` keeps one live capture session per target window across the observations of a task
+  and closes it after 5 s without a frame request; a request within the last second counts as acting.
+  Requests bypass the cap and grab the newest frame from the frame pool (so a skipped change is never lost
+  for an observation).
 
 ### Exclusion
 - Every Jarvis window (overlay, panel) calls `SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)` (Win10 2004+).

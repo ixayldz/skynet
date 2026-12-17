@@ -1,5 +1,6 @@
 //! Capture session driver: dedicated thread, `watch` publication and one-shot requests.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -13,6 +14,55 @@ use crate::error::CaptureError;
 use crate::process::{self, CaptureOptions, ProcessedFrame, RawFrame};
 use crate::thumbnail::ChangeTracker;
 use crate::wgc::{Grab, PlatformCapture};
+
+/// Frame-rate cap while acting (a frame was requested within [`ACTIVE_WINDOW`]):
+/// 30 fps (`docs/05-WINDOWS-PLATFORM.md` §1).
+const ACTIVE_FPS: u32 = 30;
+/// Frame-rate cap while idle (no recent frame request): 2 fps.
+const IDLE_FPS: u32 = 2;
+/// How long a frame request marks the capture as acting.
+const ACTIVE_WINDOW: Duration = Duration::from_secs(1);
+
+/// Throttles change-driven WGC frames to at most 30 fps while acting and 2 fps while
+/// idle. Requests bypass the cap and grab the newest frame straight from the pool.
+#[derive(Debug, Default)]
+pub(crate) struct RateGate {
+    last_request: Option<Instant>,
+    last_grab: Option<Instant>,
+}
+
+impl RateGate {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether a `FrameArrived` at `now` may grab and process a frame.
+    pub(crate) fn allow_frame(&mut self, now: Instant) -> bool {
+        let interval = if self.is_active(now) {
+            Duration::from_secs_f64(1.0 / f64::from(ACTIVE_FPS))
+        } else {
+            Duration::from_secs_f64(1.0 / f64::from(IDLE_FPS))
+        };
+        match self.last_grab {
+            Some(last) if now.saturating_duration_since(last) < interval => false,
+            _ => {
+                self.last_grab = Some(now);
+                true
+            }
+        }
+    }
+
+    /// A caller asked for a frame at `now`: acting starts and the request bypasses the cap.
+    pub(crate) fn on_request(&mut self, now: Instant) {
+        self.last_request = Some(now);
+        self.last_grab = Some(now);
+    }
+
+    fn is_active(&self, now: Instant) -> bool {
+        self.last_request
+            .is_some_and(|at| now.saturating_duration_since(at) < ACTIVE_WINDOW)
+    }
+}
 
 /// Events delivered to the capture thread.
 pub(crate) enum DriverEvent {
@@ -204,7 +254,10 @@ fn capture_thread(
     };
     let mut next_id: u64 = 0;
     let mut tracker = ChangeTracker::new(options.change_threshold);
-    let mut pending: Option<oneshot::Sender<Result<CapturedFrame, CaptureError>>> = None;
+    // One entry per waiting caller: a few observations can share a session.
+    let mut pending: VecDeque<oneshot::Sender<Result<CapturedFrame, CaptureError>>> =
+        VecDeque::new();
+    let mut gate = RateGate::new();
     // What the screen currently looks like: an encoded frame, or the newest raw frame that
     // change detection skipped (encoded on demand). WGC delivers frames on change only, so a
     // request on a still screen must be answered from here instead of waiting for a new one.
@@ -219,74 +272,117 @@ fn capture_thread(
         }
         match event {
             DriverEvent::Stop => break,
-            DriverEvent::CaptureNext(reply) => match std::mem::take(&mut current) {
-                Current::Nothing => pending = Some(reply),
-                Current::Encoded(captured) => {
-                    let _ = reply.send(Ok(captured.clone()));
-                    current = Current::Encoded(captured);
-                }
-                Current::Raw { raw, grab_ms } => {
-                    match process::process_frame(&raw, &options, &mut tracker, true) {
-                        Ok(Some(processed)) => {
-                            next_id = next_id.wrapping_add(1);
-                            let captured = build_captured(next_id, processed, grab_ms, &raw);
-                            frame_tx.send_replace(Some(captured.frame.clone()));
-                            let _ = reply.send(Ok(captured.clone()));
-                            current = Current::Encoded(captured);
-                        }
-                        Ok(None) => {
-                            // Not produced with force = true; wait for the next frame instead.
-                            pending = Some(reply);
-                        }
-                        Err(err) => {
-                            let _ = reply.send(Err(err));
+            DriverEvent::CaptureNext(reply) => {
+                gate.on_request(Instant::now());
+                // Pick up a frame the rate cap left in the pool (or one that arrived since
+                // the last grab) so an observation sees the newest screen content.
+                let fresh = match platform.grab() {
+                    Ok(Grab::Ready { raw, grab_ms }) => {
+                        match process::process_frame(&raw, &options, &mut tracker, true) {
+                            Ok(processed) => Ok(processed.map(|processed| {
+                                next_id = next_id.wrapping_add(1);
+                                build_captured(next_id, processed, grab_ms, &raw)
+                            })),
+                            Err(err) => Err(err),
                         }
                     }
-                }
-            },
-            DriverEvent::FrameArrived => {
-                // One grab per wake-up: `grab` copies only the newest ready frame, so a
-                // constantly changing screen cannot starve requests queued behind this event.
-                {
-                    match platform.grab() {
-                        Ok(Grab::NotReady) => {}
-                        Ok(Grab::Ready { raw, grab_ms }) => {
-                            let force = pending.is_some();
-                            match process::process_frame(&raw, &options, &mut tracker, force) {
-                                Ok(Some(processed)) => {
-                                    next_id = next_id.wrapping_add(1);
-                                    let captured =
-                                        build_captured(next_id, processed, grab_ms, &raw);
-                                    frame_tx.send_replace(Some(captured.frame.clone()));
-                                    if let Some(reply) = pending.take() {
-                                        let _ = reply.send(Ok(captured.clone()));
-                                    }
-                                    current = Current::Encoded(captured);
-                                }
-                                Ok(None) => {
-                                    current = Current::Raw { raw, grab_ms };
-                                }
-                                Err(err) => {
-                                    tracing::debug!(error = %err, "captured frame could not be processed");
-                                    if let Some(reply) = pending.take() {
-                                        let _ = reply.send(Err(err));
-                                    }
-                                }
+                    Ok(Grab::NotReady) => Ok(None),
+                    Err(err) => Err(err),
+                };
+                let reply = match fresh {
+                    Err(err) => {
+                        let _ = reply.send(Err(err));
+                        continue;
+                    }
+                    Ok(Some(captured)) => {
+                        frame_tx.send_replace(Some(captured.frame.clone()));
+                        let _ = reply.send(Ok(captured.clone()));
+                        answer_pending(&mut pending, &captured);
+                        current = Current::Encoded(captured);
+                        continue;
+                    }
+                    Ok(None) => reply,
+                };
+                match std::mem::take(&mut current) {
+                    Current::Nothing => pending.push_back(reply),
+                    Current::Encoded(captured) => {
+                        let _ = reply.send(Ok(captured.clone()));
+                        current = Current::Encoded(captured);
+                    }
+                    Current::Raw { raw, grab_ms } => {
+                        match process::process_frame(&raw, &options, &mut tracker, true) {
+                            Ok(Some(processed)) => {
+                                next_id = next_id.wrapping_add(1);
+                                let captured = build_captured(next_id, processed, grab_ms, &raw);
+                                frame_tx.send_replace(Some(captured.frame.clone()));
+                                let _ = reply.send(Ok(captured.clone()));
+                                answer_pending(&mut pending, &captured);
+                                current = Current::Encoded(captured);
                             }
-                        }
-                        Err(err) => {
-                            tracing::debug!(error = %err, "captured frame could not be grabbed");
-                            if let Some(reply) = pending.take() {
+                            Ok(None) => {
+                                current = Current::Raw { raw, grab_ms };
+                                pending.push_back(reply);
+                            }
+                            Err(err) => {
                                 let _ = reply.send(Err(err));
                             }
                         }
                     }
                 }
             }
+            DriverEvent::FrameArrived => {
+                if !gate.allow_frame(Instant::now()) {
+                    // Rate cap: the newest frame stays in the WGC pool for the next allowed
+                    // frame or request.
+                    continue;
+                }
+                // One grab per wake-up: `grab` copies only the newest ready frame, so a
+                // constantly changing screen cannot starve requests queued behind this event.
+                match platform.grab() {
+                    Ok(Grab::NotReady) => {}
+                    Ok(Grab::Ready { raw, grab_ms }) => {
+                        let force = !pending.is_empty();
+                        match process::process_frame(&raw, &options, &mut tracker, force) {
+                            Ok(Some(processed)) => {
+                                next_id = next_id.wrapping_add(1);
+                                let captured = build_captured(next_id, processed, grab_ms, &raw);
+                                frame_tx.send_replace(Some(captured.frame.clone()));
+                                answer_pending(&mut pending, &captured);
+                                current = Current::Encoded(captured);
+                            }
+                            Ok(None) => {
+                                current = Current::Raw { raw, grab_ms };
+                            }
+                            Err(err) => {
+                                tracing::debug!(error = %err, "captured frame could not be processed");
+                                fail_pending(&mut pending, &err);
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        tracing::debug!(error = %err, "captured frame could not be grabbed");
+                        fail_pending(&mut pending, &err);
+                    }
+                }
+            }
         }
     }
-    if let Some(reply) = pending.take() {
+    while let Some(reply) = pending.pop_front() {
         let _ = reply.send(Err(CaptureError::WorkerStopped));
+    }
+}
+
+type FrameReply = oneshot::Sender<Result<CapturedFrame, CaptureError>>;
+
+fn answer_pending(pending: &mut VecDeque<FrameReply>, captured: &CapturedFrame) {
+    while let Some(reply) = pending.pop_front() {
+        let _ = reply.send(Ok(captured.clone()));
+    }
+}
+
+fn fail_pending(pending: &mut VecDeque<FrameReply>, err: &CaptureError) {
+    while let Some(reply) = pending.pop_front() {
+        let _ = reply.send(Err(err.clone()));
     }
 }
 
@@ -329,4 +425,39 @@ fn build_captured(
         total_ms: grab_ms + processed.total_ms,
     };
     CapturedFrame { frame, stats }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_frames_are_capped_at_two_fps() {
+        let base = Instant::now();
+        let mut gate = RateGate::new();
+        assert!(gate.allow_frame(base));
+        assert!(!gate.allow_frame(base + Duration::from_millis(100)));
+        assert!(!gate.allow_frame(base + Duration::from_millis(499)));
+        assert!(gate.allow_frame(base + Duration::from_millis(500)));
+        assert!(!gate.allow_frame(base + Duration::from_millis(700)));
+        assert!(gate.allow_frame(base + Duration::from_millis(1000)));
+    }
+
+    #[test]
+    fn a_recent_request_raises_the_cap_to_thirty_fps() {
+        let base = Instant::now();
+        let mut gate = RateGate::new();
+        assert!(gate.allow_frame(base));
+        gate.on_request(base + Duration::from_millis(10));
+        // 30 fps: at least 33.3 ms between frames while acting.
+        assert!(!gate.allow_frame(base + Duration::from_millis(30)));
+        assert!(gate.allow_frame(base + Duration::from_millis(44)));
+        assert!(!gate.allow_frame(base + Duration::from_millis(60)));
+        assert!(gate.allow_frame(base + Duration::from_millis(78)));
+        // One second after the last request the capture is idle again (2 fps).
+        assert!(gate.allow_frame(base + Duration::from_millis(1100)));
+        assert!(!gate.allow_frame(base + Duration::from_millis(1150)));
+        assert!(!gate.allow_frame(base + Duration::from_millis(1599)));
+        assert!(gate.allow_frame(base + Duration::from_millis(1600)));
+    }
 }
