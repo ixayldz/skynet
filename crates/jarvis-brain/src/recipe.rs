@@ -38,6 +38,10 @@ pub struct RecipeStep {
     /// The element the action needs, if any.
     #[serde(default)]
     pub target: Option<ElementSelector>,
+    /// An element that appeared after this step when it was recorded; replay checks it
+    /// after the step settles (`docs/07-BRAIN.md` §9). Its name may contain `{param_N}`.
+    #[serde(default)]
+    pub expect: Option<ElementSelector>,
 }
 
 /// A recorded, parameterized task.
@@ -71,6 +75,49 @@ pub struct ExecutedStep {
     pub action: Action,
     /// The target element at execution time, if the action had one.
     pub target: Option<ElementSelector>,
+    /// An element that appeared after the step (see [`appeared`]).
+    pub expect: Option<ElementSelector>,
+}
+
+/// The first named element of `after` that was not in `before` (same type and name), as
+/// the expected effect of a step. Long names, names with digits (times, counts) and
+/// password fields are skipped so replays do not fail on text that changes by itself.
+#[must_use]
+pub fn appeared(before: &UiTree, after: &UiTree) -> Option<ElementSelector> {
+    let old: std::collections::HashSet<(&str, &str)> = before
+        .nodes
+        .iter()
+        .map(|n| (n.control_type.as_str(), n.name.as_str()))
+        .collect();
+    let index = after.nodes.iter().position(|node| {
+        let name = node.name.trim();
+        !name.is_empty()
+            && name.chars().count() <= 60
+            && !name.chars().any(|c| c.is_ascii_digit())
+            && !node.is_password
+            && !old.contains(&(node.control_type.as_str(), node.name.as_str()))
+    })?;
+    let node = &after.nodes[index];
+    Some(ElementSelector {
+        control_type: node.control_type.clone(),
+        name: node.name.clone(),
+        automation_id: node.automation_id.clone(),
+        path_hint: ancestor_names(&after.nodes, index),
+    })
+}
+
+/// `expect` with parameter values filled into its name and path.
+#[must_use]
+pub fn fill_expect(step: &RecipeStep, params: &[(String, String)]) -> Option<ElementSelector> {
+    let mut expect = step.expect.clone()?;
+    for (name, value) in params {
+        let placeholder = format!("{{{name}}}");
+        expect.name = expect.name.replace(&placeholder, value);
+        for ancestor in &mut expect.path_hint {
+            *ancestor = ancestor.replace(&placeholder, value);
+        }
+    }
+    Some(expect)
 }
 
 /// The selector for element `el` in `tree` (`None` when it is not in the tree).
@@ -200,7 +247,7 @@ pub fn record(task: &str, steps: &[ExecutedStep], app: &str, created: &str) -> O
             step.target.as_ref()?;
             line = line.replacen(&el.to_string(), TARGET, 1);
         }
-        templates.push((line, step.target.clone()));
+        templates.push((line, step.target.clone(), step.expect.clone()));
     }
     // Longest literals first so a shorter one inside a longer one is not replaced first.
     literals.sort_by_key(|l| std::cmp::Reverse(l.chars().count()));
@@ -210,16 +257,23 @@ pub fn record(task: &str, steps: &[ExecutedStep], app: &str, created: &str) -> O
         let name = format!("param_{}", index + 1);
         let placeholder = format!("{{{name}}}");
         utterance = utterance.replace(literal.as_str(), &placeholder);
-        for (line, _) in &mut templates {
+        for (line, _, expect) in &mut templates {
             *line = line.replace(&escape_for_line(literal), &placeholder);
+            if let Some(expect) = expect {
+                expect.name = expect.name.replace(literal.as_str(), &placeholder);
+                for ancestor in &mut expect.path_hint {
+                    *ancestor = ancestor.replace(literal.as_str(), &placeholder);
+                }
+            }
         }
         params.push(name);
     }
     let steps = templates
         .into_iter()
-        .map(|(action_template, target)| RecipeStep {
+        .map(|(action_template, target, expect)| RecipeStep {
             action_template,
             target,
+            expect,
         })
         .collect();
     Some(Recipe {
@@ -345,6 +399,91 @@ pub fn find_match<'a>(recipes: &'a [Recipe], request: &str) -> Option<RecipeMatc
     best
 }
 
+/// Lowest fixed-word overlap for asking a model to fill the parameters.
+pub const NEAR_THRESHOLD: f32 = 0.5;
+
+/// Recipes whose fixed words mostly match `request` although the template did not line up
+/// (word order, inflection): candidates for [`extract_params_with_model`], best first.
+#[must_use]
+pub fn near_matches<'a>(recipes: &'a [Recipe], request: &str) -> Vec<(&'a Recipe, &'a str)> {
+    let said = tokens(request);
+    let mut scored: Vec<(f32, &Recipe, &str)> = Vec::new();
+    for recipe in recipes.iter().filter(|r| !r.params.is_empty()) {
+        for example in &recipe.utterance_examples {
+            let fixed = tokens(example);
+            if fixed.is_empty() {
+                continue;
+            }
+            #[allow(clippy::cast_precision_loss)]
+            let score = fixed.intersection(&said).count() as f32 / fixed.len() as f32;
+            if score >= NEAR_THRESHOLD {
+                scored.push((score, recipe, example.as_str()));
+            }
+        }
+    }
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    scored.into_iter().map(|(_, r, e)| (r, e)).collect()
+}
+
+/// Asks `model` for the parameter values of `request` against `template` (the LLM fallback
+/// of `docs/07-BRAIN.md` §9). Every value must appear in the request, so the model cannot
+/// invent one; `None` when it does not fit or `cancel` fires.
+pub async fn extract_params_with_model(
+    model: &dyn jarvis_core::model::ModelAdapter,
+    template: &str,
+    names: &[String],
+    request: &str,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Option<Params> {
+    use futures::StreamExt;
+    let system = "You fill a template's placeholders from a request. Reply with one JSON object that maps \
+                  every placeholder name to the exact text from the request, or the word null if the request \
+                  does not mean the same thing as the template. No other text.";
+    let user = format!(
+        "Template: {template}\nPlaceholders: {}\nRequest: {request}",
+        names.join(", ")
+    );
+    let mut stream = model
+        .stream(
+            jarvis_core::model::ChatRequest::simple(system, user),
+            cancel.child_token(),
+        )
+        .await
+        .ok()?;
+    let mut text = String::new();
+    loop {
+        let event = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return None,
+            event = stream.next() => event,
+        };
+        match event {
+            Some(jarvis_core::model::StreamEvent::TextDelta(delta)) => text.push_str(&delta),
+            Some(jarvis_core::model::StreamEvent::Done { .. }) => break,
+            Some(jarvis_core::model::StreamEvent::Error(_)) | None => return None,
+            Some(_) => {}
+        }
+    }
+    params_from_reply(&text, names, request)
+}
+
+/// Validates a model's JSON reply: every name present, non-empty, and found in `request`.
+#[must_use]
+pub fn params_from_reply(reply: &str, names: &[String], request: &str) -> Option<Params> {
+    let start = reply.find('{')?;
+    let end = reply.rfind('}')?;
+    let value: serde_json::Value = serde_json::from_str(reply.get(start..=end)?).ok()?;
+    let lower = request.to_lowercase();
+    names
+        .iter()
+        .map(|name| {
+            let text = value.get(name)?.as_str()?.trim();
+            (!text.is_empty() && lower.contains(&text.to_lowercase()))
+                .then(|| (name.clone(), text.to_owned()))
+        })
+        .collect()
+}
+
 /// The action line of `step` with `target` and parameter values filled in.
 #[must_use]
 pub fn fill_step(step: &RecipeStep, target: Option<ElRef>, params: &[(String, String)]) -> String {
@@ -393,10 +532,17 @@ mod tests {
                     text: "kedi".to_owned(),
                 },
                 target: selector_for(&tree, el(11)),
+                expect: None,
             },
             ExecutedStep {
                 action: Action::Invoke { el: el(12) },
                 target: selector_for(&tree, el(12)),
+                expect: Some(ElementSelector {
+                    control_type: "text".to_owned(),
+                    name: "Results for kedi".to_owned(),
+                    automation_id: String::new(),
+                    path_hint: Vec::new(),
+                }),
             },
         ]
     }
@@ -420,6 +566,19 @@ mod tests {
             "set {target} \"{param_1}\""
         );
         assert_eq!(recipe.steps[1].action_template, "invoke {target}");
+        assert_eq!(
+            recipe.steps[1].expect.as_ref().map(|e| e.name.as_str()),
+            Some("Results for {param_1}"),
+            "the expected effect is parameterized too"
+        );
+        assert_eq!(
+            fill_expect(
+                &recipe.steps[1],
+                &[("param_1".to_owned(), "köpek".to_owned())]
+            )
+            .map(|e| e.name),
+            Some("Results for köpek".to_owned())
+        );
         let selector = recipe.steps[0].target.as_ref().unwrap();
         assert_eq!(
             (selector.control_type.as_str(), selector.name.as_str()),
@@ -440,6 +599,7 @@ mod tests {
                 count: 1,
             },
             target: None,
+            expect: None,
         }];
         assert!(record("tıkla", &click, "app.exe", "t").is_none());
         let secret = vec![ExecutedStep {
@@ -447,11 +607,13 @@ mod tests {
                 text: "sk-proj-AbCdEf1234567890GhIjKlMn".to_owned(),
             },
             target: None,
+            expect: None,
         }];
         assert!(record("anahtarı yaz", &secret, "app.exe", "t").is_none());
         let no_selector = vec![ExecutedStep {
             action: Action::Invoke { el: el(3) },
             target: None,
+            expect: None,
         }];
         assert!(record("bas", &no_selector, "app.exe", "t").is_none());
         assert!(record("x", &[], "app.exe", "t").is_none());
@@ -519,5 +681,103 @@ mod tests {
             path_hint: Vec::new(),
         };
         assert_eq!(resolve(&tree, &missing), None);
+    }
+
+    #[test]
+    fn appeared_picks_a_new_stable_element() {
+        let before = fixture_tree();
+        let mut after = fixture_tree();
+        let mut clock = UiNode::new(el(20), "text", "12:04");
+        clock.depth = 2;
+        let mut result = UiNode::new(el(21), "text", "Results for kedi");
+        result.depth = 2;
+        after.nodes.push(clock);
+        after.nodes.push(result);
+        assert_eq!(
+            appeared(&before, &after).map(|e| e.name),
+            Some("Results for kedi".to_owned()),
+            "names with digits change by themselves and are skipped"
+        );
+        assert!(appeared(&before, &before).is_none());
+    }
+
+    #[test]
+    fn near_matches_and_model_replies_are_checked() {
+        let recipe = record(
+            "Arama kutusuna kedi yaz ve Search'e bas",
+            &search_steps(),
+            "jarvis-fixture.exe",
+            "t",
+        )
+        .unwrap();
+        let recipes = vec![recipe];
+        let request = "Search'e bas ama önce arama kutusuna köpek yaz";
+        assert!(find_match(&recipes, request).is_none(), "the order differs");
+        let near = near_matches(&recipes, request);
+        assert_eq!(near.len(), 1);
+        let names = vec!["param_1".to_owned()];
+        assert_eq!(
+            params_from_reply("```json\n{\"param_1\": \"köpek\"}\n```", &names, request),
+            Some(vec![("param_1".to_owned(), "köpek".to_owned())])
+        );
+        assert_eq!(
+            params_from_reply("{\"param_1\": \"at\"}", &names, "nothing"),
+            None,
+            "not in the request"
+        );
+        assert_eq!(params_from_reply("null", &names, request), None);
+        assert!(
+            near_matches(&recipes, "hava nasıl")
+                .into_iter()
+                .next()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_model_fills_parameters_only_with_values_from_the_request() {
+        use jarvis_core::model::Capabilities;
+        use jarvis_models::FakeAdapter;
+
+        let recipe = record(
+            "Arama kutusuna kedi yaz ve Search'e bas",
+            &search_steps(),
+            "jarvis-fixture.exe",
+            "t",
+        )
+        .unwrap();
+        let request = "Search'e bas ama önce arama kutusuna köpek yaz";
+        let recipes = vec![recipe.clone()];
+        let (_, template) = near_matches(&recipes, request)
+            .into_iter()
+            .next()
+            .expect("a near recipe");
+        let adapter = FakeAdapter::from_script(
+            "fake:extract",
+            "{\"param_1\": \"köpek\"}",
+            Capabilities::default(),
+            7,
+        );
+        let cancel = tokio_util::sync::CancellationToken::new();
+        assert_eq!(
+            extract_params_with_model(&adapter, template, &recipe.params, request, &cancel).await,
+            Some(vec![("param_1".to_owned(), "köpek".to_owned())])
+        );
+        // The script is used up: the next call fails instead of inventing a value.
+        assert_eq!(
+            extract_params_with_model(&adapter, template, &recipe.params, request, &cancel).await,
+            None
+        );
+        let invented = FakeAdapter::from_script(
+            "fake:invent",
+            "{\"param_1\": \"at\"}",
+            Capabilities::default(),
+            7,
+        );
+        assert_eq!(
+            extract_params_with_model(&invented, template, &recipe.params, request, &cancel).await,
+            None,
+            "a value that is not in the request is rejected"
+        );
     }
 }

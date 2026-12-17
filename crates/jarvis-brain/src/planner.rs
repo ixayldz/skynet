@@ -28,7 +28,9 @@ use crate::decider::{Decider, Decision, DecisionContext, DecisionQuestion, Heuri
 use crate::executor::{Executor, KillCheck};
 use crate::highlight::{action_screen_rect, screen_ink, window_center};
 use crate::prompt::PromptBuilder;
-use crate::recipe::{ExecutedStep, Recipe, fill_step, record, resolve, selector_for};
+use crate::recipe::{
+    ExecutedStep, Recipe, appeared, fill_expect, fill_step, record, resolve, selector_for,
+};
 use crate::reflex::{Reflex, click_at};
 use crate::runlog::{RunEvent, RunRecorder};
 use crate::settle::{SettleParams, SettleResult, wait_settle};
@@ -145,6 +147,8 @@ pub struct Planner {
     companion_at: Option<jarvis_core::ir::Point>,
     /// Steps that ran `ok` in the current task, for recording a recipe.
     executed: Vec<ExecutedStep>,
+    /// The newest executed step still waits for the next observation to record its effect.
+    expect_open: bool,
     /// Process of the window the first recorded step ran in.
     executed_app: Option<String>,
     target_lead: Duration,
@@ -201,6 +205,7 @@ impl Planner {
             prefetched: None,
             companion_at: None,
             executed: Vec::new(),
+            expect_open: false,
             executed_app: None,
             target_lead: Duration::ZERO,
             user_input: None,
@@ -635,6 +640,7 @@ impl Planner {
     async fn recipe_inner(&mut self, recipe: &Recipe, params: &[(String, String)]) -> TaskOutcome {
         let _ = self.machine.start();
         let mut first = true;
+        let mut pending_expect: Option<(u32, crate::recipe::ElementSelector)> = None;
         for (index, step) in recipe.steps.iter().enumerate() {
             if (self.killed)() {
                 return TaskOutcome::Stopped;
@@ -664,6 +670,16 @@ impl Planner {
             };
             if observation.tree.hwnd != 0 {
                 self.target_hwnd = Some(observation.tree.hwnd);
+            }
+            if let Some((step_no, expect)) = pending_expect.take() {
+                if resolve(&observation.tree, &expect).is_none() {
+                    return TaskOutcome::Failed {
+                        reason: format!(
+                            "recipe step {step_no} did not show \"{}\" ({}) as when it was recorded",
+                            expect.name, expect.control_type
+                        ),
+                    };
+                }
             }
             if !observation
                 .tree
@@ -785,6 +801,9 @@ impl Planner {
                 line,
                 settled: settled.settled,
             });
+            if outcome == ActionOutcome::Ok {
+                pending_expect = fill_expect(step, params).map(|expect| (line, expect));
+            }
         }
         // Verify like a planner task: a fresh observation, then the decider.
         let request = ObserveRequest {
@@ -792,6 +811,16 @@ impl Planner {
             include_frame: false,
         };
         if let Ok(observation) = self.perceiver.observe(request).await {
+            if let Some((step_no, expect)) = pending_expect.take() {
+                if resolve(&observation.tree, &expect).is_none() {
+                    return TaskOutcome::Failed {
+                        reason: format!(
+                            "recipe step {step_no} did not show \"{}\" ({}) as when it was recorded",
+                            expect.name, expect.control_type
+                        ),
+                    };
+                }
+            }
             let _ = self.machine.on_event(TaskEvent::Observation(observation));
         }
         let (verified, reason) = self.verify().await;
@@ -836,6 +865,7 @@ impl Planner {
         });
         self.companion_at = None;
         self.executed.clear();
+        self.expect_open = false;
         self.executed_app = None;
         let outcome = self.drive().await;
         let finished = match &outcome {
@@ -916,6 +946,16 @@ impl Planner {
                             } else {
                                 RunEvent::Observation { turn, obs }
                             });
+                            if self.expect_open {
+                                self.expect_open = false;
+                                let effect = self
+                                    .machine
+                                    .observation()
+                                    .and_then(|before| appeared(&before.tree, &observation.tree));
+                                if let Some(step) = self.executed.last_mut() {
+                                    step.expect = effect;
+                                }
+                            }
                             queue
                                 .extend(self.machine.on_event(TaskEvent::Observation(observation)));
                         }
@@ -1105,7 +1145,9 @@ impl Planner {
                         self.executed.push(ExecutedStep {
                             action: action.clone(),
                             target: step_target,
+                            expect: None,
                         });
+                        self.expect_open = true;
                     }
                     if matches!(action, Action::Open { .. })
                         && matches!(outcome, ActionOutcome::Ok | ActionOutcome::Simulated)

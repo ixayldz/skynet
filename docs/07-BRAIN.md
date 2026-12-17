@@ -127,13 +127,19 @@ the last action outcome was Ok → accept.
 - **Record:** after a task ends in `Done` + verified, store `Recipe { id, utterance_examples: [text], params,
   steps: [RecipeStep], app: process_name, created, success_count, fail_count }` in
   `%LOCALAPPDATA%\Jarvis\recipes\<id>.toml`.
-  `RecipeStep { action_line_template, target: ElementSelector { control_type, name_regex, automation_id, path_hint },
-  expect: Option<ExpectSelector> }` — selectors, not `eN` numbers (those are per observation).
+  `RecipeStep { action_line_template, target: Option<ElementSelector>, expect: Option<ElementSelector> }` —
+  selectors, not `eN` numbers (those are per observation). `ElementSelector { control_type, name,
+  automation_id, path_hint }`; `expect` is the first new stable named element after the step (names with
+  digits and password fields are skipped; its name and ancestor path are parameterized like the action).
 - **Parameterize:** literal strings from the user's request found in `type`/`set` text become `{param_n}`
   (exact substring match). The router extracts params from a new request by aligning against
-  `utterance_examples` (simple template matching first; decider `PickElement`/LLM extraction as fallback).
+  `utterance_examples`: simple template matching first; when word order or wording differs (fixed-word
+  overlap ≥ 0.5) the configured planner model fills the placeholders as JSON, and every value must appear
+  in the request (otherwise the recipe is not used). The model call honours the run's cancel token.
 - **Replay:** for each step: snapshot → resolve selector → if not found or ambiguous → abort replay and fall back to the
-  planner with the recipe as a hint. Every step passes the safety gate. `expect` is checked after settle.
+  planner with the recipe as a hint. Every step passes the safety gate. `expect` is resolved after settle on the
+  next observation (after a real `ok` action only; dry-run simulations skip it); a missing expected element aborts
+  the replay.
 - **Match:** embedding-free in v1: normalized token overlap + same target app + param count fits. Threshold 0.85.
   Ask the user "Run the saved 'mail to X' routine?" the first 3 times; after 3 successes run without asking.
 

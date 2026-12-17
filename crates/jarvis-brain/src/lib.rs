@@ -29,8 +29,9 @@ pub use planner::{
 };
 pub use prompt::{LIVE_PROMPT, PLANNER_PROMPT, PromptBuilder, TurnRecord};
 pub use recipe::{
-    ElementSelector, ExecutedStep, MATCH_THRESHOLD, Params, Recipe, RecipeMatch, RecipeStep,
-    TRUSTED_AFTER, extract_params, fill_step, find_match, record, resolve, selector_for,
+    ElementSelector, ExecutedStep, MATCH_THRESHOLD, NEAR_THRESHOLD, Params, Recipe, RecipeMatch,
+    RecipeStep, TRUSTED_AFTER, appeared, extract_params, extract_params_with_model, fill_expect,
+    fill_step, find_match, near_matches, params_from_reply, record, resolve, selector_for,
 };
 pub use reflex::{DEFAULT_SCROLL, REPEAT_WINDOW, Reflex, ReflexGrammar, click_at};
 pub use runlog::{RunEvent, RunRecorder};

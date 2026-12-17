@@ -141,6 +141,7 @@ mod tests {
             steps: vec![RecipeStep {
                 action_template: template.to_owned(),
                 target: None,
+                expect: None,
             }],
             app: "app.exe".to_owned(),
             created: "t".to_owned(),

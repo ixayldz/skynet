@@ -262,6 +262,28 @@ pub(crate) struct VoiceStart {
     pub pointer: Option<Point>,
 }
 
+/// The best saved recipe for `task` and its parameter values: template matching first,
+/// then the planner model fills the parameters of a near recipe (`docs/07-BRAIN.md` §9).
+async fn match_recipe(
+    recipes: &[jarvis_brain::Recipe],
+    task: &str,
+    adapter: &dyn ModelAdapter,
+    cancel: &CancellationToken,
+) -> Option<(jarvis_brain::Recipe, Vec<(String, String)>)> {
+    if let Some((recipe, params, _)) = jarvis_brain::find_match(recipes, task) {
+        return Some((recipe.clone(), params));
+    }
+    for (recipe, template) in jarvis_brain::near_matches(recipes, task) {
+        if let Some(params) =
+            jarvis_brain::extract_params_with_model(adapter, template, &recipe.params, task, cancel)
+                .await
+        {
+            return Some((recipe.clone(), params));
+        }
+    }
+    None
+}
+
 /// Everything a task needs that outlives one task (`jarvis run`, `jarvis listen`).
 pub(crate) struct TaskContext {
     pub paths: Paths,
@@ -342,9 +364,10 @@ impl TaskContext {
     async fn pick_recipe(
         &self,
         task: &str,
+        cancel: &CancellationToken,
     ) -> Option<(jarvis_brain::Recipe, Vec<(String, String)>)> {
         let recipes = crate::recipes_cmd::load_all(&self.paths.recipes_dir());
-        let (recipe, params, _) = jarvis_brain::find_match(&recipes, task)?;
+        let (recipe, params) = match_recipe(&recipes, task, self.adapter.as_ref(), cancel).await?;
         if recipe.success_count < jarvis_brain::TRUSTED_AFTER {
             let question = format!(
                 "Run the saved routine `{}` (no model call)? [y/N]",
@@ -361,7 +384,7 @@ impl TaskContext {
                 return None;
             }
         }
-        Some((recipe.clone(), params))
+        Some((recipe, params))
     }
 
     /// Terminal toasts plus the screen overlay.
@@ -454,7 +477,7 @@ impl TaskContext {
         .with_target_elevated(Arc::new(jarvis_input::window_is_elevated))
         .with_initial_target(hwnd)
         .with_prefetched_observation(prefetched)
-        .with_cancel(cancel);
+        .with_cancel(cancel.clone());
         if let Some(speaker) = &self.speaker {
             planner = planner.with_speaker(Arc::clone(speaker));
         }
@@ -471,7 +494,7 @@ impl TaskContext {
             Some((reflex, pointer)) => planner.run_reflex(task, reflex, mode, pointer).await,
             None => {
                 let routine = if self.use_recipes {
-                    self.pick_recipe(task).await
+                    self.pick_recipe(task, &cancel).await
                 } else {
                     None
                 };
@@ -994,6 +1017,55 @@ mod tests {
         assert!(
             text.contains("2 actions, total ms p50 600, p95 600"),
             "{text}"
+        );
+    }
+
+    fn recipe_with_param() -> jarvis_brain::Recipe {
+        jarvis_brain::Recipe {
+            id: "app-search".to_owned(),
+            utterance_examples: vec!["Search for {param_1}".to_owned()],
+            params: vec!["param_1".to_owned()],
+            steps: Vec::new(),
+            app: "app.exe".to_owned(),
+            created: "t".to_owned(),
+            success_count: 0,
+            fail_count: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn recipe_match_falls_back_to_the_model_only_for_near_requests() {
+        let recipes = [recipe_with_param()];
+        let cancel = CancellationToken::new();
+        let never = jarvis_models::FakeAdapter::from_script(
+            "fake:never",
+            "!error auth",
+            jarvis_core::model::Capabilities::default(),
+            7,
+        );
+        let (recipe, params) = match_recipe(&recipes, "Search for kedi", &never, &cancel)
+            .await
+            .expect("the template matches without a model call");
+        assert_eq!(recipe.id, "app-search");
+        assert_eq!(params, [("param_1".to_owned(), "kedi".to_owned())]);
+
+        let model = jarvis_models::FakeAdapter::from_script(
+            "fake:extract",
+            "```json\n{\"param_1\": \"köpek\"}\n```",
+            jarvis_core::model::Capabilities::default(),
+            7,
+        );
+        let (recipe, params) =
+            match_recipe(&recipes, "Please, search for köpek now", &model, &cancel)
+                .await
+                .expect("a near request asks the model for the parameters");
+        assert_eq!(recipe.id, "app-search");
+        assert_eq!(params, [("param_1".to_owned(), "köpek".to_owned())]);
+        assert!(
+            match_recipe(&recipes, "hava nasıl", &model, &cancel)
+                .await
+                .is_none(),
+            "unrelated requests do not reach the model"
         );
     }
 }

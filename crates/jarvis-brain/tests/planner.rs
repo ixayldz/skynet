@@ -1404,10 +1404,12 @@ async fn a_recipe_replays_on_renumbered_elements_without_a_model_call() {
                 text: "kedi".to_owned(),
             },
             target: selector_for(&recorded_tree, el(4)),
+            expect: None,
         },
         ExecutedStep {
             action: Action::Invoke { el: el(5) },
             target: selector_for(&recorded_tree, el(5)),
+            expect: None,
         },
     ];
     let recipe = record("Search for kedi", &steps, "app.exe", "t").unwrap();
@@ -1451,6 +1453,7 @@ async fn a_recipe_stops_when_an_element_is_missing() {
     let steps = vec![ExecutedStep {
         action: Action::Invoke { el: el(5) },
         target: selector_for(&recorded_tree, el(5)),
+        expect: None,
     }];
     let recipe = record("press go", &steps, "app.exe", "t").unwrap();
     let h = harness(
@@ -1615,4 +1618,129 @@ async fn user_input_does_not_pause_background_mode() {
     let mut planner = planner.with_user_input(counter);
     let outcome = planner.run("write hello", Mode::Background).await;
     assert!(matches!(outcome, TaskOutcome::Done { .. }), "{outcome:?}");
+}
+
+#[tokio::test]
+async fn a_recipe_stops_when_a_step_does_not_have_its_recorded_effect() {
+    use jarvis_brain::{ElementSelector, ExecutedStep, record, selector_for};
+
+    let recorded_tree = search_observation(4, 5).tree;
+    let steps = vec![ExecutedStep {
+        action: Action::Invoke { el: el(5) },
+        target: selector_for(&recorded_tree, el(5)),
+        expect: Some(ElementSelector {
+            control_type: "text".to_owned(),
+            name: "Results".to_owned(),
+            automation_id: String::new(),
+            path_hint: Vec::new(),
+        }),
+    }];
+    let recipe = record("press go", &steps, "app.exe", "t").unwrap();
+    let h = harness_with(
+        "",
+        vec![search_observation(4, 5); 4],
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner;
+    let outcome = planner
+        .run_recipe("press go", &recipe, &[], Mode::Background)
+        .await;
+    assert!(
+        matches!(&outcome, TaskOutcome::Failed { reason } if reason.contains("did not show")),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_verified_task_records_what_appeared_after_each_step() {
+    let script = "set e4 \"kedi\"\n---\ninvoke e5\n---\ndone \"searched\"";
+    let search = search_observation(4, 5);
+    let mut results = search_observation(4, 5);
+    let mut label = UiNode::new(el(20), "text", "Results for kedi");
+    label.depth = 1;
+    results.tree.nodes.push(label);
+    let observations = vec![
+        search.clone(),
+        search,
+        results.clone(),
+        results.clone(),
+        results.clone(),
+    ];
+    let h = harness_with(
+        script,
+        observations,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner;
+    let outcome = planner.run("Search for kedi", Mode::Background).await;
+    assert!(
+        matches!(outcome, TaskOutcome::Done { verified: true, .. }),
+        "{outcome:?}"
+    );
+    let recipe = planner.recipe_for(&outcome, "t").expect("recorded");
+    assert_eq!(recipe.steps[0].expect, None);
+    assert_eq!(
+        recipe.steps[1].expect.as_ref().map(|e| e.name.as_str()),
+        Some("Results for {param_1}"),
+        "the effect is recorded and parameterized"
+    );
+}
+
+#[tokio::test]
+async fn a_recipe_replay_fills_the_recorded_effect_with_the_new_parameters() {
+    use jarvis_brain::{ElementSelector, ExecutedStep, find_match, record, selector_for};
+
+    let recorded_tree = search_observation(4, 5).tree;
+    let steps = vec![
+        ExecutedStep {
+            action: Action::Set {
+                el: el(4),
+                text: "kedi".to_owned(),
+            },
+            target: selector_for(&recorded_tree, el(4)),
+            expect: None,
+        },
+        ExecutedStep {
+            action: Action::Invoke { el: el(5) },
+            target: selector_for(&recorded_tree, el(5)),
+            expect: Some(ElementSelector {
+                control_type: "text".to_owned(),
+                name: "Results for kedi".to_owned(),
+                automation_id: String::new(),
+                path_hint: Vec::new(),
+            }),
+        },
+    ];
+    let recipe = record("Search for kedi", &steps, "app.exe", "t").unwrap();
+    let recipes = vec![recipe];
+    let (recipe, params, _) = find_match(&recipes, "search for köpek").expect("match");
+    let mut results = search_observation(14, 15);
+    let mut label = UiNode::new(el(20), "text", "Results for köpek");
+    label.depth = 1;
+    results.tree.nodes.push(label);
+    let h = harness_with(
+        "",
+        vec![
+            search_observation(14, 15),
+            search_observation(14, 15),
+            results.clone(),
+            results.clone(),
+            results,
+        ],
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner;
+    let outcome = planner
+        .run_recipe("search for köpek", recipe, &params, Mode::Background)
+        .await;
+    assert!(
+        matches!(outcome, TaskOutcome::Done { verified: true, .. }),
+        "{outcome:?}"
+    );
 }
