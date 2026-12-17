@@ -24,6 +24,7 @@ Action language for `act` (one per line; strings use double quotes with \" \\ \n
 - open "app, path, folder or URL"
 - wait settle [ms] | wait ms N | wait gone eN [ms] | wait exists "text" [ms] | wait title "text" [ms]
 - point eN|x y|rect x y w h ["label"] | circle target radius | arrow x1 y1 x2 y2 | highlight target | clear
+- mcp server.tool {json arguments}        only when MCP tools are listed in your instructions
 Do not use say/ask/done/fail/note lines here: speak to the user instead.
 
 Examples of `act` lines:

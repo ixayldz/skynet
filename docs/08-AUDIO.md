@@ -71,7 +71,8 @@ If the hold is shorter than 250 ms, treat it as a tap: toggle the panel instead 
   the start and after every tool call; `--images` adds a JPEG.
 - Tools: `act { lines }` runs IR lines one by one through the safety gate (stops at the first refusal/failure;
   say/ask/done/fail/note lines are skipped — the model speaks instead) and returns the results plus the new screen;
-  `observe {}` returns the screen.
+  `observe {}` returns the screen. Configured `[mcp.servers]` tools are listed in the instructions as `mcp server.tool
+  {json}` lines, callable through `act` (gated and confirmed like the planner's MCP calls); dry-run only simulates them.
 - Confirmations: pill, terminal y/N, or a yes/no in the **user's own** input transcript while a confirmation is open;
   the model can never answer one.
 - Reconnect: Gemini Live sessions opt into `sessionResumption`; when the server sends `goAway` the transport opens

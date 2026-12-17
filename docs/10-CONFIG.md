@@ -70,8 +70,9 @@ tts_enabled = true
 http_enabled = false
 http_addr = "127.0.0.1:8766"      # token comes from Credential Manager entry "Jarvis/mcp"
 
-# MCP servers whose tools the planner may use instead of the GUI (T5.7). Started by `jarvis run` and
-# `jarvis listen --run` as child processes (stdio). `command` must be an .exe; for npx/.cmd scripts use
+# MCP servers whose tools the planner and `mcp` lines may use instead of the GUI (T5.7). Started by
+# `jarvis run`, `jarvis listen --run`, `jarvis live` and `jarvis mcp` as child processes (stdio).
+# `command` must be an .exe; for npx/.cmd scripts use
 # command = "cmd" with args = ["/c", "npx", ...]. Tools in `allow` run without a confirmation ("*" = all);
 # every other tool asks first.
 [mcp.servers.files]

@@ -86,6 +86,7 @@ pub fn mcp(args: &McpArgs<'_>) -> anyhow::Result<()> {
         (None, Arc::new(|| false))
     };
     let confirm = ConfirmHub::new();
+    let (tools, mcp_allow) = runtime.block_on(crate::mcp_tools::start(&config.mcp));
     let context = TaskContext {
         speaker: TaskContext::speaker(&config, &runtime, &stop_all),
         screen: TaskContext::screen_overlay(args.no_overlay, &confirm),
@@ -101,8 +102,8 @@ pub fn mcp(args: &McpArgs<'_>) -> anyhow::Result<()> {
         // Unconfirmed recipes would ask on the terminal, which is the protocol channel here.
         use_recipes: false,
         terminal_answers: false,
-        tools: None,
-        mcp_allow: Vec::new(),
+        tools,
+        mcp_allow,
         user_input: guard
             .as_ref()
             .map(|guard| crate::run_cmd::user_input_counter(guard, &runtime)),

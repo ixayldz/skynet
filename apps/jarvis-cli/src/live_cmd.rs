@@ -114,6 +114,7 @@ pub fn live(args: &LiveArgs<'_>) -> anyhow::Result<()> {
     // The session listens and may act: the kill switch is required in every mode.
     let (guard, killed) = start_guard(&config, &runtime, &cancel)?;
     let confirm = ConfirmHub::new();
+    let (tools, mcp_allow) = runtime.block_on(crate::mcp_tools::start(&config.mcp));
     let context = TaskContext {
         screen: TaskContext::screen_overlay(args.no_overlay, &confirm),
         adapter: Arc::new(jarvis_models::FakeAdapter::from_script(
@@ -133,8 +134,8 @@ pub fn live(args: &LiveArgs<'_>) -> anyhow::Result<()> {
         voice_answers: false,
         use_recipes: false,
         terminal_answers: true,
-        tools: None,
-        mcp_allow: Vec::new(),
+        tools,
+        mcp_allow,
         user_input: None,
         model_notes: None,
     };
@@ -157,11 +158,7 @@ async fn session(
     let mode = args.mode;
     let config = RealtimeConfig {
         model: model.to_owned(),
-        instructions: format!(
-            "{}\nCurrent mode: {mode}. In dry-run, actions are only checked and simulated; in guide mode \
-             you only point and explain.",
-            jarvis_brain::LIVE_PROMPT
-        ),
+        instructions: live_instructions(mode, ctx.tools.as_ref()),
         voice: args.voice.map(str::to_owned),
         language: match ctx.config.language {
             Language::Tr => Some("tr".to_owned()),
@@ -326,6 +323,20 @@ async fn session(
     outcome
 }
 
+/// The realtime session's instructions plus the catalog of connected MCP tools, if any.
+fn live_instructions(mode: Mode, tools: Option<&Arc<dyn jarvis_brain::ToolBridge>>) -> String {
+    let mut text = format!(
+        "{}\nCurrent mode: {mode}. In dry-run, actions are only checked and simulated; in guide mode \
+         you only point and explain.",
+        jarvis_brain::LIVE_PROMPT
+    );
+    if let Some(tools) = tools {
+        text.push_str("\n\n");
+        text.push_str(&tools.catalog());
+    }
+    text
+}
+
 fn tools() -> Vec<ToolDecl> {
     vec![
         ToolDecl {
@@ -455,6 +466,28 @@ mod tests {
             Ok((RealtimeVendor::Gemini, "gemini-3.8-live".to_owned()))
         );
         assert!(parse_provider("deepseek:deepseek-flash").is_err());
+    }
+
+    #[test]
+    fn live_instructions_include_the_mcp_catalog() {
+        struct FakeTools;
+        #[async_trait::async_trait]
+        impl jarvis_brain::ToolBridge for FakeTools {
+            fn catalog(&self) -> String {
+                "MCP tools: fake.read_file".to_owned()
+            }
+
+            async fn call(&self, _: &str, _: &str, _: &str) -> Result<String, String> {
+                Ok(String::new())
+            }
+        }
+        let base = live_instructions(Mode::DryRun, None);
+        assert!(base.contains("Current mode: dry-run"));
+        assert!(!base.contains("fake.read_file"), "{base}");
+        let with_tools: Arc<dyn jarvis_brain::ToolBridge> = Arc::new(FakeTools);
+        let text = live_instructions(Mode::Background, Some(&with_tools));
+        assert!(text.contains("MCP tools: fake.read_file"), "{text}");
+        assert!(text.contains("Current mode: background"));
     }
 
     #[test]
