@@ -95,13 +95,38 @@ pub fn run_all(dpi_result: Result<(), String>) -> Vec<Check> {
         check_hooks(),
         check_uia(),
         check_capture(),
-        check_keys(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty())),
-        Check::warn(
-            "Microphone",
-            "not checked yet",
-            "voice arrives in Phase 2; text tasks work without a microphone",
-        ),
+        check_keys(|provider, var| {
+            use jarvis_core::secrets::SecretStore;
+            std::env::var_os(var).is_some_and(|value| !value.is_empty())
+                || jarvis_core::secrets::KeyringStore
+                    .get(provider)
+                    .ok()
+                    .flatten()
+                    .is_some()
+        }),
+        check_microphone(jarvis_audio::input_devices().map_err(|err| err.to_string())),
     ]
+}
+
+/// Microphone rule: at least one input device (needed only for voice).
+#[must_use]
+pub fn check_microphone(devices: Result<Vec<String>, String>) -> Check {
+    match devices {
+        Ok(devices) if !devices.is_empty() => Check::ok(
+            "Microphone",
+            format!("{} input device(s), e.g. {}", devices.len(), devices[0]),
+        ),
+        Ok(_) => Check::warn(
+            "Microphone",
+            "no input device found",
+            "plug in a microphone for voice; text tasks work without one",
+        ),
+        Err(err) => Check::warn(
+            "Microphone",
+            format!("cannot list input devices ({err})"),
+            "check Settings > Privacy > Microphone; text tasks work without one",
+        ),
+    }
 }
 
 /// Renders the report: one line per check, then the fixes, then a summary line.
@@ -187,19 +212,20 @@ pub fn check_dpi(enable_result: Result<(), String>, per_monitor_v2: bool) -> Che
     )
 }
 
-/// Key rule: names of providers with a key in the environment (values are never read out).
-pub fn check_keys(is_set: impl Fn(&str) -> bool) -> Check {
+/// Key rule: names of providers with a key in the environment or Credential Manager
+/// (values are never read out).
+pub fn check_keys(is_set: impl Fn(&str, &str) -> bool) -> Check {
     let present: Vec<&str> = KEY_ENV_VARS
         .iter()
-        .filter(|(_, var)| is_set(var))
+        .filter(|(provider, var)| is_set(provider, var))
         .map(|(provider, _)| *provider)
         .collect();
     if present.is_empty() {
         Check::warn(
             "Model keys",
-            "no API key found in the environment",
-            "set e.g. OPENAI_API_KEY, or use a local model (ollama/LM Studio) which needs no key; \
-             `jarvis keys set` (Windows Credential Manager) arrives in Phase 1",
+            "no API key in the environment or Credential Manager",
+            "store one with `jarvis keys set <vendor>` (e.g. deepseek), or use a local model \
+             (ollama/LM Studio) which needs no key",
         )
     } else {
         Check::ok("Model keys", format!("found: {}", present.join(", ")))
@@ -374,13 +400,28 @@ mod tests {
 
     #[test]
     fn keys_are_listed_by_provider_name_only() {
-        let none = check_keys(|_| false);
+        let none = check_keys(|_, _| false);
         assert_eq!(none.level, Level::Warn);
-        let some = check_keys(|var| {
+        let stored = check_keys(|provider, _| provider == "deepseek");
+        assert_eq!(stored.detail, "found: deepseek");
+        let some = check_keys(|_, var| {
             var == "ANTHROPIC_API_KEY" || var == "GEMINI_API_KEY" || var == "DASHSCOPE_API_KEY"
         });
         assert_eq!(some.level, Level::Ok);
         assert_eq!(some.detail, "found: anthropic, gemini, qwen");
+    }
+
+    #[test]
+    fn microphone_check_never_fails_text_use() {
+        assert_eq!(
+            check_microphone(Ok(vec!["Mic".to_owned()])).level,
+            Level::Ok
+        );
+        assert_eq!(check_microphone(Ok(Vec::new())).level, Level::Warn);
+        assert_eq!(
+            check_microphone(Err("denied".to_owned())).level,
+            Level::Warn
+        );
     }
 
     #[test]

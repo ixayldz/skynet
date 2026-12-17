@@ -426,6 +426,12 @@ enum GuardCommand {
 }
 
 fn main() -> ExitCode {
+    // NFR-8: a panic in any thread releases every key and button Jarvis holds down.
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        jarvis_input::release_held_input();
+        previous(info);
+    }));
     let cli = Cli::parse();
     // All coordinates are physical pixels (`docs/05-WINDOWS-PLATFORM.md` §0); without this,
     // UIA bounds, input coordinates and captured frames disagree on scaled displays.

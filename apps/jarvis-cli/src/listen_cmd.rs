@@ -231,7 +231,7 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                         at: Point::new(0, 0),
                         state: CompanionState::Idle,
                     });
-                    eprintln!("tap (hold longer to speak; the panel arrives in Phase 3)");
+                    eprintln!("tap: hold the talk key longer to speak");
                 }
                 VoiceEvent::NoSpeech => {
                     overlay.show(OverlayCmd::MicIndicator { on: false });

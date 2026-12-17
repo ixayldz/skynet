@@ -180,6 +180,7 @@ impl Injector {
         let mapped = virtual_key(key)?;
         self.send(&[keyboard_input(mapped.vk, false, mapped.extended)])?;
         self.held_keys.push(key);
+        held_registry().keys.push(key);
         Ok(())
     }
 
@@ -197,6 +198,7 @@ impl Injector {
         let mapped = virtual_key(key)?;
         send_inputs(&[keyboard_input(mapped.vk, true, mapped.extended)])?;
         self.held_keys.retain(|held| *held != key);
+        forget_key(key);
         Ok(())
     }
 
@@ -211,6 +213,7 @@ impl Injector {
         let (down, _) = button_flags(button);
         self.send(&[mouse_input(down, 0, 0, 0)])?;
         self.held_buttons.push(button);
+        held_registry().buttons.push(button);
         Ok(())
     }
 
@@ -228,6 +231,7 @@ impl Injector {
         let (_, up) = button_flags(button);
         send_inputs(&[mouse_input(up, 0, 0, 0)])?;
         self.held_buttons.retain(|held| *held != button);
+        forget_button(button);
         Ok(())
     }
 
@@ -317,18 +321,81 @@ impl Injector {
     /// released. Called from [`Drop`], so a panic also releases input.
     pub fn release_all(&mut self) {
         while let Some(button) = self.held_buttons.pop() {
+            forget_button(button);
             let (_, up) = button_flags(button);
             if let Err(err) = send_inputs(&[mouse_input(up, 0, 0, 0)]) {
                 tracing::warn!(%err, "failed to release a held mouse button");
             }
         }
         while let Some(key) = self.held_keys.pop() {
+            forget_key(key);
             let Ok(mapped) = virtual_key(key) else {
                 continue;
             };
             if let Err(err) = send_inputs(&[keyboard_input(mapped.vk, true, mapped.extended)]) {
                 tracing::warn!(%err, "failed to release a held key");
             }
+        }
+    }
+}
+
+/// Every key and button any injector in this process holds down, so a panic in any thread
+/// can release them (NFR-8) without reaching the injector that pressed them.
+#[derive(Debug, Default)]
+struct Held {
+    keys: Vec<Key>,
+    buttons: Vec<MouseButton>,
+}
+
+static HELD: std::sync::Mutex<Held> = std::sync::Mutex::new(Held {
+    keys: Vec::new(),
+    buttons: Vec::new(),
+});
+
+fn held_registry() -> std::sync::MutexGuard<'static, Held> {
+    HELD.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn forget_key(key: Key) {
+    let mut held = held_registry();
+    if let Some(at) = held.keys.iter().position(|k| *k == key) {
+        held.keys.remove(at);
+    }
+}
+
+fn forget_button(button: MouseButton) {
+    let mut held = held_registry();
+    if let Some(at) = held.buttons.iter().position(|b| *b == button) {
+        held.buttons.remove(at);
+    }
+}
+
+/// Takes the keys and buttons still held by any injector (and forgets them).
+fn take_held() -> (Vec<Key>, Vec<MouseButton>) {
+    // `try_lock`: a panic while the registry is locked must not deadlock the panic hook.
+    let mut held = match HELD.try_lock() {
+        Ok(held) => held,
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return (Vec::new(), Vec::new()),
+    };
+    (
+        std::mem::take(&mut held.keys),
+        std::mem::take(&mut held.buttons),
+    )
+}
+
+/// Releases every key and button still held by Jarvis in this process. Call it from a panic
+/// hook (NFR-8); it never blocks and ignores errors.
+pub fn release_held_input() {
+    let (keys, buttons) = take_held();
+    for button in buttons {
+        let (_, up) = button_flags(button);
+        let _ = send_inputs(&[mouse_input(up, 0, 0, 0)]);
+    }
+    for key in keys {
+        if let Ok(mapped) = virtual_key(key) {
+            let _ = send_inputs(&[keyboard_input(mapped.vk, true, mapped.extended)]);
         }
     }
 }
@@ -464,6 +531,18 @@ fn send_inputs(inputs: &[INPUT]) -> Result<(), InputError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_process_registry_tracks_and_hands_out_held_input() {
+        // Bookkeeping only: no input is sent.
+        held_registry().keys.push(Key::Ctrl);
+        held_registry().buttons.push(MouseButton::Left);
+        forget_key(Key::Shift); // not held: ignored
+        let (keys, buttons) = take_held();
+        assert!(keys.contains(&Key::Ctrl), "{keys:?}");
+        assert!(buttons.contains(&MouseButton::Left));
+        assert!(take_held().0.is_empty(), "taken once");
+    }
 
     #[test]
     fn types_ascii_as_unicode_events() {

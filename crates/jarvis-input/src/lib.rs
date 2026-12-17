@@ -15,7 +15,7 @@ mod open;
 
 pub use background::{is_classic_class, make_lparam, post_click, post_text, text_units};
 pub use error::InputError;
-pub use inject::{AbortCheck, Injector};
+pub use inject::{AbortCheck, Injector, release_held_input};
 pub use integrity::window_is_elevated;
 pub use jarvis_core::JARVIS_SIGNATURE;
 pub use mapping::{VirtualScreen, frame_to_screen};
