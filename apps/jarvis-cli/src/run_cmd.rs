@@ -95,6 +95,38 @@ pub(crate) struct Prepared {
     pub provider: ProviderString,
     pub adapter: Arc<dyn ModelAdapter>,
     pub decider: Option<Arc<dyn Decider>>,
+    pub model_notes: Option<String>,
+}
+
+/// Loads optional model notes from `prompts/models/<vendor>.md` under the config dir.
+///
+/// The vendor name is lowercased by [`ProviderString`] and may come from a custom config
+/// value, so only `[A-Za-z0-9_-]` names are looked up (no path separators or `..`).
+pub(crate) fn load_model_notes(paths: &Paths, vendor: &str) -> Option<String> {
+    if vendor.is_empty()
+        || !vendor
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return None;
+    }
+    let path = paths
+        .config_dir()
+        .join("prompts")
+        .join("models")
+        .join(format!("{vendor}.md"));
+    match std::fs::read_to_string(&path) {
+        Ok(text) if !text.trim().is_empty() => Some(text),
+        Ok(_) => None,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => {
+            eprintln!(
+                "warning: could not read model notes {}: {err}",
+                path.display()
+            );
+            None
+        }
+    }
 }
 
 /// Loads config and keys and builds the planner (and optional decider) adapters.
@@ -171,12 +203,14 @@ pub(crate) fn prepare_with(
         }
     };
 
+    let model_notes = load_model_notes(&paths, &provider.vendor);
     Ok(Prepared {
         paths,
         config,
         provider,
         adapter,
         decider,
+        model_notes,
     })
 }
 
@@ -310,6 +344,8 @@ pub(crate) struct TaskContext {
     pub mcp_allow: Vec<String>,
     /// User input events seen by the guard; Drive-mode tasks pause on a change (FR-52).
     pub user_input: Option<Arc<AtomicU64>>,
+    /// Optional planner notes for the vendor (`prompts/models/<vendor>.md`).
+    pub model_notes: Option<String>,
 }
 
 impl TaskContext {
@@ -434,6 +470,7 @@ impl TaskContext {
             confirm_seconds: u32::try_from(self.config.safety.confirm_timeout_s)
                 .unwrap_or(u32::MAX),
             image_policy: self.config.perception.image_policy,
+            model_notes: self.model_notes.clone(),
             ..PlannerConfig::default()
         };
         // Reflexes skip the highlight lead: they aim at < 15 ms to the OS event (NFR-1).
@@ -615,6 +652,7 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
         provider,
         adapter,
         decider,
+        model_notes,
     } = prepare_with(args.planner, args.decider, reflex.is_some())?;
 
     let live = matches!(args.mode, Mode::Background | Mode::Drive);
@@ -666,6 +704,7 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
         user_input: guard
             .as_ref()
             .map(|guard| user_input_counter(guard, &runtime)),
+        model_notes,
     };
     if !args.no_wait {
         eprintln!("click the window Jarvis should work in (or leave the desktop as is)");
@@ -890,6 +929,32 @@ fn voice_summary(records: &[RunRecord]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_notes_load_from_the_config_dir_only_for_safe_vendors() {
+        let dir = std::env::temp_dir().join(format!(
+            "jarvis-notes-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let paths = Paths::from_env(Some(dir.clone().into_os_string())).unwrap();
+        let models = paths.config_dir().join("prompts").join("models");
+        std::fs::create_dir_all(&models).unwrap();
+        std::fs::write(models.join("deepseek.md"), "Use short lines.\n").unwrap();
+        std::fs::write(models.join("empty.md"), "  \n").unwrap();
+        assert_eq!(
+            load_model_notes(&paths, "deepseek").as_deref(),
+            Some("Use short lines.\n")
+        );
+        assert_eq!(load_model_notes(&paths, "openai"), None);
+        assert_eq!(load_model_notes(&paths, "empty"), None);
+        assert_eq!(load_model_notes(&paths, "../prompts/models/deepseek"), None);
+        assert_eq!(load_model_notes(&paths, "deep/seek"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn only_real_user_input_pauses_drive_mode() {

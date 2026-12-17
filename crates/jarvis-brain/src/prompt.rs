@@ -309,6 +309,24 @@ mod tests {
     }
 
     #[test]
+    fn model_notes_become_a_second_static_system_block() {
+        let obs = observation();
+        let plain = PromptBuilder::new().build("x", "screen", &obs, &[], &Capabilities::default());
+        assert_eq!(plain.system.len(), 1);
+        let noted = PromptBuilder::new()
+            .with_model_notes(Some("Short lines only.\n".to_owned()))
+            .build("x", "screen", &obs, &[], &Capabilities::default());
+        assert_eq!(noted.system.len(), 2);
+        assert!(matches!(&noted.system[1], Block::Text(t) if t == "Short lines only.\n"));
+        assert_eq!(noted.messages, plain.messages);
+        assert_eq!(noted.cache_hints, plain.cache_hints);
+        let blank = PromptBuilder::new()
+            .with_model_notes(Some(" \n".to_owned()))
+            .build("x", "screen", &obs, &[], &Capabilities::default());
+        assert_eq!(blank.system.len(), 1);
+    }
+
+    #[test]
     fn image_is_attached_only_for_vision_models() {
         let mut obs = observation();
         obs.frame = Some(Frame {

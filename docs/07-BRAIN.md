@@ -102,7 +102,9 @@ Action language:
 Examples:
 <3 short examples: notepad typing, browser search, settings toggle>
 ```
-Model-specific notes (second static block) are loaded from `prompts/models/<vendor>.md` if present.
+Model-specific notes (second static block) are loaded from `prompts/models/<vendor>.md` if present
+(under the config directory, `%APPDATA%\Jarvis\prompts\models\<vendor>.md`; user-written, never secrets).
+When absent the request goes straight from the main system prompt to the task.
 
 ## 6. Settle detector
 "UI is settled" = **no `UiChange` event and no frame change for `quiet_ms` (default 120 ms)**, measured after a minimum

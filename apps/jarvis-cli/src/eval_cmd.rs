@@ -78,6 +78,7 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
         provider,
         adapter,
         decider,
+        model_notes,
     } = prepare(args.planner, args.decider)?;
     let runnable: Vec<&EvalTask> = tasks
         .iter()
@@ -164,6 +165,7 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
                     limits: jarvis_brain::TaskLimits::from_config(&config.brain),
                     settle: config.settle.clone(),
                     image_policy: config.perception.image_policy,
+                    model_notes: model_notes.clone(),
                     ..PlannerConfig::default()
                 },
             )

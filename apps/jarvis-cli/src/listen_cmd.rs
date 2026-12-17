@@ -95,6 +95,7 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
         provider,
         adapter,
         decider,
+        model_notes,
     } = prepare(args.planner, args.decider)?;
     check_drive_allowed(&config, args.mode)?;
     let stt = build_stt(
@@ -174,6 +175,7 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
         mcp_allow,
         user_input: Some(crate::run_cmd::user_input_counter(&guard, &runtime)),
         use_recipes: true,
+        model_notes,
     };
     let overlay = context.overlay();
     eprintln!(

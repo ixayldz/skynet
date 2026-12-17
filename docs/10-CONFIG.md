@@ -10,6 +10,7 @@
 | Audit | `%LOCALAPPDATA%\Jarvis\audit\YYYY-MM-DD.jsonl` |
 | Recipes | `%LOCALAPPDATA%\Jarvis\recipes\*.toml` |
 | Model caps cache | `%LOCALAPPDATA%\Jarvis\caps.json` |
+| Planner model notes (optional) | `%APPDATA%\Jarvis\prompts\models\<vendor>.md` |
 | Local models | `%LOCALAPPDATA%\Jarvis\models\` |
 Use the `directories` crate (`ProjectDirs::from("", "", "Jarvis")`) — do not hardcode. `JARVIS_HOME` env var overrides
 all paths (used by tests).

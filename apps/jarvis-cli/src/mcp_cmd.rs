@@ -58,6 +58,7 @@ pub fn mcp(args: &McpArgs<'_>) -> anyhow::Result<()> {
         provider,
         adapter,
         decider,
+        model_notes,
     } = prepare_with(args.planner, args.decider, true)?;
     if is_live(args.mode) && !args.allow_live {
         return Err(UsageError(format!(
@@ -105,6 +106,7 @@ pub fn mcp(args: &McpArgs<'_>) -> anyhow::Result<()> {
         user_input: guard
             .as_ref()
             .map(|guard| crate::run_cmd::user_input_counter(guard, &runtime)),
+        model_notes,
     };
     if context.adapter.id().to_string().starts_with("reflex:") {
         eprintln!(
