@@ -11,6 +11,7 @@ mod factory;
 mod fake;
 mod fallback;
 mod gemini;
+mod live_models;
 mod openai_compat;
 mod provider;
 mod realtime;
@@ -29,6 +30,7 @@ pub use factory::{create_adapter, key_env_for};
 pub use fake::FakeAdapter;
 pub use fallback::FallbackAdapter;
 pub use gemini::{Gemini, GeminiParser};
+pub use live_models::list_vendor_models;
 pub use openai_compat::{ChunkParser, OpenAiCompatible, act_tool_schema, list_models};
 pub use provider::{ProviderError, ProviderString};
 pub use realtime::{

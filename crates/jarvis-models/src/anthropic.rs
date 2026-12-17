@@ -157,6 +157,11 @@ impl AnthropicMessages {
         if uses_effort(&self.model) {
             body["output_config"] = json!({ "effort": "low" });
         }
+        if uses_fallbacks(&self.model) {
+            // A safety-classifier refusal is re-run server-side on Anthropic's recommended
+            // model for that category (header `server-side-fallback-2026-07-01`).
+            body["fallbacks"] = json!("default");
+        }
         if req.tools == ToolMode::ActTool {
             body["tools"] = json!([{
                 "name": "act",
@@ -181,7 +186,13 @@ impl AnthropicMessages {
             .post(format!("{}/messages", self.base_url))
             .header("x-api-key", &self.api_key)
             .header("anthropic-version", ANTHROPIC_VERSION)
-            .header("accept", "text/event-stream")
+            .header("accept", "text/event-stream");
+        let response = if body.get("fallbacks").is_some() {
+            response.header("anthropic-beta", SERVER_SIDE_FALLBACK_BETA)
+        } else {
+            response
+        };
+        let response = response
             .json(body)
             .send()
             .await
@@ -192,6 +203,24 @@ impl AnthropicMessages {
             Err(http_error(response).await)
         }
     }
+}
+
+/// Beta header for server-side refusal fallbacks (`fallbacks: "default"`).
+pub const SERVER_SIDE_FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+
+/// Models with server-side refusal fallbacks (`"default"` form): Fable 5.1/5.2 (and Mythos),
+/// Opus 5/5.5 and Sonnet 5.5. Haiku 5.5 has none (a fallback list there is a 400).
+fn uses_fallbacks(model: &str) -> bool {
+    [
+        "claude-fable-5-2",
+        "claude-fable-5-1",
+        "claude-mythos-5-2",
+        "claude-mythos-5-1",
+        "claude-opus-5-5",
+        "claude-opus-5",
+        "claude-sonnet-5-5",
+    ]
+    .contains(&model)
 }
 
 /// `output_config.effort` exists on Claude 4.5+ Opus, 4.6+, 5.x and Fable/Mythos models; it is

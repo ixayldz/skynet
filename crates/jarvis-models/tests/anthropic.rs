@@ -220,3 +220,24 @@ fn native_computer_use_declares_the_toolset() {
     assert_eq!(body["tool_choice"]["type"], "auto");
     assert!(body.get("anthropic-beta").is_none());
 }
+
+#[test]
+fn refusal_fallbacks_are_requested_where_the_model_supports_them() {
+    let body_for = |model: &str| {
+        AnthropicMessages::new(
+            ModelId(format!("anthropic:{model}")),
+            Capabilities::default(),
+            "https://example.invalid/v1",
+            model,
+            "test-key".to_owned(),
+        )
+        .unwrap()
+        .build_body(&ChatRequest::simple("sys", "Task: save"))
+    };
+    for model in ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2"] {
+        assert_eq!(body_for(model)["fallbacks"], "default", "{model}");
+    }
+    for model in ["claude-haiku-5-5", "claude-sonnet-4-6"] {
+        assert!(body_for(model).get("fallbacks").is_none(), "{model}");
+    }
+}

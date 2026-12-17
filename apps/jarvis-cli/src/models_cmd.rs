@@ -13,7 +13,11 @@ pub fn models(vendor: Option<&str>) -> anyhow::Result<()> {
     let catalog = Catalog::load(&paths.config_dir().join("vendors.toml"))
         .map_err(|err| UsageError(err.to_string()))?;
     let key_set = |v: &Vendor| {
-        !v.key_env.is_empty() && std::env::var_os(&v.key_env).is_some_and(|k| !k.is_empty())
+        (!v.key_env.is_empty() && std::env::var_os(&v.key_env).is_some_and(|k| !k.is_empty()))
+            || crate::run_cmd::resolve_key(&catalog, &v.id, &jarvis_core::secrets::KeyringStore)
+                .ok()
+                .flatten()
+                .is_some()
     };
     let text = match vendor {
         None => render_vendors(&catalog, &key_set),
@@ -23,7 +27,11 @@ pub fn models(vendor: Option<&str>) -> anyhow::Result<()> {
                     "unknown vendor `{id}`; run `jarvis models` to see the list"
                 ))
             })?;
-            render_vendor(vendor, key_set(vendor))
+            let mut text = render_vendor(vendor, key_set(vendor));
+            if vendor.list_models {
+                text.push_str(&live_list(&catalog, vendor));
+            }
+            text
         }
     };
     print!("{text}");
@@ -47,6 +55,55 @@ fn render_vendors(catalog: &Catalog, key_set: &dyn Fn(&Vendor) -> bool) -> Strin
     }
     out.push_str("\nDetails: jarvis models <vendor>\n");
     out
+}
+
+/// The vendor's live `GET /models` list, or why it could not be read.
+fn live_list(catalog: &Catalog, vendor: &Vendor) -> String {
+    let Some(base) = vendor.base_url(None) else {
+        return String::new();
+    };
+    let key =
+        match crate::run_cmd::resolve_key(catalog, &vendor.id, &jarvis_core::secrets::KeyringStore)
+        {
+            Ok(key) => key,
+            Err(err) => return format!("  live list: {err}\n"),
+        };
+    if vendor.needs_key() && key.is_none() {
+        return "  live list: store a key first (`jarvis keys set <vendor>`)\n".to_owned();
+    }
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(err) => return format!("  live list: {err}\n"),
+    };
+    let curated: Vec<&str> = vendor.models.iter().map(|m| m.id.as_str()).collect();
+    match runtime.block_on(jarvis_models::list_vendor_models(
+        vendor.adapter,
+        base,
+        key.as_deref(),
+    )) {
+        Ok(ids) => {
+            let extra: Vec<&String> = ids
+                .iter()
+                .filter(|id| !curated.contains(&id.as_str()))
+                .collect();
+            let mut out = format!(
+                "  live list: {} models ({} not in the curated list)\n",
+                ids.len(),
+                extra.len()
+            );
+            for id in extra.iter().take(40) {
+                let _ = writeln!(out, "    {id}");
+            }
+            if extra.len() > 40 {
+                let _ = writeln!(out, "    … and {} more", extra.len() - 40);
+            }
+            out
+        }
+        Err(err) => format!("  live list: not available ({err})\n"),
+    }
 }
 
 fn render_vendor(v: &Vendor, key_set: bool) -> String {
