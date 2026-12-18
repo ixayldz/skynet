@@ -23,7 +23,6 @@ use windows::Win32::UI::Accessibility::{
     UIA_IsSelectionItemPatternAvailablePropertyId, UIA_IsTogglePatternAvailablePropertyId,
     UIA_IsValuePatternAvailablePropertyId, UIA_LocalizedControlTypePropertyId, UIA_NamePropertyId,
     UIA_PROPERTY_ID, UIA_RuntimeIdPropertyId, UIA_ToggleToggleStatePropertyId,
-    UIA_ValueValuePropertyId,
 };
 
 use crate::SnapshotOptions;
@@ -36,7 +35,7 @@ use crate::snapshot::snapshot_window;
 use crate::win::resolve_hwnd;
 
 /// Every property the cache request fetches (`docs/05-WINDOWS-PLATFORM.md` §2).
-const CACHED_PROPERTIES: [UIA_PROPERTY_ID; 21] = [
+const CACHED_PROPERTIES: [UIA_PROPERTY_ID; 20] = [
     UIA_RuntimeIdPropertyId,
     UIA_NamePropertyId,
     UIA_ControlTypePropertyId,
@@ -49,7 +48,6 @@ const CACHED_PROPERTIES: [UIA_PROPERTY_ID; 21] = [
     UIA_IsPasswordPropertyId,
     UIA_AutomationIdPropertyId,
     UIA_ClassNamePropertyId,
-    UIA_ValueValuePropertyId,
     UIA_IsInvokePatternAvailablePropertyId,
     UIA_IsValuePatternAvailablePropertyId,
     UIA_IsTogglePatternAvailablePropertyId,
@@ -67,6 +65,7 @@ pub(crate) enum Request {
         reply: oneshot::Sender<Result<UiTree, UiaError>>,
     },
     Act {
+        scope: Option<(isize, String, bool)>,
         el: ElRef,
         action: ElementAction,
         reply: oneshot::Sender<Result<ActOutcome, UiaError>>,
@@ -113,8 +112,13 @@ pub(crate) fn run(
                 let result = state.snapshot(target, &opts);
                 let _ = reply.send(result);
             }
-            Request::Act { el, action, reply } => {
-                let result = state.act(el, &action);
+            Request::Act {
+                el,
+                action,
+                reply,
+                scope,
+            } => {
+                let result = state.act(el, &action, scope);
                 let _ = reply.send(result);
             }
             Request::Node { el, reply } => {
@@ -139,6 +143,7 @@ struct WorkerState {
     cache: IUIAutomationCacheRequest,
     /// Live elements of the most recent snapshot, keyed by element reference for actions.
     retained: HashMap<ElRef, RetainedElement>,
+    retained_hwnd: isize,
     /// Keeps `eN` stable across snapshots of the same window.
     stable: crate::tree::StableRefs,
     /// UIA change-event registrations for the latest snapshot target.
@@ -153,6 +158,7 @@ impl WorkerState {
             automation,
             cache,
             retained: HashMap::new(),
+            retained_hwnd: 0,
             stable: crate::tree::StableRefs::default(),
             events: EventWatch::new(changes),
         })
@@ -177,6 +183,7 @@ impl WorkerState {
             self.events.watch(&self.automation, hwnd.0 as isize, root);
         }
         // Keep the elements of the latest snapshot alive for element actions.
+        self.retained_hwnd = tree.hwnd;
         self.retained = tree
             .nodes
             .iter()
@@ -190,7 +197,26 @@ impl WorkerState {
         Ok(tree)
     }
 
-    fn act(&mut self, el: ElRef, action: &ElementAction) -> Result<ActOutcome, UiaError> {
+    fn act(
+        &mut self,
+        el: ElRef,
+        action: &ElementAction,
+        scope: Option<(isize, String, bool)>,
+    ) -> Result<ActOutcome, UiaError> {
+        if let Some((expected, app, drive)) = scope {
+            let target = if drive {
+                SnapshotTarget::Foreground
+            } else {
+                SnapshotTarget::Window(expected)
+            };
+            if !matches_private_window(
+                self.retained_hwnd,
+                expected,
+                crate::private_target(target, Some(&app)),
+            ) {
+                return Ok(ActOutcome::Stale(action::StaleReason::IdentityChanged));
+            }
+        }
         let retained = self.retained.get(&el).ok_or(UiaError::UnknownElement(el))?;
         let outcome = action::perform(&retained.element, &retained.node, action)?;
         tracing::debug!(
@@ -238,5 +264,32 @@ fn create_cache(automation: &IUIAutomation) -> Result<IUIAutomationCacheRequest,
             cache.AddProperty(property).map_err(setup)?;
         }
         Ok(cache)
+    }
+}
+
+fn matches_private_window(retained: isize, expected: isize, live: Option<SnapshotTarget>) -> bool {
+    expected != 0 && retained == expected && live == Some(SnapshotTarget::Window(expected))
+}
+
+#[cfg(test)]
+mod private_tests {
+    use super::*;
+
+    #[test]
+    fn requires_same_observed_retained_and_live_window() {
+        let live = Some(SnapshotTarget::Window(3));
+        assert!(matches_private_window(3, 3, live));
+        assert!(!matches_private_window(3, 3, None));
+        assert!(!matches_private_window(
+            3,
+            3,
+            Some(SnapshotTarget::Window(4))
+        ));
+        assert!(!matches_private_window(4, 3, live));
+        assert!(!matches_private_window(
+            0,
+            0,
+            Some(SnapshotTarget::Window(0))
+        ));
     }
 }

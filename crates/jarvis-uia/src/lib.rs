@@ -139,12 +139,13 @@ impl Uia {
     ///
     /// # Errors
     /// Returns [`UiaError::UnknownElement`] when `el` is not part of the latest snapshot,
-    /// [`UiaError::PasswordField`] for `set` on a password field, or
+    /// [`UiaError::PasswordField`] for protected or unclassified fields, or
     /// [`UiaError::WorkerStopped`] when the UIA thread is gone.
     pub fn act(&self, el: ElRef, action: ElementAction) -> Result<ActOutcome, UiaError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .blocking_send(worker::Request::Act {
+                scope: None,
                 el,
                 action,
                 reply: reply_tx,
@@ -164,9 +165,24 @@ impl Uia {
         el: ElRef,
         action: ElementAction,
     ) -> Result<ActOutcome, UiaError> {
+        self.act_scoped_async(el, action, None).await
+    }
+
+    /// When scoped, check the latest snapshot and live process on the UIA thread.
+    /// The scope holds the observed HWND, allowed executable and foreground requirement.
+    ///
+    /// # Errors
+    /// Same as [`Uia::act`]. A mismatched target is stale.
+    pub async fn act_scoped_async(
+        &self,
+        el: ElRef,
+        action: ElementAction,
+        scope: Option<(isize, String, bool)>,
+    ) -> Result<ActOutcome, UiaError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(worker::Request::Act {
+                scope,
                 el,
                 action,
                 reply: reply_tx,
@@ -204,3 +220,4 @@ impl Uia {
         reply_rx.await.map_err(|_| UiaError::WorkerStopped)
     }
 }
+pub use win::private_target;

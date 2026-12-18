@@ -1,6 +1,6 @@
 //! Snapshot of one window into a [`UiTree`] using a pre-built UIA cache request.
 //!
-//! All element reads go through cached properties; no live UIA calls are made during
+//! Value reads are deferred until after pruning. No live UIA calls are made during
 //! the tree walk (`docs/05-WINDOWS-PLATFORM.md` §2).
 
 use std::time::Duration;
@@ -13,9 +13,10 @@ use windows::Win32::System::Variant::{VariantToBoolean, VariantToStringAlloc};
 use windows::Win32::UI::Accessibility::{
     IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement,
     UIA_IsExpandCollapsePatternAvailablePropertyId, UIA_IsInvokePatternAvailablePropertyId,
-    UIA_IsScrollPatternAvailablePropertyId, UIA_IsSelectionItemPatternAvailablePropertyId,
-    UIA_IsTogglePatternAvailablePropertyId, UIA_IsValuePatternAvailablePropertyId, UIA_PROPERTY_ID,
-    UIA_RuntimeIdPropertyId, UIA_ValueValuePropertyId,
+    UIA_IsPasswordPropertyId, UIA_IsScrollPatternAvailablePropertyId,
+    UIA_IsSelectionItemPatternAvailablePropertyId, UIA_IsTogglePatternAvailablePropertyId,
+    UIA_IsValuePatternAvailablePropertyId, UIA_PROPERTY_ID, UIA_RuntimeIdPropertyId,
+    UIA_ValueValuePropertyId,
 };
 use windows::core::{BOOL, BSTR};
 
@@ -70,7 +71,18 @@ fn capture_once(
         element: Some(root),
         children,
     }];
-    let (nodes, elements) = flatten(prune(raw), opts.max_nodes);
+    let (mut nodes, elements) = flatten(prune(raw), opts.max_nodes);
+    for (node, element) in nodes.iter_mut().zip(&elements) {
+        if !node.is_password
+            && node.patterns.contains(&Pattern::Set)
+            && let Some(element) = element
+        {
+            node.is_password = currently_protected(element, true);
+            if !node.is_password {
+                node.value = current_value(element).filter(|text| !text.is_empty());
+            }
+        }
+    }
     let focus = nodes.iter().position(|node| node.focused);
     let tree = UiTree {
         nodes,
@@ -140,7 +152,6 @@ fn extract_node(element: &IUIAutomationElement, depth: u16) -> UiNode {
             element.CachedName(),
             element.CachedAutomationId(),
             element.CachedClassName(),
-            element.CachedIsPassword(),
             element.CachedIsEnabled(),
             element.CachedIsKeyboardFocusable(),
             element.CachedHasKeyboardFocus(),
@@ -153,7 +164,6 @@ fn extract_node(element: &IUIAutomationElement, depth: u16) -> UiNode {
         name,
         automation_id,
         class_name,
-        is_password,
         enabled,
         focusable,
         focused,
@@ -165,19 +175,12 @@ fn extract_node(element: &IUIAutomationElement, depth: u16) -> UiNode {
         |_| "custom".to_owned(),
         |id| control_type_name(id.0).to_owned(),
     );
-    let is_password = flag_or(is_password, false);
+
     let enabled = flag_or(enabled, true);
     let focusable = flag_or(focusable, false);
     let focused = flag_or(focused, false);
     let offscreen = flag_or(offscreen, false);
     let bounds = bounds_raw.ok().and_then(rect_to_rect);
-
-    let value = if is_password {
-        // Password rule: never read ValueValue for password fields.
-        None
-    } else {
-        cached_value(element).filter(|text| !text.is_empty())
-    };
 
     let mut patterns = Vec::new();
     if cached_flag(element, UIA_IsInvokePatternAvailablePropertyId) {
@@ -205,9 +208,12 @@ fn extract_node(element: &IUIAutomationElement, depth: u16) -> UiNode {
     let mut node = UiNode::new(placeholder_el(), control_type, bstr_string(name));
     node.depth = depth;
     node.runtime_id = cached_runtime_id(element);
-    node.value = value;
-    node.is_password = is_password;
+
     node.patterns = patterns;
+    // SAFETY: IsPassword is cached for every node on this UIA thread.
+    node.is_password = protected(unsafe {
+        element.GetCachedPropertyValueEx(UIA_IsPasswordPropertyId, requires_password_flag(&node))
+    });
     node.bounds = bounds;
     node.enabled = enabled;
     node.focusable = focusable;
@@ -246,12 +252,47 @@ fn cached_flag(element: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> boo
     }
 }
 
-fn cached_value(element: &IUIAutomationElement) -> Option<String> {
-    // SAFETY: reads a cached VARIANT (cleared by OwnedVariant) and converts it to a
+// UIA may omit IsPassword on non-input controls. Accept its documented default
+// only for known non-input roles without a value pattern. Errors still fail closed.
+pub(crate) fn requires_password_flag(node: &UiNode) -> bool {
+    node.patterns.contains(&Pattern::Set)
+        || !matches!(
+            node.control_type.as_str(),
+            "button"
+                | "splitbutton"
+                | "checkbox"
+                | "radiobutton"
+                | "hyperlink"
+                | "menuitem"
+                | "tabitem"
+                | "listitem"
+                | "treeitem"
+                | "scrollbar"
+        )
+}
+
+pub(crate) fn currently_protected(element: &IUIAutomationElement, strict: bool) -> bool {
+    // SAFETY: The live element belongs to the calling UIA thread.
+    protected(unsafe { element.GetCurrentPropertyValueEx(UIA_IsPasswordPropertyId, strict) })
+}
+
+fn protected(result: windows::core::Result<windows::Win32::System::Variant::VARIANT>) -> bool {
+    let Ok(value) = result.map(OwnedVariant) else {
+        return true;
+    };
+    // SAFETY: only access the boolean union member after checking the variant tag.
+    unsafe {
+        let data = &value.0.Anonymous.Anonymous;
+        data.vt != windows::Win32::System::Variant::VT_BOOL || data.Anonymous.boolVal.0 != 0
+    }
+}
+
+fn current_value(element: &IUIAutomationElement) -> Option<String> {
+    // SAFETY: reads a live VARIANT (cleared by OwnedVariant) and converts it to a
     // CoTaskMem-allocated UTF-16 string, which is copied and then freed.
     unsafe {
         let variant = element
-            .GetCachedPropertyValue(UIA_ValueValuePropertyId)
+            .GetCurrentPropertyValue(UIA_ValueValuePropertyId)
             .ok()?;
         let variant = OwnedVariant(variant);
         let pwstr = VariantToStringAlloc(&variant.0).ok()?;
@@ -269,5 +310,42 @@ fn cached_runtime_id(element: &IUIAutomationElement) -> Vec<i32> {
         };
         let variant = OwnedVariant(variant);
         variant_to_i32_array(&variant.0)
+    }
+}
+
+#[cfg(test)]
+mod password_tests {
+    use super::*;
+    use windows::Win32::System::Variant::{VARIANT, VT_BOOL};
+
+    #[test]
+    fn input_controls_require_explicit_password_metadata() {
+        let mut button = UiNode::new(placeholder_el(), "button", "Save");
+        assert!(!requires_password_flag(&button));
+        button.patterns.push(Pattern::Set);
+        assert!(requires_password_flag(&button));
+        for role in ["edit", "document", "custom", "combobox"] {
+            assert!(requires_password_flag(&UiNode::new(
+                placeholder_el(),
+                role,
+                ""
+            )));
+        }
+    }
+
+    #[test]
+    fn only_explicit_boolean_false_permits_access() {
+        assert!(protected(Err(windows::core::Error::empty())));
+        assert!(protected(Ok(VARIANT::default())));
+        for flag in [true, false] {
+            let mut value = VARIANT::default();
+            // SAFETY: initialize a fresh VARIANT with the matching boolean tag and payload.
+            unsafe {
+                let data = &mut value.Anonymous.Anonymous;
+                data.vt = VT_BOOL;
+                data.Anonymous.boolVal = flag.into();
+            }
+            assert_eq!(protected(Ok(value)), flag);
+        }
     }
 }

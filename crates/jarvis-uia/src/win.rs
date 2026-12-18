@@ -135,3 +135,34 @@ fn process_name(pid: u32) -> String {
         .file_name()
         .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned())
 }
+
+/// Pin the allowed window before reading its title, UIA tree or pixels. A missing
+/// process identity, blank allowlist or inaccessible window fails closed.
+#[must_use]
+pub fn private_target(target: SnapshotTarget, private_app: Option<&str>) -> Option<SnapshotTarget> {
+    let Some(app) = private_app else {
+        return Some(target);
+    };
+    let app = app.trim();
+    if app.is_empty() {
+        return None;
+    }
+    let hwnd = resolve_hwnd(target).ok()?;
+    process_name(window_pid(hwnd))
+        .eq_ignore_ascii_case(app)
+        .then_some(SnapshotTarget::Window(hwnd.0 as isize))
+}
+
+#[cfg(test)]
+mod privacy_tests {
+    use super::*;
+
+    #[test]
+    fn blank_allowlist_blocks_without_touching_the_desktop() {
+        assert_eq!(private_target(SnapshotTarget::Foreground, Some(" ")), None);
+        assert_eq!(
+            private_target(SnapshotTarget::Foreground, None),
+            Some(SnapshotTarget::Foreground)
+        );
+    }
+}

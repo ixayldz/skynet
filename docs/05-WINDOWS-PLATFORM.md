@@ -77,7 +77,7 @@ Enable only the features you need in each crate's `Cargo.toml`. Typical features
   - Properties: `UIA_RuntimeIdPropertyId, UIA_NamePropertyId, UIA_ControlTypePropertyId,
     UIA_LocalizedControlTypePropertyId, UIA_BoundingRectanglePropertyId, UIA_IsOffscreenPropertyId,
     UIA_IsEnabledPropertyId, UIA_HasKeyboardFocusPropertyId, UIA_IsKeyboardFocusablePropertyId,
-    UIA_IsPasswordPropertyId, UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId, UIA_ValueValuePropertyId,
+    UIA_IsPasswordPropertyId, UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId,
     UIA_IsInvokePatternAvailablePropertyId, UIA_IsValuePatternAvailablePropertyId,
     UIA_IsTogglePatternAvailablePropertyId, UIA_IsExpandCollapsePatternAvailablePropertyId,
     UIA_IsSelectionItemPatternAvailablePropertyId, UIA_IsScrollPatternAvailablePropertyId,
@@ -86,7 +86,7 @@ Enable only the features you need in each crate's `Cargo.toml`. Typical features
 - Root: `ElementFromHandleBuildCache(hwnd, cacheRequest)` for the foreground window (`GetForegroundWindow`).
 - Walk cached children with `GetCachedChildren()` — **no live calls during the walk**.
 - Stop at max depth/max nodes (`03-ACTION-IR.md` §5). Skip offscreen subtrees.
-- **Password rule:** if `IsPassword` is true, never read `ValueValue`; store `value = Hidden`.
+- **Password rule:** Omit `ValueValue` from the bulk cache. After pruning, read a value only for a retained value-pattern node with explicit cached and current `IsPassword=false`. Treat missing or failed metadata on input fields as protected. Recheck before an element action. In private mode, pin the allowed window before requesting its tree and check the returned process again.
 - Output: `UiTree { nodes: Vec<UiNode>, focus: Option<usize>, window_title, process_name, pid, hwnd }`.
   Keep the `IUIAutomationElement` pointers in a thread-local map keyed by `ElementKey` for later actions
   (cleared on next snapshot except elements still referenced).
@@ -151,7 +151,7 @@ enabled, and its bbox moved less than 30 px; else return `ActionOutcome::Stale` 
 ### UIPI limitation
 - A normal-integrity process cannot inject into elevated windows. Detect target integrity
   (`OpenProcessToken` + `GetTokenInformation(TokenIntegrityLevel)`); if higher, return
-  `Refused("target runs as administrator")`. `uiAccess=true` signing is Phase 5 (T5.4).
+  `Refused("target runs as administrator")`. `uiAccess=true` signing is Phase 5 (T5.3).
 
 ## 4. Guard: hooks, kill switch, user input (`jarvis-guard`)
 

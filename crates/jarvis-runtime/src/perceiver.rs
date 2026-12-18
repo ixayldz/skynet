@@ -13,10 +13,10 @@ use jarvis_core::CoreError;
 use jarvis_core::config::{ImagePolicy, PerceptionConfig};
 use jarvis_core::ir::ObsId;
 use jarvis_core::mode::Mode;
-use jarvis_core::obs::{Observation, RenderOptions, UiTree, frame_marks};
+use jarvis_core::obs::{Frame, Observation, RenderOptions, UiTree, frame_marks};
 use jarvis_core::traits::{ObserveRequest, Perceiver, UiChange};
 use jarvis_uia::{SnapshotOptions, SnapshotTarget, Uia};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 /// How long one frame may take before the observation goes without it.
 const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
@@ -30,6 +30,29 @@ struct CachedSession {
     target: CaptureTarget,
     capture: Arc<Capture>,
     last_used: Instant,
+    relay: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for CachedSession {
+    fn drop(&mut self) {
+        self.relay.abort();
+    }
+}
+
+// Settle observes watch versions only. Never retain or forward image bytes here.
+async fn relay_changes(
+    mut source: watch::Receiver<Option<Frame>>,
+    changes: watch::Sender<Option<Frame>>,
+) {
+    while source.changed().await.is_ok() {
+        if source
+            .borrow_and_update()
+            .as_ref()
+            .is_some_and(|frame| frame.dirty)
+        {
+            changes.send_replace(None);
+        }
+    }
 }
 
 /// Produces observations from the live desktop.
@@ -45,6 +68,7 @@ pub struct WindowsPerceiver {
     private_app: Option<String>,
     /// The live capture session of the current target, reused across observations.
     sessions: Arc<Mutex<Option<CachedSession>>>,
+    frame_changes: watch::Sender<Option<Frame>>,
     next_obs: AtomicU64,
 }
 
@@ -59,6 +83,10 @@ pub fn private_filter(tree: UiTree, private_app: Option<&str>) -> (UiTree, Optio
     if !app.is_empty() && tree.process_name.eq_ignore_ascii_case(app) {
         return (tree, None);
     }
+    hidden_window(app)
+}
+
+fn hidden_window(app: &str) -> (UiTree, Option<String>) {
     let hidden = UiTree {
         nodes: Vec::new(),
         focus: None,
@@ -103,8 +131,15 @@ impl WindowsPerceiver {
                 .private_mode
                 .then(|| perception.private_app.clone()),
             sessions: Arc::new(Mutex::new(None)),
+            frame_changes: watch::channel(None).0,
             next_obs: AtomicU64::new(1),
         }
+    }
+
+    /// Settle notifications across capture sessions. Only the watch version changes.
+    #[must_use]
+    pub fn subscribe_frames(&self) -> watch::Receiver<Option<Frame>> {
+        self.frame_changes.subscribe()
     }
 
     /// Returns the live capture session for `target`, reusing the cached one when it is
@@ -112,6 +147,7 @@ impl WindowsPerceiver {
     async fn capture_session(&self, target: CaptureTarget) -> Result<Arc<Capture>, String> {
         let sessions = Arc::clone(&self.sessions);
         let options = self.capture.clone();
+        let changes = self.frame_changes.clone();
         let (capture, fresh) =
             tokio::task::spawn_blocking(move || -> Result<(Arc<Capture>, bool), String> {
                 let mut guard = sessions.lock().unwrap_or_else(PoisonError::into_inner);
@@ -128,6 +164,7 @@ impl WindowsPerceiver {
                     target,
                     capture: Arc::clone(&capture),
                     last_used: Instant::now(),
+                    relay: tokio::spawn(relay_changes(capture.latest(), changes)),
                 });
                 Ok((capture, true))
             })
@@ -142,14 +179,18 @@ impl WindowsPerceiver {
     /// Closes the cached session when no frame is requested for [`SESSION_IDLE_TTL`], so
     /// an idle Jarvis holds no capture session (0 fps, no capture indicator).
     fn spawn_reaper(&self, target: CaptureTarget, capture: &Arc<Capture>) {
-        let sessions = Arc::clone(&self.sessions);
-        let watched = Arc::clone(capture);
+        let sessions = Arc::downgrade(&self.sessions);
+        let watched = Arc::downgrade(capture);
         tokio::spawn(async move {
             let mut wait = SESSION_IDLE_TTL;
             loop {
                 tokio::time::sleep(wait).await;
-                let sessions = Arc::clone(&sessions);
-                let watched = Arc::clone(&watched);
+                let Some(sessions) = sessions.upgrade() else {
+                    break;
+                };
+                let Some(watched) = watched.upgrade() else {
+                    break;
+                };
                 let checked = tokio::task::spawn_blocking(move || {
                     let mut guard = sessions.lock().unwrap_or_else(PoisonError::into_inner);
                     let idle = guard.as_ref().and_then(|cached| {
@@ -239,13 +280,18 @@ impl Perceiver for WindowsPerceiver {
         let target = req
             .hwnd
             .map_or(SnapshotTarget::Foreground, SnapshotTarget::Window);
-        let tree = self
-            .uia
-            .snapshot_async(target, &self.snapshot)
-            .await
-            .map_err(|err| CoreError::Other(err.to_string()))?;
+        let app = self.private_app.as_deref();
+        let (tree, hidden) = if let Some(target) = jarvis_uia::private_target(target, app) {
+            let tree = self
+                .uia
+                .snapshot_async(target, &self.snapshot)
+                .await
+                .map_err(|err| CoreError::Other(err.to_string()))?;
+            private_filter(tree, app)
+        } else {
+            hidden_window(app.unwrap_or_default().trim())
+        };
         let obs_id = ObsId(self.next_obs.fetch_add(1, Ordering::Relaxed));
-        let (tree, hidden) = private_filter(tree, self.private_app.as_deref());
         let mut observation = Observation::new(obs_id, self.mode, tree);
         if let Some(note) = hidden {
             observation.errors.push(note);
@@ -307,6 +353,30 @@ mod tests {
     use super::*;
     use jarvis_core::ir::ElRef;
     use jarvis_core::obs::UiNode;
+
+    #[tokio::test]
+    async fn settle_relay_ignores_clean_frames_and_survives_session_changes() {
+        let (changes, mut receiver) = watch::channel(None);
+        for dirty in [false, true, false, true] {
+            let (tx, source) = watch::channel(None);
+            tx.send_replace(Some(Frame {
+                id: 1,
+                captured_at: Instant::now(),
+                width: 1,
+                height: 1,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                origin_x: 0,
+                origin_y: 0,
+                jpeg: Vec::new().into(),
+                dirty,
+            }));
+            drop(tx);
+            relay_changes(source, changes.clone()).await;
+            assert_eq!(receiver.has_changed().expect("open"), dirty);
+            assert!(receiver.borrow_and_update().is_none());
+        }
+    }
 
     fn tree(process: &str) -> UiTree {
         UiTree {

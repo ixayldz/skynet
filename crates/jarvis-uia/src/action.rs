@@ -217,11 +217,16 @@ pub(crate) fn perform(
     node: &UiNode,
     action: &ElementAction,
 ) -> Result<ActOutcome, UiaError> {
-    if node.is_password && matches!(action, ElementAction::Set { .. }) {
+    if node.is_password {
         return Err(UiaError::PasswordField(node.el));
     }
     if let Err(reason) = check_fresh(element, node) {
         return Ok(ActOutcome::Stale(reason));
+    }
+    let strict = matches!(action, ElementAction::Set { .. })
+        || crate::snapshot::requires_password_flag(node);
+    if crate::snapshot::currently_protected(element, strict) {
+        return Err(UiaError::PasswordField(node.el));
     }
     let attempt = match action {
         ElementAction::Invoke => try_invoke(element),

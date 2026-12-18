@@ -18,6 +18,7 @@ use jarvis_brain::KillCheck;
 #[derive(Clone)]
 pub struct WindowsActuator {
     uia: Uia,
+    private_app: Option<String>,
     injector: Arc<Mutex<Injector>>,
 }
 
@@ -33,8 +34,16 @@ impl WindowsActuator {
     pub fn new(uia: Uia, killed: KillCheck) -> Self {
         Self {
             uia,
+            private_app: None,
             injector: Arc::new(Mutex::new(Injector::with_abort(killed))),
         }
+    }
+
+    /// In private mode, permit only window-bound UIA operations on the chosen app.
+    #[must_use]
+    pub fn with_privacy(mut self, config: &jarvis_core::config::PerceptionConfig) -> Self {
+        self.private_app = config.private_mode.then(|| config.private_app.clone());
+        self
     }
 
     /// Runs `work` with the injector on a blocking thread (injection may sleep between
@@ -62,9 +71,19 @@ impl WindowsActuator {
     async fn element(&self, el: ElRef, action: ElementAction, ctx: &ExecContext) -> ActionOutcome {
         let name = action.name();
         let fallback_action = action.clone();
-        match self.uia.act_async(el, action).await {
+        let scope = self.private_app.as_ref().map(|app| {
+            (
+                ctx.hwnd.unwrap_or_default(),
+                app.clone(),
+                ctx.mode == Mode::Drive,
+            )
+        });
+        match self.uia.act_scoped_async(el, action, scope).await {
             Ok(ActOutcome::Ok) => ActionOutcome::Ok,
             Ok(ActOutcome::Stale(_)) | Err(UiaError::UnknownElement(_)) => ActionOutcome::Stale,
+            Ok(ActOutcome::Unsupported) if self.private_app.is_some() => {
+                ActionOutcome::Refused("private mode disables raw input fallbacks".to_owned())
+            }
             Ok(ActOutcome::Unsupported) if ctx.mode == Mode::Drive => {
                 self.drive_fallback(el, fallback_action).await
             }
@@ -72,7 +91,7 @@ impl WindowsActuator {
                 "{el} has no UI Automation pattern for `{name}`; needs Drive mode"
             )),
             Err(UiaError::PasswordField(_)) => {
-                ActionOutcome::Refused("refusing to set a password field".to_owned())
+                ActionOutcome::Refused("refusing to act on a protected field".to_owned())
             }
             Err(err) => ActionOutcome::Error(err.to_string()),
         }
@@ -122,6 +141,14 @@ impl Actuator for WindowsActuator {
         action: &Action,
         ctx: &ExecContext,
     ) -> Result<ActionOutcome, CoreError> {
+        let element = ElementAction::from_ir(action);
+        if let Some(app) = &self.private_app
+            && !private_action_allowed(app, ctx.hwnd, element.is_some())
+        {
+            return Ok(ActionOutcome::Refused(
+                "private mode requires an element in the chosen app".to_owned(),
+            ));
+        }
         if let Some(hwnd) = ctx.hwnd {
             if jarvis_input::window_is_elevated(hwnd) {
                 return Ok(ActionOutcome::Refused(
@@ -129,7 +156,7 @@ impl Actuator for WindowsActuator {
                 ));
             }
         }
-        if let Some((el, element_action)) = ElementAction::from_ir(action) {
+        if let Some((el, element_action)) = element {
             return Ok(self.element(el, element_action, ctx).await);
         }
         let drive = ctx.mode == Mode::Drive;
@@ -198,5 +225,24 @@ impl Actuator for WindowsActuator {
                 .release_all();
         })
         .await;
+    }
+}
+
+// SendInput and posted input cannot guarantee routing to the observed control.
+fn private_action_allowed(app: &str, hwnd: Option<isize>, element: bool) -> bool {
+    element && !app.trim().is_empty() && hwnd.is_some_and(|id| id != 0)
+}
+
+#[cfg(test)]
+mod privacy_tests {
+    use super::*;
+
+    #[test]
+    fn private_mode_blocks_hidden_targets_and_unbound_input() {
+        assert!(!private_action_allowed("app.exe", None, true));
+        assert!(!private_action_allowed("app.exe", Some(0), true));
+        assert!(!private_action_allowed(" ", Some(1), true));
+        assert!(!private_action_allowed("app.exe", Some(1), false));
+        assert!(private_action_allowed("app.exe", Some(1), true));
     }
 }

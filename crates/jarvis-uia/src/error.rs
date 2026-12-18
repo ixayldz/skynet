@@ -36,8 +36,8 @@ pub enum UiaError {
     /// The element reference is not part of the most recent snapshot.
     #[error("element {0} is not in the most recent observation")]
     UnknownElement(ElRef),
-    /// Refused to send a value to a password field.
-    #[error("refusing to set a password field ({0})")]
+    /// Refused to act on a protected or unclassified field.
+    #[error("refusing to act on a password field or unclassified control ({0})")]
     PasswordField(ElRef),
     /// The UIA worker thread exited.
     #[error("the UI Automation thread stopped")]
