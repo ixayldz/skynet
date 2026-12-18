@@ -46,10 +46,15 @@ pub trait Tts: Send + Sync {
 ```
 1. `WindowsTts` — `Windows.Media.SpeechSynthesis.SpeechSynthesizer` (feature `Media_SpeechSynthesis`), pick a voice
    matching the language (Turkish voice if installed: "Microsoft Tolga"; else tell the user how to add it), play via
-   `Windows.Media.Playback.MediaPlayer`. No network, no key. Default.
+   `cpal`. No network, no key. Default.
 2. `OpenAiCompatibleTts` (P1) — `POST {base}/audio/speech`, stream audio chunks, play as they arrive.
 - Long replies: split into sentences and start speaking the first sentence immediately.
 - `cancel` stops playback within 50 ms (FR-4 barge-in: PTT down or VAD speech → cancel TTS).
+
+Run the Windows output latency check manually on a machine with a default output device.
+`cargo test -p jarvis-audio --test windows_tts cpal_playback_stops_quickly_on_cancel -- --ignored --nocapture`
+plays silence and measures cancellation through stream teardown. The limit is strictly below 50 ms.
+Check audible cutoff separately with `jarvis say "Görev tamamlandı." --lang tr --stop-after 700`.
 
 ## 5. Push-to-talk flow
 ```

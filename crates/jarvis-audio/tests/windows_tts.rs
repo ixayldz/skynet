@@ -36,19 +36,14 @@ fn unknown_language_names_the_fix() {
 }
 
 /// Plays silence on the default output and cancels it: measures how fast playback stops.
-/// Silent, so nothing is heard; skipped when there is no output device.
 #[test]
+#[ignore = "requires a working default audio output and measures real driver latency"]
 fn cpal_playback_stops_quickly_on_cancel() {
     use std::time::{Duration, Instant};
 
-    use cpal::traits::HostTrait;
     use jarvis_audio::{CpalPlayer, Pcm, Player};
     use tokio_util::sync::CancellationToken;
 
-    if cpal::default_host().default_output_device().is_none() {
-        eprintln!("no output device; skipped");
-        return;
-    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()

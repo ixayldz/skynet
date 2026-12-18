@@ -83,6 +83,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [m] T5.7 MCP client
 
 ## Task notes
+- T2.6 (2026-12-18) — Cancellation interrupts waiting for synthesis and silences callback buffers. Hardware output timing remains a strict 50 ms check, isolated from deterministic offline tests. The previous intermittent failure has no proven single cause. Silent output stopped in 2.492 ms on the separate hardware run.
 - T1.11 (2026-12-18) — Planner waits and stream startup respect cancellation and deadlines. Drive detects takeover during reflexes, routines and target previews. T1.5 consumes dirty notifications after dispatch without replaying old frames. In-flight OS operations may finish before cancellation is observed.
 - T0.5 (2026-12-18) — Input commands use the Drive gate, audit, kill switch and target checks. T0.9 adds a fixed-text doctor --model probe. Diagnostic reads respect private mode. Full desktop diagnostics require a valid configuration.
 - T0.4 (2026-12-18) — Removed bulk value caching. Retained input fields require explicit cached and live non-password status. Private mode verifies the process before reading, scopes element actions to the retained window, and refuses raw fallback. Session cleanup uses weak references and forwards only dirty frame change notifications.

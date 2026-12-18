@@ -151,14 +151,22 @@ impl Tts for SpeechPipeline {
             let lang = lang.clone();
             tokio::task::spawn_blocking(move || synth.synthesize(&sentence, &lang))
         };
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
         let mut next = Some(synthesize(first));
-        while let Some(job) = next.take() {
+        while let Some(mut job) = next.take() {
+            let pcm = tokio::select! {
+                biased;
+                () = cancel.cancelled() => {
+                    job.abort();
+                    return Ok(());
+                }
+                result = &mut job => result.map_err(|e| TtsError::Synthesis(e.to_string()))??,
+            };
             if cancel.is_cancelled() {
                 return Ok(());
             }
-            let pcm = job
-                .await
-                .map_err(|e| TtsError::Synthesis(e.to_string()))??;
             // Start the next sentence while this one plays.
             next = sentences.next().map(&synthesize);
             if !self.player.play(pcm, &cancel).await? {
@@ -173,6 +181,14 @@ impl Tts for SpeechPipeline {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CpalPlayer;
 
+fn silence_on_cancel(out: &mut [f32], cancel: &CancellationToken) -> bool {
+    if cancel.is_cancelled() {
+        out.fill(0.0);
+        return true;
+    }
+    false
+}
+
 struct Playback {
     samples: Vec<f32>,
     pos: usize,
@@ -181,6 +197,9 @@ struct Playback {
 #[async_trait]
 impl Player for CpalPlayer {
     async fn play(&self, pcm: Pcm, cancel: &CancellationToken) -> Result<bool, TtsError> {
+        if cancel.is_cancelled() {
+            return Ok(false);
+        }
         if pcm.samples.is_empty() {
             return Ok(true);
         }
@@ -205,10 +224,14 @@ impl Player for CpalPlayer {
         let done = Arc::new(AtomicBool::new(false));
         let (cb_state, cb_finished, cb_done) =
             (Arc::clone(&state), Arc::clone(&finished), Arc::clone(&done));
+        let cb_cancel = cancel.clone();
         let stream = device
             .build_output_stream(
                 config,
                 move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                    if silence_on_cancel(out, &cb_cancel) {
+                        return;
+                    }
                     let mut playback = cb_state.lock().unwrap_or_else(PoisonError::into_inner);
                     for frame in out.chunks_mut(channels) {
                         let value = playback.samples.get(playback.pos).copied();
@@ -227,6 +250,9 @@ impl Player for CpalPlayer {
                 None,
             )
             .map_err(|e| TtsError::Output(e.to_string()))?;
+        if cancel.is_cancelled() {
+            return Ok(false);
+        }
         stream.play().map_err(|e| TtsError::Output(e.to_string()))?;
         let completed = tokio::select! {
             biased;
@@ -343,6 +369,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cancel_silences_next_buffer_before_stream_drop() {
+        let parent = CancellationToken::new();
+        let child = parent.child_token();
+        let mut buf = [0.5; 8];
+        assert!(!silence_on_cancel(&mut buf, &child));
+        parent.cancel();
+        assert!(silence_on_cancel(&mut buf, &child));
+        assert!(buf.iter().all(|v| *v == 0.0));
+    }
+
+    #[test]
     fn sentences_split_on_punctuation_and_merge_short_pieces() {
         assert_eq!(
             split_sentences("Arama kutusuna kedi yazdım. Şimdi Search'e basıyorum! Tamam."),
@@ -427,6 +464,27 @@ mod tests {
         assert_eq!(said.len(), 2);
         assert!(said.iter().all(|(_, lang)| lang == "tr"));
         assert_eq!(*player.played.lock().unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn cancelled_synthesis_never_reaches_player() {
+        struct CancelSynth(CancellationToken);
+        impl Synth for CancelSynth {
+            fn synthesize(&self, _: &str, _: &str) -> Result<Pcm, TtsError> {
+                self.0.cancel();
+                Ok(Pcm {
+                    samples: vec![0.5; 10],
+                    rate: 16_000,
+                })
+            }
+        }
+        let token = CancellationToken::new();
+        let (mut tts, _, player) = pipeline(u32::MAX);
+        tts.synth = Arc::new(CancelSynth(token.clone()));
+        tts.speak("A first sentence. Another sentence.", "en", token)
+            .await
+            .unwrap();
+        assert_eq!(*player.played.lock().unwrap(), 0);
     }
 
     #[tokio::test]
