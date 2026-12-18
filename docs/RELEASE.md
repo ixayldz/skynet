@@ -43,3 +43,48 @@ variable `MSIX_PUBLISHER` sets the subject. Without the secrets the build is tes
   prints the usual paths; inside the package Windows maps them there). Keys in Credential Manager are shared with an
   unpackaged build.
 - Elevated target windows still need the `uiAccess` build (T5.3); an MSIX cannot carry `uiAccess=true`.
+
+## Optional UIAccess executable (T5.3)
+
+This separate Windows x64 build requests UIAccess with `asInvoker`. The normal CLI and MSIX
+remain unchanged. **Jarvis still denies actions against elevated targets** under the context
+checks in 06-SAFETY. This package cannot approve UAC prompts or change safety policy.
+
+From a regular PowerShell session with the x64 Windows SDK and cached Rust dependencies,
+check the manifest on a temporary copy of an existing release build, then sign a fresh build
+with an existing code-signing identity in CurrentUser\My trusted by the destination machine.
+
+```powershell
+.\scripts\package-uiaccess.ps1 -CheckManifest
+.\scripts\package-uiaccess.ps1 -Thumbprint '<40 hex digits>'
+```
+
+The signing command prints the verified executable path under `target\uiaccess` and its SHA-256.
+It uses no exported key or password and omits timestamping for offline builds. Re-sign before
+certificate expiry. Windows trust verification may require access to revocation services.
+Do not provision a test root or relax Windows UIAccess policy.
+
+### Manual installation and verification
+
+1. Obtain the expected signer thumbprint and SHA-256 independently from the release operator.
+   In regular PowerShell, set `$file` to the absolute executable path and run the checks below.
+   Stop unless the status is Valid and both values match exactly.
+
+   ```powershell
+   $sig = Get-AuthenticodeSignature -LiteralPath $file
+   $sig.Status
+   $sig.SignerCertificate.Thumbprint
+   (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+   ```
+
+2. Have an administrator create a **new** folder `C:\Program Files\Jarvis UIAccess` on a
+   standard installation and copy only `Jarvis-UIAccess-signed.exe` there using Explorer.
+   Reject existing folders, junctions and symbolic links. Verify in Properties > Security
+   that ordinary users have read and execute access only. Keep the default inherited ACLs.
+3. Repeat step 1 on the installed file before running anything. If any check fails, have
+   the administrator remove the copy. From a regular terminal, run
+   `& 'C:\Program Files\Jarvis UIAccess\Jarvis-UIAccess-signed.exe' doctor`.
+   Check for normal startup without elevation. Confirm a request targeting an elevated
+   test window is still refused and that the kill switch works in live mode.
+4. To uninstall, close Jarvis and have an administrator remove only the installed executable
+   and its empty directory. No alias, service or certificate is installed.
