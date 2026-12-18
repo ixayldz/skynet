@@ -25,5 +25,16 @@ mail, chats or folders on screen, and no API keys in the terminal (store them wi
 
 ## After recording
 - Trim, add captions in English (and Turkish subtitles for the spoken parts).
-- Export MP4 (H.264) ≤ 50 MB, upload to the release, and replace the placeholder in `site/index.html` (`#demo`) with
-  `<video controls preload="metadata" src="…">`.
+- Export MP4 (H.264) ≤ 50 MB and upload it to the release with WebVTT captions. Add a responsive
+  `<video controls preload="metadata">` with caption tracks at the comment in `site/index.html` under
+  `#demo`. Keep the offline simulation available alongside the recording.
+
+## Offline walkthrough
+
+Open `site/index.html#demo` locally. The Turkish simulation uses native HTML disclosures and CSS.
+It illustrates the fixture state changes in `apps/fixture-app/src/main.rs`. It does not run Jarvis
+or replace the recording. The element numbers are examples from the page's sample session.
+
+Use Tab and Enter or Space to check the three scenarios at narrow and wide widths. The first
+shows `Results for kedi`. Guide leaves the fixture at `Status: Ready`. In the last scenario,
+toggle confirmation to see `Status: Sent` and reset to `Status: Ready`.

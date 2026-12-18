@@ -83,6 +83,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [m] T5.7 MCP client
 
 ## Task notes
+- T5.6 (2026-12-18) — The offline website demo illustrates Background, Guide and confirmation with simulated fixture states. Actual video recording and publication remain manual. Workspace verification on 2026-12-18: fmt, Clippy, 586 tests passed, 10 ignored. The separate release latency test passed all five paths. The release CLI and test-signed MSIX were rebuilt offline. SignTool reported only the untrusted test root. No certificate was installed.
 - T5.4 (2026-12-18) — Implemented supervised single-task WAA execution, offline Markdown and JSON comparison of external scores, Office tasks and optional planner cost estimates. No benchmark result is claimed. Missing scores do not produce a mean. Release CLI import produced both reports with three synthetic inputs.
 - T5.5 (2026-12-18) — Live and direct MCP lines recheck private targets and cancel on Drive takeover or stop. A new baseline after approval keeps intentional confirmations usable. Already dispatched external calls cannot be recalled.
 - T2.7 (2026-12-18) — Opt-in completion check on partials with a configured decider, confidence ≥0.8 and an exact final request match. Holds the stream until the final transcript. Streaming cloud STT here provides deltas after key release. Also wires capture changes and private scope into task execution.

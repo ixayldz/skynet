@@ -26,7 +26,7 @@
         modeliyle çalışır, kontrol hep sende kalır.</p>
       <div class="cta">
         <a class="button" href="#basla">Hemen başla</a>
-        <a class="button ghost" href="#demo">Demoyu izle</a>
+        <a class="button ghost" href="#demo">Demoyu dene</a>
       </div>
       <pre class="terminal" aria-label="Örnek oturum"><span class="prompt">&gt;</span> jarvis run "Search kutusuna kedi yaz ve ara" --mode background
 <span class="dim">set e11 "kedi"
@@ -100,10 +100,59 @@ done: Search kutusuna 'kedi' yazdım ve aradım.</pre>
     </section>
 
     <section id="demo" class="wrap">
-      <h2>Demo</h2>
-      <p>İki dakikalık bir tanıtım: Background modunda sesli bir görev, bir onay, Guide modu, bir tarifin tekrar
-        oynatılması ve Jarvis'i kullanan bir MCP istemcisi. Çekim senaryosu <code>docs/DEMO.md</code> dosyasında.</p>
-      <div class="video" role="img" aria-label="Demo videosu yer tutucusu">Demo videosu ilk sürümle birlikte gelecek</div>
+      <p class="eyebrow">Etkileşimli simülasyon · Jarvis Fixture</p>
+      <h2>Jarvis ile üç kısa görev</h2>
+      <p>Bir senaryo seç. Bu örnekler yalnızca sayfada çalışır. Mikrofonuna veya bilgisayarındaki uygulamalara erişmez.</p>
+      <div class="walkthrough">
+        <details name="scenario" open>
+          <summary>01 · Arka planda ara</summary>
+          <div class="scene">
+            <div>
+              <h3>“Arama kutusuna kedi yaz ve ara.”</h3>
+              <p>Jarvis kutuya “kedi” yazar ve Search düğmesini çalıştırır. Sonucu pencerenin altında görebilirsin.</p>
+              <pre class="code"><span class="prompt">&gt;</span> set e11 "kedi"
+<span class="prompt">&gt;</span> invoke e12</pre>
+            </div>
+            <div class="fixture">
+              <strong>Background · Arama sonucu</strong>
+              <div class="preview"><span>kedi</span><b lang="en">Search</b></div>
+              <samp lang="en">Results for kedi</samp>
+            </div>
+          </div>
+        </details>
+        <details name="scenario">
+          <summary>02 · Rehberle öğren</summary>
+          <div class="scene">
+            <div>
+              <h3>“Kedi kelimesini nasıl ararım?”</h3>
+              <p>Jarvis adımları gösterir. Önce arama kutusuna “kedi” yaz, ardından Search düğmesine bas. İşlemi sen yaparsın.</p>
+            </div>
+            <div class="fixture">
+              <strong>Guide · İşaretlenen öğeler</strong>
+              <div class="preview"><span>① Arama kutusu</span><b>② Search</b></div>
+              <samp lang="en">Status: Ready</samp>
+            </div>
+          </div>
+        </details>
+        <details name="scenario">
+          <summary>03 · Göndermeyi onayla</summary>
+          <div class="scene">
+            <div>
+              <h3>“Send düğmesine bas.”</h3>
+              <p>Jarvis onayını bekler. Onay verirsen test uygulamasının durum etiketi değişir. Gerçek bir mesaj gönderilmez.</p>
+            </div>
+            <div class="fixture">
+              <strong>Send · Onay gerekiyor</strong>
+              <details class="consent">
+                <summary><span>Simülasyonda onayla</span><span>Örneği sıfırla</span></summary>
+                <samp lang="en">Status: Sent</samp>
+              </details>
+              <samp lang="en">Status: Ready</samp>
+            </div>
+          </div>
+        </details>
+      </div>
+      <!-- Add the captioned recording here after release. See docs/DEMO.md. -->
     </section>
 
     <section id="basla" class="band">
