@@ -64,8 +64,58 @@ fn tasks_dir(explicit: Option<&Path>) -> anyhow::Result<PathBuf> {
 }
 
 pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
+    if args.suite == "waa" && !args.desktop {
+        let root = args
+            .dir
+            .ok_or_else(|| UsageError("waa requires --dir <result bundle>".into()))?;
+        if args.planner.is_some()
+            || args.decider.is_some()
+            || args.only.is_some()
+            || args.repeat != 1
+            || args.desktop
+            || args.yes
+        {
+            return Err(
+                UsageError("waa imports evaluator results and accepts only --dir".into()).into(),
+            );
+        }
+        let comparison = jarvis_eval::waa::compare(root)?;
+        let markdown = comparison.markdown();
+        std::fs::write(
+            root.join("waa-report.json"),
+            serde_json::to_string_pretty(&comparison)?,
+        )?;
+        std::fs::write(root.join("waa-report.md"), &markdown)?;
+        print!("{markdown}");
+        return Ok(());
+    }
     let dir = tasks_dir(args.dir)?;
-    let mut tasks = load_suite(&dir, args.suite).map_err(|e| UsageError(e.to_string()))?;
+    let mut tasks = if args.suite == "waa" {
+        let id = args
+            .only
+            .ok_or_else(|| UsageError("WAA VM execution needs --only <id>".into()))?;
+        if args.yes || args.repeat != 1 || args.dir.is_none() {
+            return Err(UsageError(
+                "WAA requires --dir <examples/domain>, one attempt and interactive confirmation"
+                    .into(),
+            )
+            .into());
+        }
+        vec![EvalTask {
+            id: id.into(),
+            suite: args.suite.into(),
+            prompt: jarvis_eval::waa::instruction(&dir, id)?,
+            setup: vec![],
+            check: vec![],
+            timeout_s: 0,
+            mode: Mode::Background,
+            target: None,
+            desktop: true,
+            close_title: None,
+        }]
+    } else {
+        load_suite(&dir, args.suite).map_err(|e| UsageError(e.to_string()))?
+    };
     if let Some(only) = args.only {
         tasks.retain(|t| t.id == only);
         if tasks.is_empty() {
@@ -80,6 +130,13 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
         decider,
         model_notes,
     } = prepare(args.planner, args.decider)?;
+    if config.perception.private_mode {
+        return Err(UsageError(
+            "live eval is unavailable in private mode because checks inspect desktop windows"
+                .into(),
+        )
+        .into());
+    }
     let runnable: Vec<&EvalTask> = tasks
         .iter()
         .filter(|t| args.desktop || !t.desktop)
@@ -101,6 +158,12 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
         .iter()
         .any(|t| matches!(t.mode, Mode::Background | Mode::Drive));
     if live && !args.yes {
+        if args.suite == "waa" {
+            eprintln!(
+                "Only proceed inside a prepared isolated WAA VM. External scoring and cleanup required."
+            );
+            eprintln!("Instruction: {:?}", tasks[0].prompt);
+        }
         let question = format!(
             "Run {} eval task(s) of `{}` with {provider}? They open test windows and act on them. [y/N]",
             runnable.len() * args.repeat as usize,
@@ -123,6 +186,8 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
     let fixture = std::env::current_exe()?.with_file_name("jarvis-fixture.exe");
 
     let mut report = Report {
+        planner_usd_per_million: None,
+        estimated_planner_usd: None,
         suite: args.suite.to_owned(),
         planner: provider.to_string(),
         started: time::OffsetDateTime::now_utc()
@@ -136,6 +201,12 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
                 &task.id,
                 "desktop task; run with --desktop",
             ));
+            continue;
+        }
+        if task.suite == "office" && task.setup.iter().any(|line| {
+            matches!(SetupStep::parse(line, Path::new(".")), Ok(SetupStep::Launch { program, .. }) if office_path(&program).is_none())
+        }) {
+            report.results.push(TaskResult::skipped(&task.id, "Office application not found"));
             continue;
         }
         for attempt in 1..=args.repeat.max(1) {
@@ -177,6 +248,22 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
             )
             .with_target_elevated(Arc::new(jarvis_input::window_is_elevated))
             .with_cancel(cancel.clone());
+            if args.suite == "waa" {
+                eprintln!("Focus the prepared VM task window now.");
+                crate::countdown(3);
+                if killed() || stop_all.is_cancelled() {
+                    return Err(TaskStopped.into());
+                }
+                let mut planner = planner;
+                let outcome = runtime.block_on(planner.run(&task.prompt, task.mode));
+                eprintln!("No score recorded. Use the external WAA evaluator and reset the VM.");
+                return match outcome {
+                    TaskOutcome::Done { .. } => Ok(()),
+                    TaskOutcome::Stopped => Err(TaskStopped.into()),
+                    TaskOutcome::NeedsUser { .. } => anyhow::bail!("WAA task needed user input"),
+                    TaskOutcome::Failed { .. } => anyhow::bail!("WAA planner failed"),
+                };
+            }
             let result = run_task(
                 task,
                 attempt,
@@ -200,6 +287,15 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
     }
     drop(guard);
 
+    if let Some(raw) = std::env::var_os("JARVIS_EVAL_USD_PER_MILLION") {
+        if let Some(rates) = raw.to_str().and_then(jarvis_eval::Pricing::parse) {
+            report.price(rates);
+        } else {
+            eprintln!(
+                "Ignoring invalid JARVIS_EVAL_USD_PER_MILLION. Expected input,cached,output rates."
+            );
+        }
+    }
     let markdown = render_markdown(&report);
     print!("{markdown}");
     let out_dir = paths.data_dir().join("eval");
@@ -365,6 +461,21 @@ fn jarvis_eval_expand(text: &str, tmp: &Path) -> String {
     text.replace("{tmp}", &tmp.display().to_string())
 }
 
+fn office_path(program: &str) -> Option<PathBuf> {
+    if !matches!(program, "winword.exe" | "excel.exe") {
+        return None;
+    }
+    ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|base| {
+            PathBuf::from(base)
+                .join("Microsoft Office/root/Office16")
+                .join(program)
+        })
+        .find(|path| path.is_file())
+}
+
 fn run_setup(
     line: &str,
     tmp: &Path,
@@ -386,7 +497,7 @@ fn run_setup(
             let program_path = if program == "fixture-app" {
                 fixture.to_path_buf()
             } else {
-                PathBuf::from(&program)
+                office_path(&program).unwrap_or_else(|| PathBuf::from(&program))
             };
             let child = Command::new(&program_path)
                 .args(&args)

@@ -348,6 +348,14 @@ contains = "A|B"
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval/tasks");
         let tasks = load_suite(&dir, "basic").unwrap();
         assert_eq!(tasks.len(), 10, "the basic suite has 10 tasks");
+        let office = load_suite(&dir, "office").unwrap();
+        assert_eq!(office.len(), 2);
+        for task in office {
+            assert!(task.desktop);
+            for step in task.setup {
+                crate::SetupStep::parse(&step, Path::new("temp with spaces")).unwrap();
+            }
+        }
         assert!(tasks.iter().filter(|t| !t.desktop).count() >= 6);
     }
 }

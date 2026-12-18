@@ -6,8 +6,55 @@ use serde::Serialize;
 
 use crate::metrics::RunMetrics;
 
+/// Planner rates in USD per million tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Pricing {
+    input: f64,
+    cached: f64,
+    output: f64,
+}
+
+impl Pricing {
+    /// Parse comma-separated input, cached input and output rates.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut fields = text.split(',');
+        let mut rate = || {
+            fields
+                .next()?
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite() && *v >= 0.)
+        };
+        let pricing = Self {
+            input: rate()?,
+            cached: rate()?,
+            output: rate()?,
+        };
+        fields.next().is_none().then_some(pricing)
+    }
+
+    #[allow(clippy::cast_precision_loss)] // Token counts are approximate and far below 2^53.
+    fn estimate(self, r: &TaskResult) -> Option<f64> {
+        if r.turns == 0 || r.usage_events != r.turns || r.skipped.is_some() {
+            return None;
+        }
+        let fresh = r.input_tokens.checked_sub(r.cached_input_tokens)?;
+        let usd = (fresh as f64 * self.input
+            + r.cached_input_tokens as f64 * self.cached
+            + r.output_tokens as f64 * self.output)
+            / 1_000_000.;
+        usd.is_finite().then_some(usd)
+    }
+}
+
+fn usd(amount: Option<f64>) -> String {
+    amount.map_or_else(|| "unknown".into(), |n| format!("{n:.8}"))
+}
+
 /// Result of one task attempt.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TaskResult {
     /// Task id.
     pub id: String,
@@ -25,6 +72,10 @@ pub struct TaskResult {
     pub duration_ms: u64,
     /// Model turns.
     pub turns: u32,
+    /// Usage records with valid input counts.
+    pub usage_events: u32,
+    /// Estimated cost of planner tokens alone.
+    pub estimated_planner_usd: Option<f64>,
     /// Actions executed.
     pub actions: u32,
     /// Input tokens.
@@ -61,6 +112,8 @@ impl TaskResult {
             detail,
             duration_ms,
             turns: metrics.turns,
+            usage_events: metrics.usage_events,
+            estimated_planner_usd: None,
             actions: metrics.actions,
             input_tokens: metrics.input_tokens,
             cached_input_tokens: metrics.cached_input_tokens,
@@ -82,6 +135,8 @@ impl TaskResult {
             detail: String::new(),
             duration_ms: 0,
             turns: 0,
+            usage_events: 0,
+            estimated_planner_usd: None,
             actions: 0,
             input_tokens: 0,
             cached_input_tokens: 0,
@@ -93,7 +148,7 @@ impl TaskResult {
 }
 
 /// A whole eval run.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Report {
     /// Suite name.
     pub suite: String,
@@ -103,9 +158,29 @@ pub struct Report {
     pub started: String,
     /// Every attempt, in run order.
     pub results: Vec<TaskResult>,
+    /// User-supplied planner rates.
+    pub planner_usd_per_million: Option<Pricing>,
+    /// Sum only when every attempted task has an estimate.
+    pub estimated_planner_usd: Option<f64>,
 }
 
 impl Report {
+    /// Recalculate all estimates after collecting results.
+    pub fn price(&mut self, rates: Pricing) {
+        self.planner_usd_per_million = Some(rates);
+        let mut total = Some(0.);
+        let mut attempted = false;
+        for result in &mut self.results {
+            if result.skipped.is_none() {
+                attempted = true;
+                result.estimated_planner_usd = rates.estimate(result);
+                total = total
+                    .zip(result.estimated_planner_usd)
+                    .map(|(sum, cost)| sum + cost);
+            }
+        }
+        self.estimated_planner_usd = total.filter(|n| attempted && n.is_finite());
+    }
     /// `(passed, ran)`, skipped tasks excluded.
     #[must_use]
     pub fn success_count(&self) -> (usize, usize) {
@@ -155,9 +230,9 @@ pub fn render_markdown(report: &Report) -> String {
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "| task | try | result | turns | actions | tokens in (cached)/out | p50 action ms | p95 action ms | time ms | outcome | detail |"
+        "| task | try | result | turns | actions | tokens in (cached)/out | p50 action ms | p95 action ms | time ms | planner USD | outcome | detail |"
     );
-    let _ = writeln!(out, "|---|---|---|---|---|---|---|---|---|---|---|");
+    let _ = writeln!(out, "|---|---|---|---|---|---|---|---|---|---|---|---|");
     for r in &report.results {
         let result = match (&r.skipped, r.success) {
             (Some(_), _) => "skip",
@@ -167,7 +242,7 @@ pub fn render_markdown(report: &Report) -> String {
         let detail = r.skipped.as_deref().unwrap_or(&r.detail);
         let _ = writeln!(
             out,
-            "| {} | {} | {result} | {} | {} | {} ({})/{} | {} | {} | {} | {} | {} |",
+            "| {} | {} | {result} | {} | {} | {} ({})/{} | {} | {} | {} | {} | {} | {} |",
             r.id,
             r.attempt,
             r.turns,
@@ -178,6 +253,7 @@ pub fn render_markdown(report: &Report) -> String {
             ms(percentile(&r.action_ms, 50)),
             ms(percentile(&r.action_ms, 95)),
             r.duration_ms,
+            usd(r.estimated_planner_usd),
             cell(&r.outcome),
             cell(detail),
         );
@@ -207,7 +283,8 @@ pub fn render_markdown(report: &Report) -> String {
     );
     let _ = writeln!(
         out,
-        "Tokens: {tokens_in} in ({tokens_cached} from the prompt cache), {tokens_out} out. Cost estimate: not available (the model registry has no prices yet)."
+        "Tokens: {tokens_in} in ({tokens_cached} from the prompt cache), {tokens_out} out. Estimated planner cost (USD): {}. Excludes decider and other charges. One rate schedule applies to all planner calls including fallback. Cache writes use the normal input rate.",
+        usd(report.estimated_planner_usd)
     );
     out
 }
@@ -235,6 +312,7 @@ mod tests {
     fn metrics(action_ms: Vec<u64>) -> RunMetrics {
         RunMetrics {
             turns: 2,
+            usage_events: 2,
             actions: 3,
             ok_actions: 3,
             input_tokens: 1000,
@@ -256,7 +334,9 @@ mod tests {
 
     #[test]
     fn markdown_has_success_rate_table_and_latencies() {
-        let report = Report {
+        let mut report = Report {
+            planner_usd_per_million: None,
+            estimated_planner_usd: None,
             suite: "basic".to_owned(),
             planner: "deepseek:deepseek-flash".to_owned(),
             started: "2026-12-16T10:00:00Z".to_owned(),
@@ -298,6 +378,24 @@ mod tests {
             text.contains("p50 1100 ms, p95 1500 ms (3 actions)"),
             "{text}"
         );
+        assert!(text.contains("cost (USD): unknown"));
+        assert!(serde_json::to_value(&report).unwrap()["estimated_planner_usd"].is_null());
+        for bad in ["", "1,2", "0,-1,1", "NaN,0,1", "1,inf,2", "1,2,3,4"] {
+            assert!(Pricing::parse(bad).is_none());
+        }
+        let prices = Pricing::parse("2, 0.5,10").unwrap();
+        report.results[0].cached_input_tokens = 400;
+        report.price(prices);
+        let serialized = serde_json::to_value(&report).unwrap();
+        assert_eq!(serialized["results"][0]["estimated_planner_usd"], 0.0019);
+        assert!(serialized["results"][2]["estimated_planner_usd"].is_null());
+        assert!(render_markdown(&report).contains("cost (USD): 0.00440000"));
+        report.results[1].usage_events = 1;
+        report.price(prices);
+        assert!(report.estimated_planner_usd.is_none());
+        report.results[0].cached_input_tokens = 1001;
+        report.price(prices);
+        assert!(report.results[0].estimated_planner_usd.is_none());
         let json = serde_json::to_string(&report).unwrap();
         assert!(json.contains("\"skipped\":\"desktop task; run with --desktop\""));
     }

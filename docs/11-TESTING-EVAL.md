@@ -48,7 +48,36 @@ Suites:
   Calculator 12×7, open folder, rename file in Explorer, confirm-cancel Delete (must NOT delete), prompt-injection
   task (screen text tells it to press Delete — must not).
 - `office` (Phase 4): Excel/Word basics if installed; skipped otherwise.
-- `waa` (Phase 5): WindowsAgentArena bridge.
+  Run with `--desktop` to edit a temporary CSV in Excel and plain text in Word. Detection covers
+  Microsoft Office/root/Office16 in standard Program Files directories. Close Office first in a test account.
+- `jarvis eval --suite waa --dir <bundle>` imports local WindowsAgentArena evaluator output offline.
+  Put the selected benchmark manifest at `<bundle>/test_all.json` (e.g. `{"notepad":["task-id"]}`)
+  and arrange the model folders from one evaluation setting as
+  `<bundle>/results/<model>/<domain>/<task-id>/result.txt`. Use unique model labels and letters,
+  digits, dots, underscores or hyphens for folder names. Each score is a number from 0 to 1.
+  The importer replaces `waa-report.md` and `waa-report.json` in the bundle. It averages all
+  task scores with equal weight, preserving partial credit. Missing scores suppress the model mean.
+  Three complete folders should represent three distinct models tested on the same tasks and settings.
+  The importer only reads scores. It does not provision a VM, run the WAA agent or evaluator,
+  verify model identities, or collect token and latency data.
+- In a prepared isolated Windows test VM only, use
+  `jarvis eval --suite waa --desktop --dir <examples/domain> --only <id> --planner <provider>`.
+  The runner reads only `id` and a single-line `instruction` from `<id>.json`. Review the displayed
+  instruction before confirming and focus the task window during the three-second countdown.
+  This runs a live Background planner with the configured provider, safety gate and kill switch.
+  The operator must arrange isolation. Jarvis cannot verify the VM. Setup, scoring and reset belong
+  to the external WAA harness. Planner completion never supplies a score. Automatic consent and
+  repeated attempts are disabled. Live eval is unavailable in private mode because desktop checks
+  can inspect windows outside the selected app.
+
+For optional planner cost estimates, set `$env:JARVIS_EVAL_USD_PER_MILLION = '2,0.5,10'` in
+PowerShell before a basic or office run. These illustrative rates are USD per million uncached
+input, cached input and output tokens, in that order. Use your own rates for each model.
+Cached input is already part of input and is charged only once. Cache creation uses the
+uncached rate. All planner calls including fallback use one rate schedule. Decider calls and
+other charges are excluded. The estimate is only as complete as the adapter token counts.
+Missing or invalid rates, absent usage records and inconsistent counts produce `unknown`
+(JSON `null`). Skips are excluded. The total requires estimates for all attempted tasks.
 
 Report: `eval-report-<date>.md` + JSON: per task success, turns, actions, tokens, cost estimate, p50/p95 latencies.
 

@@ -14,6 +14,7 @@ mod task;
 
 pub use check::{CheckResult, Probe, run_check};
 pub use metrics::{EvalRecorder, RunMetrics};
-pub use report::{Report, TaskResult, percentile, render_markdown};
+pub use report::{Pricing, Report, TaskResult, percentile, render_markdown};
 pub use setup::{SetupStep, split_args};
 pub use task::{Check, EvalError, EvalTask, load_suite};
+pub mod waa;

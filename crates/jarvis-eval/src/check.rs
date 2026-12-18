@@ -151,6 +151,27 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn office_files_require_the_saved_edits() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval/tasks");
+        let tmp = tempfile::tempdir().unwrap();
+        for task in crate::load_suite(&root, "office").unwrap() {
+            let check = task.check[0].expand(tmp.path());
+            let Check::FileContains { path, .. } = &check else {
+                panic!("expected file check")
+            };
+            std::fs::write(path, "Name").unwrap();
+            assert!(!run_check(&check, &FakeProbe).passed);
+            let saved = match task.id.as_str() {
+                "word-text" => "Jarvis memo",
+                "excel-cell" => "Name\r\nJarvis\r\n",
+                _ => panic!("unexpected task"),
+            };
+            std::fs::write(path, saved).unwrap();
+            assert!(run_check(&check, &FakeProbe).passed);
+        }
+    }
+
     struct FakeProbe;
 
     impl Probe for FakeProbe {

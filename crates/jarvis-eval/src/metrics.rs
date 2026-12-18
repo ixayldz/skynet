@@ -11,6 +11,8 @@ use jarvis_core::ir::ActionOutcome;
 pub struct RunMetrics {
     /// Model turns (requests sent).
     pub turns: u32,
+    /// Number of usage events with valid input counts.
+    pub usage_events: u32,
     /// Actions executed (any outcome).
     pub actions: u32,
     /// Actions that ended `ok` or `simulated`.
@@ -93,6 +95,9 @@ impl EvalRecorder {
                 cached_input,
                 ..
             } => {
+                if input > 0 && cached_input <= input {
+                    state.metrics.usage_events += 1;
+                }
                 state.metrics.input_tokens += u64::from(input);
                 state.metrics.output_tokens += u64::from(output);
                 state.metrics.cached_input_tokens += u64::from(cached_input);
@@ -168,6 +173,7 @@ mod tests {
         );
         let metrics = recorder.metrics();
         assert_eq!(metrics.turns, 1);
+        assert_eq!(metrics.usage_events, 1);
         assert_eq!(metrics.actions, 2);
         assert_eq!(metrics.ok_actions, 1);
         assert_eq!(metrics.first_token_ms, [400]);

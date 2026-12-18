@@ -1,0 +1,6 @@
+id = "word-text"
+suite = "office"
+desktop = true
+prompt = "Type Jarvis memo into the open Word document and save it in the original plain text format."
+setup = ['write "{tmp}\memo.txt"', 'launch winword.exe /w "{tmp}\memo.txt"']
+check = { kind = "file_contains", path = '{tmp}\memo.txt', text = "Jarvis memo" }
