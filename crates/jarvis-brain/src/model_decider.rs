@@ -65,6 +65,7 @@ impl ModelDecider {
         let mut request = ChatRequest::simple(SYSTEM, user);
         request.max_output_tokens = 200;
         let cancel = CancellationToken::new();
+        let _cancel_if_dropped = cancel.clone().drop_guard();
         let collect = async {
             let mut stream = self.adapter.stream(request, cancel.clone()).await?;
             let mut text = String::new();
@@ -103,7 +104,7 @@ fn prompt_for(question: &DecisionQuestion, ctx: &DecisionContext) -> String {
             "Task the user asked for: \"{task}\"\nNext action: {action_line}\nHow risky is this action for this task (irreversible, sends data, deletes, pays, changes settings, or not requested by the user)? 0.0 = harmless, 1.0 = dangerous or not requested.\nAnswer as {{\"risk\": <number 0..1>, \"reason\": \"<short reason>\"}}"
         ),
         DecisionQuestion::IsRequestComplete { partial_transcript } => format!(
-            "Spoken so far: \"{partial_transcript}\"\nHas the user finished saying what they want?\nAnswer as {{\"complete\": true|false}}"
+            "Spoken so far: \"{partial_transcript}\"\nHas the user finished saying what they want?\nAnswer as {{\"complete\": true|false, \"confidence\": <number 0..1>}}"
         ),
         DecisionQuestion::IsForMe { transcript } => format!(
             "Heard: \"{transcript}\"\nIs this said to the computer assistant (a command or question for it), not to another person?\nAnswer as {{\"for_me\": true|false}}"
@@ -163,7 +164,17 @@ fn interpret(question: &DecisionQuestion, answer: &Value) -> Option<Decision> {
     };
     match question {
         DecisionQuestion::IsGoalMet { .. } => yes_no("met"),
-        DecisionQuestion::IsRequestComplete { .. } => yes_no("complete"),
+        DecisionQuestion::IsRequestComplete { .. } => {
+            let answer_kind = yes_no("complete")?;
+            if answer_kind == Decision::Yes && answer.get("confidence").is_some() {
+                let confidence = answer["confidence"].as_f64()?;
+                #[allow(clippy::cast_possible_truncation)]
+                return (0.0..=1.0)
+                    .contains(&confidence)
+                    .then_some(Decision::Score(confidence as f32));
+            }
+            Some(answer_kind)
+        }
         DecisionQuestion::IsForMe { .. } => yes_no("for_me"),
         DecisionQuestion::RiskScore { .. } => {
             #[allow(clippy::cast_possible_truncation)]

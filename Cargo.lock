@@ -2195,6 +2195,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "clap",
+ "futures",
  "jarvis-audio",
  "jarvis-brain",
  "jarvis-capture",

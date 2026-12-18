@@ -12,6 +12,9 @@ use jarvis_core::traits::{ObserveRequest, Perceiver};
 use crate::run_cmd::VoiceStart;
 use crate::runs::{VoiceClocks, now_ms};
 
+mod speculative;
+pub(crate) use speculative::Partials;
+
 #[derive(Default)]
 struct Slot {
     /// Increases with every key-down; late results of an older hold are dropped.
@@ -100,6 +103,7 @@ impl Prefetcher {
             None => (None, None),
         };
         VoiceStart {
+            speculative: None,
             pointer: self
                 .pointer
                 .lock()

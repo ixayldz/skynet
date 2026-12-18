@@ -16,7 +16,7 @@ use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::confirm::{ConfirmHub, parse_yes_no};
-use crate::prefetch::Prefetcher;
+use crate::prefetch::{Partials, Prefetcher};
 use crate::run_cmd::{
     Prepared, TaskContext, check_drive_allowed, prepare, report_outcome, start_guard,
 };
@@ -193,6 +193,11 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
         let mut running: Option<TaskFuture<'_>> = None;
         let mut grammar = ReflexGrammar::new();
         ReflexGrammar::warm();
+        let speculate = context.config.brain.speculative_start
+            && context.tools.is_none()
+            && context.decider.is_some()
+            && std::env::var("JARVIS_SPECULATIVE_START").as_deref() == Ok("1");
+        let mut partials = Partials::default();
         loop {
             let event = tokio::select! {
                 () = stop.cancelled() => return Err(TaskStopped.into()),
@@ -220,6 +225,7 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
             };
             match event {
                 VoiceEvent::Listening => {
+                    partials = Partials::default();
                     overlay.show(OverlayCmd::Companion {
                         at: Point::new(0, 0),
                         state: CompanionState::Listening,
@@ -236,6 +242,7 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                     eprintln!("tap: hold the talk key longer to speak");
                 }
                 VoiceEvent::NoSpeech => {
+                    partials = Partials::default();
                     overlay.show(OverlayCmd::MicIndicator { on: false });
                     overlay.show(OverlayCmd::Companion {
                         at: Point::new(0, 0),
@@ -248,15 +255,22 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                     eprintln!("transcribing {seconds:.1} s…");
                 }
                 VoiceEvent::Partial(text) => {
+                    if speculate && running.is_none() && !context.confirm.is_waiting() {
+                        if let Some(prefetch) = &prefetch {
+                            partials.push(&text, prefetch, &context, &stop);
+                        }
+                    }
                     eprintln!("… {text}");
                 }
                 VoiceEvent::Failed(message) => {
+                    partials = Partials::default();
                     overlay.show(OverlayCmd::Toast {
                         text: message.clone(),
                         kind: ToastKind::Error,
                     });
                 }
                 VoiceEvent::Transcript { text, lang } => {
+                    let candidate = std::mem::take(&mut partials);
                     println!("[{lang}] {text}");
                     if context.confirm.is_waiting() {
                         match parse_yes_no(&text) {
@@ -290,7 +304,12 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                     }
                     let ctx = &context;
                     let token = stop.child_token();
-                    let voice = prefetch.as_ref().map(|p| p.take());
+                    let mut voice = prefetch.as_ref().map(|p| p.take());
+                    if let Some(start) = &mut voice {
+                        if reflex.is_none() && start.prefetched.is_some() {
+                            start.speculative = candidate.finish(&text, &context.adapter);
+                        }
+                    }
                     let pointer = voice
                         .as_ref()
                         .and_then(|v| v.pointer)

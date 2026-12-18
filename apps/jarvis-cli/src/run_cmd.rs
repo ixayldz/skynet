@@ -290,6 +290,7 @@ pub(crate) fn is_user_input(event: &jarvis_guard::GuardEvent) -> bool {
 
 /// A spoken task: the observation prefetched while the user spoke and the voice clocks.
 pub(crate) struct VoiceStart {
+    pub speculative: Option<Arc<dyn ModelAdapter>>,
     pub prefetched: Option<jarvis_core::obs::Observation>,
     pub clocks: crate::runs::VoiceClocks,
     /// Pointer at push-to-talk release (for "tıkla" / "click").
@@ -463,6 +464,10 @@ impl TaskContext {
         voice: Option<VoiceStart>,
         reflex: Option<(Reflex, Option<Point>)>,
     ) -> anyhow::Result<TaskOutcome> {
+        let adapter = voice
+            .as_ref()
+            .and_then(|v| v.speculative.clone())
+            .unwrap_or_else(|| Arc::clone(&self.adapter));
         let (prefetched, clocks) = match voice {
             Some(voice) => (voice.prefetched, voice.clocks),
             None => (None, crate::runs::VoiceClocks::default()),
@@ -481,10 +486,10 @@ impl TaskContext {
             mode,
             &self.config.perception,
         ));
-        let actuator = Arc::new(WindowsActuator::new(
-            self.uia.clone(),
-            Arc::clone(&self.killed),
-        ));
+        let actuator = Arc::new(
+            WindowsActuator::new(self.uia.clone(), Arc::clone(&self.killed))
+                .with_privacy(&self.config.perception),
+        );
         let recorder = Arc::new(
             RunWriter::new(&self.paths.run_file(&session), session.clone())?.with_voice(clocks),
         );
@@ -504,14 +509,16 @@ impl TaskContext {
         } else {
             Duration::ZERO
         };
+        let frames = perceiver.subscribe_frames();
         let mut planner = Planner::new(
             perceiver,
-            Arc::clone(&self.adapter),
+            adapter,
             actuator,
             gate,
             Arc::clone(&self.killed),
             planner_config,
         )
+        .with_frames(frames)
         .with_confirmer(Arc::new(HubConfirmer::new(
             Arc::clone(&self.confirm),
             Arc::clone(&self.terminal),
