@@ -136,7 +136,7 @@ pub fn live(args: &LiveArgs<'_>) -> anyhow::Result<()> {
         terminal_answers: true,
         tools,
         mcp_allow,
-        user_input: None,
+        user_input: Some(crate::run_cmd::user_input_counter(&guard, &runtime)),
         model_notes: None,
     };
     let result = runtime.block_on(session(&context, vendor, &model, &key, args, &cancel));
@@ -304,8 +304,11 @@ async fn session(
                             };
                             let _ = session.input.send(busy).await;
                         } else {
+                            let stopped = crate::line_exec::direct_check(
+                                Arc::clone(&ctx.killed), mode, ctx.user_input.clone(), cancel.clone(),
+                            );
                             tool = Some(Box::pin(run_tool(
-                                ctx, mode, args.hwnd, args.images, source.clone(), call_id, name, arguments,
+                                ctx, mode, args.hwnd, args.images, source.clone(), call_id, name, arguments, stopped, cancel,
                             )));
                         }
                     }
@@ -403,6 +406,8 @@ async fn run_tool(
     call_id: String,
     name: String,
     arguments: Value,
+    mut stopped: jarvis_runtime::KillCheck,
+    cancel: &CancellationToken,
 ) -> RealtimeInput {
     let mut report = Vec::new();
     match name.as_str() {
@@ -413,8 +418,8 @@ async fn run_tool(
                 report.push("error: `lines` is empty".to_owned());
             }
             for line in lines {
-                if (ctx.killed)() {
-                    report.push("stopped: the user pressed Esc twice".to_owned());
+                if stopped() {
+                    report.push("stopped: cancelled or the user took control".to_owned());
                     break;
                 }
                 if is_talk(&line) {
@@ -422,7 +427,7 @@ async fn run_tool(
                     continue;
                 }
                 eprintln!("live: {line}");
-                match act_line(ctx, mode, &line, hwnd, source.clone()).await {
+                match act_line(ctx, mode, &line, hwnd, source.clone(), &mut stopped, cancel).await {
                     Ok(text) => report.push(text),
                     Err(text) => {
                         report.push(text);
@@ -433,6 +438,14 @@ async fn run_tool(
             }
         }
         other => report.push(format!("error: unknown tool `{other}`")),
+    }
+    if stopped() {
+        return RealtimeInput::ToolResult {
+            call_id,
+            name,
+            output: "Stopped. Wait for the user's next request.".to_owned(),
+            jpeg: None,
+        };
     }
     let (screen, jpeg) = match observe(ctx, mode, hwnd, images).await {
         Ok(screen) => (screen.text, screen.jpeg),

@@ -303,6 +303,7 @@ const KILLED: &str = "the person pressed Esc twice (kill switch): Jarvis stopped
 
 impl Worker {
     async fn run(self, mut rx: mpsc::UnboundedReceiver<Request>) {
+        let mut direct = None;
         while let Some(Request {
             call,
             client,
@@ -379,13 +380,29 @@ impl Worker {
                         continue;
                     };
                     let ctx = Rc::clone(&self.ctx);
+                    let cancel = self.stop_all.child_token();
+                    direct = Some(cancel.clone());
+                    let mut stopped = crate::line_exec::direct_check(
+                        Arc::clone(&ctx.killed),
+                        mode,
+                        ctx.user_input.clone(),
+                        cancel.clone(),
+                    );
                     tokio::task::spawn_local(async move {
-                        let result = act(&ctx, mode, &line, hwnd, &client).await;
+                        let result =
+                            act(&ctx, mode, &line, hwnd, &client, &mut stopped, &cancel).await;
+                        cancel.cancel();
                         drop(desk);
                         let _ = reply.send(result);
                     });
                 }
                 ToolCall::Stop => {
+                    if let Some(cancel) = direct.take().filter(|token| !token.is_cancelled()) {
+                        cancel.cancel();
+                        self.ctx.confirm.answer(false);
+                        let _ = reply.send(ToolResult::text("stopping direct action"));
+                        continue;
+                    }
                     let tasks = self.tasks.borrow();
                     let _ = reply.send(match tasks.running() {
                         Some(entry) => {
@@ -563,11 +580,13 @@ async fn act(
     line: &str,
     hwnd: Option<isize>,
     client: &str,
+    stopped: &mut KillCheck,
+    cancel: &CancellationToken,
 ) -> ToolResult {
     let source = ActionSource::Mcp {
         client: client.to_owned(),
     };
-    match crate::line_exec::act_line(ctx, mode, line, hwnd, source).await {
+    match crate::line_exec::act_line(ctx, mode, line, hwnd, source, stopped, cancel).await {
         Ok(text) => ToolResult::text(text),
         Err(text) => ToolResult::error(text),
     }
