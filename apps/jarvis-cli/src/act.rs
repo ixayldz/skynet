@@ -40,7 +40,32 @@ pub fn parse_act_line(line: &str) -> anyhow::Result<Action> {
 }
 
 pub fn act(args: &ActArgs<'_>) -> anyhow::Result<()> {
-    let action = parse_act_line(args.line)?;
+    execute(args, parse_act_line(args.line)?)
+}
+
+pub fn input(action: Action) -> anyhow::Result<()> {
+    execute(
+        &ActArgs {
+            line: "input",
+            hwnd: None,
+            no_wait: false,
+            mode: Mode::Drive,
+            yes: false,
+        },
+        action,
+    )
+}
+
+fn click_window(at: jarvis_core::ir::Point) -> anyhow::Result<isize> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, WindowFromPoint};
+    // SAFETY: Both functions only query window handles using a point passed by value.
+    let root = unsafe { GetAncestor(WindowFromPoint(POINT { x: at.x, y: at.y }), GA_ROOT) };
+    anyhow::ensure!(!root.0.is_null(), "no window at the click position");
+    Ok(root.0 as isize)
+}
+
+fn execute(args: &ActArgs<'_>, action: Action) -> anyhow::Result<()> {
     let live = matches!(args.mode, Mode::Background | Mode::Drive);
     let paths = Paths::discover()?;
     let config = Config::load(&paths).map_err(|err| UsageError(err.to_string()))?;
@@ -86,8 +111,38 @@ pub fn act(args: &ActArgs<'_>) -> anyhow::Result<()> {
     let target = args
         .hwnd
         .map_or(SnapshotTarget::Foreground, SnapshotTarget::Window);
+    let drive_click = match &action {
+        Action::Click { at, .. } if args.mode == Mode::Drive => Some(*at),
+        _ => None,
+    };
+    let target = if let Some(at) = drive_click {
+        let hwnd = click_window(at)?;
+        anyhow::ensure!(
+            args.hwnd.is_none_or(|expected| expected == hwnd),
+            "click outside target window"
+        );
+        SnapshotTarget::Window(hwnd)
+    } else {
+        target
+    };
+    let private = config
+        .perception
+        .private_mode
+        .then_some(config.perception.private_app.as_str());
+    let snapshot = |target| -> anyhow::Result<_> {
+        let target = jarvis_uia::private_target(target, private)
+            .ok_or_else(|| anyhow::anyhow!("private mode blocks this window"))?;
+        let (tree, note) = jarvis_runtime::private_filter(
+            uia.snapshot(target, &SnapshotOptions::default())?,
+            private,
+        );
+        if let Some(note) = note {
+            anyhow::bail!("refused: {note}");
+        }
+        Ok(tree)
+    };
     let started = Instant::now();
-    let tree = uia.snapshot(target, &SnapshotOptions::default())?;
+    let tree = snapshot(target)?;
     eprintln!(
         "snapshot: {:.1} ms ({} nodes)",
         started.elapsed().as_secs_f64() * 1000.0,
@@ -139,9 +194,29 @@ pub fn act(args: &ActArgs<'_>) -> anyhow::Result<()> {
         VerdictKind::Allow => {}
     }
 
+    if let Some(at) = drive_click {
+        anyhow::ensure!(click_window(at)? == tree.hwnd, "click target changed");
+    } else if args.mode == Mode::Drive
+        && matches!(gated.action(), Action::Type { .. } | Action::Keys { .. })
+    {
+        if verdict.kind == VerdictKind::Confirm && !args.yes {
+            countdown(3);
+        }
+        let current = snapshot(SnapshotTarget::Foreground)?;
+        anyhow::ensure!(
+            current.hwnd != 0
+                && current.hwnd == tree.hwnd
+                && current.pid == tree.pid
+                && current.focus == tree.focus
+                && current.focus.and_then(|i| current.nodes.get(i))
+                    == tree.focus.and_then(|i| tree.nodes.get(i)),
+            "input target changed"
+        );
+    }
     let mut changes = uia.subscribe_changes();
     let is_open = matches!(gated.action(), Action::Open { .. });
-    let actuator: Arc<dyn Actuator> = Arc::new(WindowsActuator::new(uia, Arc::clone(&killed)));
+    let actuator: Arc<dyn Actuator> =
+        Arc::new(WindowsActuator::new(uia, Arc::clone(&killed)).with_privacy(&config.perception));
     let executor = Executor::new(actuator, killed);
     let exec_ctx = ExecContext {
         hwnd: (tree.hwnd != 0).then_some(tree.hwnd),

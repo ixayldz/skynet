@@ -12,7 +12,7 @@ use jarvis_core::ir::{Action, Key, MouseButton, ObsId, Point};
 use jarvis_core::mode::Mode;
 use jarvis_core::obs::{RenderOptions, render_observation};
 use jarvis_guard::Guard;
-use jarvis_input::{Injector, InputError};
+use jarvis_input::InputError;
 use jarvis_uia::{SnapshotOptions, SnapshotTarget, Uia, UiaError};
 use tokio::sync::broadcast;
 
@@ -48,7 +48,11 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Check the environment (Windows build, DPI, hooks, UI Automation, capture, config, keys).
-    Doctor,
+    Doctor {
+        /// Send a small text-only connectivity probe to this vendor:model (may incur a charge).
+        #[arg(long)]
+        model: Option<String>,
+    },
     /// Run a task with the planner model (dry-run by default; live modes ask first).
     Run {
         /// What to do, in plain words.
@@ -249,7 +253,7 @@ enum Command {
         #[command(subcommand)]
         command: UiaCommand,
     },
-    /// Raw input injection commands (after a 3 s countdown).
+    /// Gated Drive input commands (after a 3 s countdown).
     Input {
         #[command(subcommand)]
         command: InputCommand,
@@ -413,8 +417,10 @@ enum InputCommand {
     /// Click the left mouse button at a physical screen coordinate.
     Click {
         /// Physical screen x coordinate.
+        #[arg(allow_negative_numbers = true)]
         x: i32,
         /// Physical screen y coordinate.
+        #[arg(allow_negative_numbers = true)]
         y: i32,
     },
 }
@@ -436,11 +442,14 @@ fn main() -> ExitCode {
     // All coordinates are physical pixels (`docs/05-WINDOWS-PLATFORM.md` §0); without this,
     // UIA bounds, input coordinates and captured frames disagree on scaled displays.
     let dpi = jarvis_capture::enable_per_monitor_dpi_awareness().map_err(|err| err.to_string());
-    if let (Err(err), false) = (&dpi, matches!(cli.command, Some(Command::Doctor))) {
+    if let (Err(err), false) = (&dpi, matches!(cli.command, Some(Command::Doctor { .. }))) {
         eprintln!("warning: {err}");
     }
-    if matches!(cli.command, Some(Command::Doctor)) {
-        let checks = doctor::run_all(dpi);
+    if let Some(Command::Doctor { model }) = &cli.command {
+        let mut checks = doctor::run_all(dpi);
+        if let Some(name) = model {
+            checks.push(doctor::check_model(name));
+        }
         println!("{}", doctor::render(&checks));
         return ExitCode::from(doctor::exit_code(&checks));
     }
@@ -515,11 +524,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Some(Command::Uia {
             command: UiaCommand::Dump { hwnd, json },
         }) => uia_dump(hwnd, json),
-        Some(Command::Input { command }) => match command {
-            InputCommand::Type { text } => input_type(&text),
-            InputCommand::Keys { chord } => input_keys(&chord),
-            InputCommand::Click { x, y } => input_click(x, y),
-        },
+        Some(Command::Input { command }) => act::input(input_action(command)?),
         Some(Command::Guard {
             command: GuardCommand::Test,
         }) => guard_test(),
@@ -542,7 +547,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             hwnd,
             no_wait,
         }) => capture(out, window, hwnd, no_wait),
-        Some(Command::Doctor) => Ok(()),
+        Some(Command::Doctor { .. }) => Ok(()),
         Some(Command::Models { vendor }) => models_cmd::models(vendor.as_deref()),
         Some(Command::Run {
             task,
@@ -645,6 +650,36 @@ fn capture_target(window: bool, hwnd: Option<isize>) -> CaptureTarget {
     }
 }
 
+fn private_app() -> anyhow::Result<Option<String>> {
+    let paths = jarvis_core::paths::Paths::discover()?;
+    let config =
+        jarvis_core::config::Config::load(&paths).map_err(|err| UsageError(err.to_string()))?;
+    Ok(config
+        .perception
+        .private_mode
+        .then_some(config.perception.private_app))
+}
+
+fn permitted_capture(
+    target: CaptureTarget,
+    private: Option<&str>,
+) -> anyhow::Result<CaptureTarget> {
+    if private.is_none() {
+        return Ok(target);
+    }
+    let window = match target {
+        CaptureTarget::PrimaryMonitor => anyhow::bail!(
+            "private mode blocks monitor capture; select the permitted window with --window or --hwnd"
+        ),
+        CaptureTarget::ForegroundWindow => SnapshotTarget::Foreground,
+        CaptureTarget::Window(hwnd) => SnapshotTarget::Window(hwnd),
+    };
+    match jarvis_uia::private_target(window, private) {
+        Some(SnapshotTarget::Window(hwnd)) => Ok(CaptureTarget::Window(hwnd)),
+        _ => anyhow::bail!("private mode blocks this window"),
+    }
+}
+
 fn capture(
     out: Option<PathBuf>,
     window: bool,
@@ -654,9 +689,14 @@ fn capture(
     if !no_wait {
         countdown(3);
     }
-    let target = capture_target(window, hwnd);
+    let private = private_app()?;
+    let target = permitted_capture(capture_target(window, hwnd), private.as_deref())?;
     let started = Instant::now();
     let captured = capture_once(target, CaptureOptions::default(), Duration::from_secs(5))?;
+    anyhow::ensure!(
+        permitted_capture(target, private.as_deref())? == target,
+        "capture target changed"
+    );
     let first_frame_ms = started.elapsed().as_secs_f64() * 1000.0;
     let frame = &captured.frame;
     let stats = captured.stats;
@@ -709,32 +749,48 @@ fn guard_test() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn input_type(text: &str) -> anyhow::Result<()> {
-    let text = unescape(text);
-    countdown(3);
-    let mut injector = Injector::new();
-    injector.type_text(&text)?;
-    eprintln!("typed {} characters", text.chars().count());
-    Ok(())
+fn input_action(command: InputCommand) -> anyhow::Result<Action> {
+    Ok(match command {
+        InputCommand::Type { text } => Action::Type {
+            text: unescape(&text),
+        },
+        InputCommand::Keys { chord } => Action::Keys {
+            chord: parse_chord(&chord)?,
+        },
+        InputCommand::Click { x, y } => Action::Click {
+            at: Point::new(x, y),
+            button: MouseButton::Left,
+            count: 1,
+        },
+    })
 }
 
-fn input_keys(chord: &str) -> anyhow::Result<()> {
-    let keys = parse_chord(chord)?;
-    countdown(3);
-    let mut injector = Injector::new();
-    injector.keys(&keys)?;
-    eprintln!("sent key chord ({} keys)", keys.len());
-    Ok(())
+#[test]
+fn input_maps_to_single_drive_actions() {
+    assert_eq!(
+        input_action(InputCommand::Type {
+            text: r"abc\nkeys enter".into()
+        })
+        .unwrap(),
+        Action::Type {
+            text: "abc\nkeys enter".into()
+        }
+    );
+    assert!(
+        input_action(InputCommand::Keys {
+            chord: "a b".into()
+        })
+        .is_err()
+    );
+    assert_eq!(
+        input_action(InputCommand::Click { x: -124, y: 45 }).unwrap(),
+        Action::Click {
+            at: Point::new(-124, 45),
+            button: MouseButton::Left,
+            count: 1
+        }
+    );
 }
-
-fn input_click(x: i32, y: i32) -> anyhow::Result<()> {
-    countdown(3);
-    let mut injector = Injector::new();
-    injector.click(Point::new(x, y), MouseButton::Left, 1)?;
-    eprintln!("clicked ({x}, {y})");
-    Ok(())
-}
-
 /// Parses a chord with the Action IR grammar (`keys <chord>`), so the CLI accepts exactly
 /// what models may send (including `ctrl++`).
 fn parse_chord(text: &str) -> anyhow::Result<Vec<Key>> {
@@ -777,7 +833,14 @@ fn uia_dump(hwnd: Option<isize>, json: bool) -> anyhow::Result<()> {
     let uia = Uia::spawn()?;
     let target = hwnd.map_or(SnapshotTarget::Foreground, SnapshotTarget::Window);
     let started = Instant::now();
+    let private = private_app()?;
+    let target = jarvis_uia::private_target(target, private.as_deref())
+        .ok_or_else(|| anyhow::anyhow!("private mode blocks this window"))?;
     let tree = uia.snapshot(target, &SnapshotOptions::default())?;
+    let (tree, note) = jarvis_runtime::private_filter(tree, private.as_deref());
+    if let Some(note) = note {
+        anyhow::bail!("refused: {note}");
+    }
     let elapsed = started.elapsed();
     eprintln!(
         "snapshot: {:.1} ms ({} nodes)",
@@ -852,6 +915,15 @@ mod tests {
         assert_eq!(unescape(r"a\nb\tc\\d"), "a\nb\tc\\d");
         assert_eq!(unescape(r"\x"), r"\x");
         assert_eq!(unescape("düz"), "düz");
+    }
+
+    #[test]
+    fn private_capture_refuses_monitors_and_empty_allowlists() {
+        assert!(permitted_capture(CaptureTarget::PrimaryMonitor, Some("notepad.exe")).is_err());
+        for target in [CaptureTarget::Window(123), CaptureTarget::ForegroundWindow] {
+            assert!(permitted_capture(target, Some(" ")).is_err());
+            assert_eq!(permitted_capture(target, None).unwrap(), target);
+        }
     }
 
     #[test]

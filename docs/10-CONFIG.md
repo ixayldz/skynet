@@ -45,6 +45,8 @@ max_actions = 120
 turn_timeout_s = 120
 task_timeout_s = 600
 speculative_start = true
+# For partial transcript planning, also set JARVIS_SPECULATIVE_START=1 and configure a model decider.
+# A partial may cause additional billed requests. Final text and planner context must match before reuse.
 
 [settle]
 min_ms = 30
@@ -93,13 +95,18 @@ Use `figment` (TOML + env) or `config` crate; validate on load and print **all**
 `MINIMAX_API_KEY`, `DASHSCOPE_API_KEY` (qwen). The list of vendors and key names comes from the vendor catalog
 (`04-MODEL-ADAPTERS.md` §1a), so a vendor added there needs no code change here.
 
+Private mode pins reads to `private_app` before collecting UI Automation data. Monitor capture and live
+desktop evaluations are disabled. The doctor skips desktop probes. Only UI Automation actions within
+the approved window are available for desktop control. Drive also requires that window to have focus.
+Raw input, launching apps, and pixel fallbacks are unavailable while private mode is active.
+
 ## 4. CLI (`apps/jarvis-cli`, binary `jarvis`, `clap` derive)
 | Command | Purpose | Phase |
 |---|---|---|
-| `jarvis doctor [--model <p>]` | OS build, DPI, hooks, UIA, capture, mic, keys present (names only), model probe; prints fixes in plain words | 0/1 |
+| `jarvis doctor [--model <p>]` | OS build, DPI, hooks, UIA, capture, mic, keys present (names only), optional model probe (one fixed text request, no screen data, 15 s limit, may incur provider charges) | 0/1 |
 | `jarvis uia dump [--hwnd H] [--json]` | print the observation text of the foreground window (after 3 s countdown) | 0 |
 | `jarvis capture [--out f.jpg] [--window]` | capture one frame, print timings | 0 |
-| `jarvis input type "<text>"` / `jarvis input keys <chord>` / `jarvis input click X Y` | raw input test (3 s countdown) | 0 |
+| `jarvis input type "<text>"` / `jarvis input keys <chord>` / `jarvis input click X Y` | Drive input test via the safety gate (opt-in `allow_drive_mode`, Esc twice to stop, 3 s countdown) | 0 |
 | `jarvis act "<line>" [--mode m]` | snapshot foreground window, run one IR line through gate + executor | 0/1 |
 | `jarvis guard test` | shows hook events live; Esc×2 prints KILL | 0 |
 | `jarvis run "<task>" [--mode dry-run\|background\|drive\|guide] [--planner p] [--decider d] [--hwnd H] [--no-overlay] [--no-reflex]` | run a task; short commands ("aşağı kaydır", "yeni sekme", "dur") run as reflexes without a model (`--no-reflex` sends everything to the planner) | 1/4 |

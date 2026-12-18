@@ -86,15 +86,97 @@ impl Check {
     }
 }
 
+/// Only send a fixed text request. Keep provider errors and generated text out of diagnostics.
+async fn probe(adapter: &dyn jarvis_core::model::ModelAdapter, limit: Duration) -> Check {
+    use jarvis_core::model::{ChatRequest, StreamEvent};
+    use tokio_util::sync::CancellationToken;
+    let cancel = CancellationToken::new();
+    let turn = async {
+        let mut request = ChatRequest::simple("Connectivity check.", "Reply with OK.");
+        request.max_output_tokens = 32;
+        let mut events = adapter.stream(request, cancel.clone()).await?;
+        let mut output = false;
+        while let Some(event) = std::future::poll_fn(|cx| events.as_mut().poll_next(cx)).await {
+            match event {
+                StreamEvent::TextDelta(text) | StreamEvent::ActLine(text) => {
+                    output |= !text.trim().is_empty()
+                }
+                StreamEvent::Error(error) => return Err(error),
+                StreamEvent::Done { .. } => return Ok(output),
+                _ => {}
+            }
+        }
+        Ok(false)
+    };
+    let result = tokio::time::timeout(limit, turn).await;
+    cancel.cancel();
+    match result {
+        Ok(Ok(true)) => Check::ok("Model", "received a text response"),
+        Err(_) => Check::fail(
+            "Model",
+            "response timed out",
+            "check network access or start the local server",
+        ),
+        Ok(Err(jarvis_core::model::ModelError::Auth)) => Check::fail(
+            "Model",
+            "authentication failed",
+            "check the provider key with jarvis keys",
+        ),
+        _ => Check::fail(
+            "Model",
+            "no complete text response",
+            "check model access, quota and endpoint",
+        ),
+    }
+}
+
+pub fn check_model(name: &str) -> Check {
+    use jarvis_models::{ProviderString, Registry, create_adapter};
+    let setup = || -> anyhow::Result<_> {
+        let provider: ProviderString = name.parse()?;
+        let catalog = crate::run_cmd::catalog(&Paths::discover()?)?;
+        let registry = Registry::builtin();
+        let key = crate::run_cmd::resolve_key(
+            &catalog,
+            &provider.vendor,
+            &jarvis_core::secrets::KeyringStore,
+        )?;
+        Ok(create_adapter(&provider, &catalog, &registry, key)?)
+    };
+    let Ok(adapter) = setup() else {
+        let mut check = Check::fail(
+            "Model",
+            "cannot configure probe",
+            "use --model vendor:model and check the provider configuration and key",
+        );
+        check.config = true;
+        return check;
+    };
+    match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime.block_on(probe(adapter.as_ref(), Duration::from_secs(15))),
+        Err(_) => Check::fail(
+            "Model",
+            "cannot start runtime",
+            "check available system resources",
+        ),
+    }
+}
+
 /// Runs every live check in order.
 pub fn run_all(dpi_result: Result<(), String>) -> Vec<Check> {
+    let (config, private) = check_config();
+    let hooks = check_hooks();
+    let [uia, capture] = screen_checks(private);
     vec![
         check_os_build(os_build()),
         check_dpi(dpi_result, dpi_is_per_monitor_v2()),
-        check_config(),
-        check_hooks(),
-        check_uia(),
-        check_capture(),
+        config,
+        hooks,
+        uia,
+        capture,
         check_keys(|provider, var| {
             use jarvis_core::secrets::SecretStore;
             std::env::var_os(var).is_some_and(|value| !value.is_empty())
@@ -232,7 +314,27 @@ pub fn check_keys(is_set: impl Fn(&str, &str) -> bool) -> Check {
     }
 }
 
-fn check_config() -> Check {
+fn screen_checks(private: Option<bool>) -> [Check; 2] {
+    match private {
+        Some(false) => [check_uia(), check_capture()],
+        other => {
+            let reason = if other.is_some() {
+                "skipped in private mode"
+            } else {
+                "skipped because configuration is unavailable"
+            };
+            ["UI Automation", "Screen capture"].map(|name| {
+                Check::warn(
+                    name,
+                    reason,
+                    "screen diagnostics require a valid configuration with private mode off",
+                )
+            })
+        }
+    }
+}
+
+fn check_config() -> (Check, Option<bool>) {
     let paths = match Paths::discover() {
         Ok(paths) => paths,
         Err(err) => {
@@ -242,16 +344,22 @@ fn check_config() -> Check {
                 "set JARVIS_HOME to a writable folder",
             );
             check.config = true;
-            return check;
+            return (check, None);
         }
     };
     let file = paths.config_file();
     match Config::load(&paths) {
-        Ok(_) if file.exists() => Check::ok("Config", format!("{} is valid", file.display())),
-        Ok(_) => Check::ok(
-            "Config",
-            format!("no {} yet; using defaults", file.display()),
-        ),
+        Ok(config) => {
+            let detail = if file.exists() {
+                format!("{} is valid", file.display())
+            } else {
+                format!("no {} yet; using defaults", file.display())
+            };
+            (
+                Check::ok("Config", detail),
+                Some(config.perception.private_mode),
+            )
+        }
         Err(err) => {
             let mut check = Check::fail(
                 "Config",
@@ -263,7 +371,7 @@ fn check_config() -> Check {
                 "fix the lines above, or rename the file to start again from the defaults",
             );
             check.config = true;
-            check
+            (check, None)
         }
     }
 }
@@ -374,6 +482,37 @@ fn dpi_is_per_monitor_v2() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screen_checks_skip_private_or_unreadable_configuration() {
+        for private in [None, Some(true)] {
+            for check in screen_checks(private) {
+                assert_eq!(check.level, Level::Warn);
+                assert!(check.detail.starts_with("skipped"));
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_model_is_a_config_error() {
+        let check = check_model("");
+        assert!(check.config);
+    }
+
+    #[tokio::test]
+    async fn model_probe_is_bounded_and_does_not_echo_output() {
+        for (script, level) in [
+            ("sensitive response", Level::Ok),
+            ("!error auth", Level::Fail),
+            ("!delay 10000\nOK", Level::Fail),
+        ] {
+            let adapter =
+                jarvis_models::FakeAdapter::from_script("fake:test", script, Default::default(), 1);
+            let check = probe(&adapter, Duration::from_millis(250)).await;
+            assert_eq!(check.level, level);
+            assert!(!render(&[check]).contains("sensitive"));
+        }
+    }
 
     #[test]
     fn os_build_threshold() {
