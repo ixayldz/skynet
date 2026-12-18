@@ -54,8 +54,33 @@ pub trait ToolBridge: Send + Sync {
     async fn call(&self, server: &str, tool: &str, args: &str) -> Result<String, String>;
 }
 
-/// User input right after a mark (confirm click, answer) does not pause the task.
-const USER_INPUT_GRACE: Duration = Duration::from_millis(300);
+enum WaitError {
+    Cancelled,
+    Timeout,
+}
+
+impl From<WaitError> for TaskEvent {
+    fn from(error: WaitError) -> Self {
+        match error {
+            WaitError::Cancelled => Self::Killed,
+            WaitError::Timeout => Self::TimedOut,
+        }
+    }
+}
+
+/// Only race cancellation-safe waits. OS actions must finish before another can start.
+async fn bounded<T>(
+    cancel: &CancellationToken,
+    end: tokio::time::Instant,
+    future: impl Future<Output = T>,
+) -> Result<T, WaitError> {
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(WaitError::Cancelled),
+        () = tokio::time::sleep_until(end) => Err(WaitError::Timeout),
+        value = future => Ok(value),
+    }
+}
 
 /// Longest MCP result passed back to the planner.
 const MCP_RESULT_MAX: usize = 4000;
@@ -154,7 +179,7 @@ pub struct Planner {
     target_lead: Duration,
     /// Count of user input events from the guard (FR-52); Drive mode pauses on a change.
     user_input: Option<Arc<AtomicU64>>,
-    input_mark: (u64, Instant),
+    input_mark: u64,
     config: PlannerConfig,
     machine: TaskMachine,
 }
@@ -209,7 +234,7 @@ impl Planner {
             executed_app: None,
             target_lead: Duration::ZERO,
             user_input: None,
-            input_mark: (0, Instant::now()),
+            input_mark: 0,
             config,
             machine,
         }
@@ -254,28 +279,31 @@ impl Planner {
     /// Starts counting user input from now (task start, after a confirmation or an answer).
     fn mark_user_input(&mut self) {
         if let Some(counter) = &self.user_input {
-            self.input_mark = (counter.load(Ordering::Acquire), Instant::now());
+            self.input_mark = counter.load(Ordering::Acquire);
         }
     }
 
     /// Whether the user used the mouse or keyboard since the mark, in Drive mode.
-    fn user_interrupted(&mut self) -> bool {
-        let Some(counter) = &self.user_input else {
-            return false;
+    fn user_interrupted(&self) -> bool {
+        self.machine.mode() == Mode::Drive
+            && self
+                .user_input
+                .as_ref()
+                .is_some_and(|counter| counter.load(Ordering::Acquire) != self.input_mark)
+    }
+
+    async fn interruption(&self) -> Option<TaskOutcome> {
+        let outcome = if self.cancel.is_cancelled() || (self.killed)() {
+            TaskOutcome::Stopped
+        } else if self.user_interrupted() {
+            TaskOutcome::NeedsUser {
+                question: crate::state::PAUSED_FOR_USER.to_owned(),
+            }
+        } else {
+            return None;
         };
-        if self.machine.mode() != Mode::Drive {
-            return false;
-        }
-        let now = counter.load(Ordering::Acquire);
-        if now == self.input_mark.0 {
-            return false;
-        }
-        // Events of the click that answered a confirmation can arrive just after it.
-        if self.input_mark.1.elapsed() < USER_INPUT_GRACE {
-            self.input_mark.0 = now;
-            return false;
-        }
-        true
+        self.executor.release_all().await;
+        Some(outcome)
     }
 
     /// Offers the tools of `bridge` to the planner (`mcp server.tool {json}` lines).
@@ -404,6 +432,7 @@ impl Planner {
         );
         self.target_hwnd = self.initial_hwnd;
         self.gate.start_task(text);
+        self.mark_user_input();
         self.record(RunEvent::RunStarted {
             task: text.to_owned(),
             mode,
@@ -492,8 +521,8 @@ impl Planner {
         };
         let mut done = Vec::new();
         for (index, action) in actions.into_iter().enumerate() {
-            if (self.killed)() {
-                return TaskOutcome::Stopped;
+            if let Some(outcome) = self.interruption().await {
+                return outcome;
             }
             let line = u32::try_from(index + 1).unwrap_or(u32::MAX);
             self.record(RunEvent::LineParsed {
@@ -549,6 +578,10 @@ impl Planner {
                 gated
             };
             self.show_target(&action).await;
+            if let Some(outcome) = self.interruption().await {
+                return outcome;
+            }
+            self.mark_frames();
             self.record(RunEvent::Dispatched { turn: 0, line });
             let context = self.exec_context();
             let outcome = self.executor.execute(&gated, &context).await;
@@ -618,6 +651,7 @@ impl Planner {
         );
         self.target_hwnd = self.initial_hwnd;
         self.gate.start_task(text);
+        self.mark_user_input();
         self.record(RunEvent::RunStarted {
             task: text.to_owned(),
             mode,
@@ -642,8 +676,8 @@ impl Planner {
         let mut first = true;
         let mut pending_expect: Option<(u32, crate::recipe::ElementSelector)> = None;
         for (index, step) in recipe.steps.iter().enumerate() {
-            if (self.killed)() {
-                return TaskOutcome::Stopped;
+            if let Some(outcome) = self.interruption().await {
+                return outcome;
             }
             let line = u32::try_from(index + 1).unwrap_or(u32::MAX);
             let prefetched = if first {
@@ -746,6 +780,7 @@ impl Planner {
                 VerdictKind::Confirm => {
                     let pill = self.show_confirm(&gated);
                     let approved = self.confirmer.confirm(&gated).await;
+                    self.mark_user_input();
                     self.gate.record_confirmation(&gated, approved, "user");
                     if let (Some(rect), Some(overlay)) = (pill, &self.overlay) {
                         overlay.show(OverlayCmd::Confirm {
@@ -771,6 +806,10 @@ impl Planner {
                 VerdictKind::Allow => gated,
             };
             self.show_target(&action).await;
+            if let Some(outcome) = self.interruption().await {
+                return outcome;
+            }
+            self.mark_frames();
             self.record(RunEvent::Dispatched { turn: 0, line });
             let context = self.exec_context();
             let outcome = self.executor.execute(&gated, &context).await;
@@ -880,8 +919,9 @@ impl Planner {
         outcome
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn drive(&mut self) -> TaskOutcome {
-        let started = Instant::now();
+        let task_end = tokio::time::Instant::now() + self.config.limits.task_timeout;
         let run_cancel = self.cancel.child_token();
         let mut queue: VecDeque<Effect> = self.machine.start().into();
         self.mark_user_input();
@@ -896,7 +936,8 @@ impl Planner {
                     .cloned()
                     .unwrap_or(TaskOutcome::Stopped);
             }
-            if (self.killed)() {
+            if self.cancel.is_cancelled() || (self.killed)() {
+                self.executor.release_all().await;
                 run_cancel.cancel();
                 self.machine.on_event(TaskEvent::Killed);
                 return self
@@ -905,7 +946,8 @@ impl Planner {
                     .cloned()
                     .unwrap_or(TaskOutcome::Stopped);
             }
-            if started.elapsed() > self.config.limits.task_timeout {
+            if tokio::time::Instant::now() >= task_end {
+                self.executor.release_all().await;
                 run_cancel.cancel();
                 self.machine.on_event(TaskEvent::TimedOut);
                 return self
@@ -920,7 +962,7 @@ impl Planner {
                 Effect::Finish(outcome) => return outcome,
                 Effect::CallModel => {
                     self.companion(CompanionState::Thinking, None);
-                    let effects = self.run_turn(&run_cancel).await;
+                    let effects = self.run_turn(&run_cancel, task_end).await;
                     queue.extend(effects);
                 }
                 Effect::Observe { include_frame } => {
@@ -932,7 +974,17 @@ impl Planner {
                     let was_prefetched = prefetched.is_some();
                     let result = match prefetched {
                         Some(observation) => Ok(observation),
-                        None => self.perceiver.observe(request).await,
+                        None => {
+                            match bounded(&run_cancel, task_end, self.perceiver.observe(request))
+                                .await
+                            {
+                                Ok(value) => value,
+                                Err(event) => {
+                                    queue.extend(self.machine.on_event(event.into()));
+                                    continue;
+                                }
+                            }
+                        }
                     };
                     match result {
                         Ok(observation) => {
@@ -968,24 +1020,58 @@ impl Planner {
                     }
                 }
                 Effect::Settle { after_open, max_ms } => {
-                    let result = self.settle(after_open, max_ms).await;
+                    let result =
+                        match bounded(&run_cancel, task_end, self.settle(after_open, max_ms)).await
+                        {
+                            Ok(value) => value,
+                            Err(event) => {
+                                queue.extend(self.machine.on_event(event.into()));
+                                continue;
+                            }
+                        };
                     queue.extend(self.machine.on_event(TaskEvent::Settled(result)));
                 }
                 Effect::Wait { cond, timeout_ms } => {
-                    let (ok, note) = self.wait(cond, timeout_ms).await;
+                    let (ok, note) =
+                        match bounded(&run_cancel, task_end, self.wait(cond, timeout_ms)).await {
+                            Ok(value) => value,
+                            Err(event) => {
+                                queue.extend(self.machine.on_event(event.into()));
+                                continue;
+                            }
+                        };
                     queue.extend(self.machine.on_event(TaskEvent::Waited { ok, note }));
                 }
                 Effect::Ask(question) => {
-                    let answer = self.responder.answer(&question).await;
+                    let answer = match bounded(
+                        &run_cancel,
+                        task_end,
+                        self.responder.answer(&question),
+                    )
+                    .await
+                    {
+                        Ok(value) => value,
+                        Err(event) => {
+                            queue.extend(self.machine.on_event(event.into()));
+                            continue;
+                        }
+                    };
                     self.mark_user_input();
                     queue.extend(self.machine.on_event(TaskEvent::Answer(answer)));
                 }
                 Effect::Verify => {
-                    let (met, reason) = self.verify().await;
+                    let (met, reason) = match bounded(&run_cancel, task_end, self.verify()).await {
+                        Ok(value) => value,
+                        Err(event) => {
+                            queue.extend(self.machine.on_event(event.into()));
+                            continue;
+                        }
+                    };
                     queue.extend(self.machine.on_event(TaskEvent::Verified { met, reason }));
                 }
                 other => {
-                    if let TurnControl::Stop(effects) = self.handle_effects(vec![other], None).await
+                    if let TurnControl::Stop(effects) =
+                        self.handle_effects(vec![other], None, task_end).await
                     {
                         queue.extend(effects);
                     }
@@ -1000,20 +1086,26 @@ impl Planner {
             })
     }
 
-    async fn run_turn(&mut self, run_cancel: &CancellationToken) -> Vec<Effect> {
+    async fn run_turn(
+        &mut self,
+        run_cancel: &CancellationToken,
+        task_end: tokio::time::Instant,
+    ) -> Vec<Effect> {
         let turn = self.machine.turn();
         let request = self.machine.chat_request();
         let cancel = run_cancel.child_token();
-        let deadline = tokio::time::sleep(self.config.limits.turn_timeout);
+        let turn_end = task_end.min(tokio::time::Instant::now() + self.config.limits.turn_timeout);
+        let deadline = tokio::time::sleep_until(turn_end);
         tokio::pin!(deadline);
         self.record(RunEvent::RequestSent { turn });
         let stream = tokio::select! {
             biased;
-            result = self.adapter.stream(request, cancel.clone()) => result,
+            () = cancel.cancelled() => return self.machine.on_event(TaskEvent::Killed),
             () = &mut deadline => {
                 cancel.cancel();
                 return self.machine.on_event(TaskEvent::TimedOut);
             }
+            result = self.adapter.stream(request, cancel.clone()) => result,
         };
         let mut stream = match stream {
             Ok(stream) => stream,
@@ -1058,7 +1150,7 @@ impl Planner {
                             });
                             let effects = self.machine.on_event(TaskEvent::Line { text, line_no });
                             match self
-                                .handle_effects(effects, Some(LineCtx { turn, line: line_no }))
+                                .handle_effects(effects, Some(LineCtx { turn, line: line_no }), turn_end)
                                 .await
                             {
                                 TurnControl::Continue => {}
@@ -1097,7 +1189,12 @@ impl Planner {
     }
 
     #[allow(clippy::too_many_lines)]
-    async fn handle_effects(&mut self, effects: Vec<Effect>, line: Option<LineCtx>) -> TurnControl {
+    async fn handle_effects(
+        &mut self,
+        effects: Vec<Effect>,
+        line: Option<LineCtx>,
+        turn_end: tokio::time::Instant,
+    ) -> TurnControl {
         let mut queue: VecDeque<Effect> = effects.into();
         let mut executed: Option<LineCtx> = None;
         while let Some(effect) = queue.pop_front() {
@@ -1112,18 +1209,27 @@ impl Planner {
                     }
                 }
                 Effect::Execute(gated) => {
-                    if self.user_interrupted() {
-                        self.executor.release_all().await;
-                        return TurnControl::Stop(self.machine.on_event(TaskEvent::UserInput));
-                    }
                     let action = gated.action().clone();
+                    if let Err(event) =
+                        bounded(&self.cancel.clone(), turn_end, self.show_target(&action)).await
+                    {
+                        return TurnControl::Stop(self.machine.on_event(event.into()));
+                    }
+                    if let Some(outcome) = self.interruption().await {
+                        let event = if outcome == TaskOutcome::Stopped {
+                            TaskEvent::Killed
+                        } else {
+                            TaskEvent::UserInput
+                        };
+                        return TurnControl::Stop(self.machine.on_event(event));
+                    }
+                    self.mark_frames();
                     if let Some(ctx) = line {
                         self.record(RunEvent::Dispatched {
                             turn: ctx.turn,
                             line: ctx.line,
                         });
                     }
-                    self.show_target(&action).await;
                     let context = self.exec_context();
                     let step_target = self.machine.observation().and_then(|observation| {
                         crate::actions::element_of(&action)
@@ -1170,7 +1276,10 @@ impl Planner {
                 }
                 Effect::Confirm(gated) => {
                     let pill = self.show_confirm(&gated);
-                    let approved = self.confirmer.confirm(&gated).await;
+                    let answer =
+                        bounded(&self.cancel, turn_end, self.confirmer.confirm(&gated)).await;
+                    let approved = matches!(answer, Ok(true));
+                    self.mark_user_input();
                     self.gate.record_confirmation(&gated, approved, "user");
                     if let (Some(rect), Some(overlay)) = (pill, &self.overlay) {
                         overlay.show(OverlayCmd::Confirm {
@@ -1179,10 +1288,24 @@ impl Planner {
                             seconds: 0,
                         });
                     }
+                    if let Err(event) = answer {
+                        return TurnControl::Stop(self.machine.on_event(event.into()));
+                    }
                     queue.extend(self.machine.on_event(TaskEvent::Confirm(approved)));
                 }
                 Effect::Settle { after_open, max_ms } => {
-                    let result = self.settle(after_open, max_ms).await;
+                    let result = match bounded(
+                        &self.cancel.clone(),
+                        turn_end,
+                        self.settle(after_open, max_ms),
+                    )
+                    .await
+                    {
+                        Ok(value) => value,
+                        Err(event) => {
+                            return TurnControl::Stop(self.machine.on_event(event.into()));
+                        }
+                    };
                     if let Some(ctx) = executed.take() {
                         self.record(RunEvent::Settled {
                             turn: ctx.turn,
@@ -1193,7 +1316,15 @@ impl Planner {
                     queue.extend(self.machine.on_event(TaskEvent::Settled(result)));
                 }
                 Effect::Wait { cond, timeout_ms } => {
-                    let (ok, note) = self.wait(cond, timeout_ms).await;
+                    let (ok, note) =
+                        match bounded(&self.cancel.clone(), turn_end, self.wait(cond, timeout_ms))
+                            .await
+                        {
+                            Ok(value) => value,
+                            Err(event) => {
+                                return TurnControl::Stop(self.machine.on_event(event.into()));
+                            }
+                        };
                     queue.extend(self.machine.on_event(TaskEvent::Waited { ok, note }));
                 }
                 Effect::Overlay(cmd) => {
@@ -1371,7 +1502,14 @@ impl Planner {
         }
     }
 
-    async fn settle(&self, after_open: bool, max_ms: Option<u32>) -> SettleResult {
+    // Ignore earlier frames, retaining changes produced while the action is in flight.
+    fn mark_frames(&mut self) {
+        if let Some(frames) = &mut self.frames {
+            frames.mark_unchanged();
+        }
+    }
+
+    async fn settle(&mut self, after_open: bool, max_ms: Option<u32>) -> SettleResult {
         let mut params = SettleParams::from_config(&self.config.settle);
         if after_open {
             params = params.after_open();
@@ -1380,14 +1518,14 @@ impl Planner {
             params = params.with_max(Duration::from_millis(u64::from(max_ms)));
         }
         let mut changes = self.perceiver.subscribe_changes();
-        let mut frames = self.frames.clone();
-        wait_settle(&mut changes, frames.as_mut(), params, Instant::now()).await
+        wait_settle(&mut changes, self.frames.as_mut(), params, Instant::now()).await
     }
 
     async fn wait(&mut self, cond: WaitCond, timeout_ms: u32) -> (bool, String) {
         let timeout = Duration::from_millis(u64::from(timeout_ms.min(30_000)));
         match cond {
             WaitCond::Settle => {
+                self.mark_frames();
                 let result = self.settle(false, Some(timeout_ms)).await;
                 (result.settled, result.to_string())
             }

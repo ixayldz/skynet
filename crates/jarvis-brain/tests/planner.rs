@@ -593,6 +593,47 @@ async fn turn_timeout_fails_the_task() {
 }
 
 #[tokio::test]
+async fn explicit_wait_respects_both_deadlines_and_cancellation() {
+    use std::time::Duration;
+    for (turn, task, cancel) in [(40, 5000, false), (5000, 40, false), (5000, 5000, true)] {
+        let limits = TaskLimits {
+            turn_timeout: Duration::from_millis(turn),
+            task_timeout: Duration::from_millis(task),
+            ..TaskLimits::default()
+        };
+        let mut h = harness(
+            "wait ms 3000\nfocus e2\ndone \"late\"",
+            8,
+            limits,
+            ScriptedConfirmer::default(),
+            ScriptedResponder::default(),
+        );
+        if cancel {
+            let stop = h.cancel.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                stop.cancel();
+            });
+        }
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(1),
+            h.planner.run("wait", Mode::Background),
+        )
+        .await
+        .expect("wait should be interrupted");
+        if cancel {
+            assert_eq!(outcome, TaskOutcome::Stopped);
+        } else {
+            assert!(
+                matches!(outcome, TaskOutcome::Failed { ref reason } if reason.contains("timed out")),
+                "{outcome:?}"
+            );
+        }
+        assert!(h.actuator.executed().is_empty());
+    }
+}
+
+#[tokio::test]
 async fn planner_can_run_again_after_a_timeout() {
     let script = "!delay 500\nfocus e2\n---\nfocus e2\ndone \"second run\"";
     let limits = TaskLimits {
@@ -635,6 +676,55 @@ async fn kill_mid_stream_stops_the_task() {
     cancel.cancel();
     let outcome = handle.await.expect("planner task");
     assert_eq!(outcome, TaskOutcome::Stopped);
+}
+
+#[tokio::test]
+async fn target_preview_cannot_dispatch_after_cancellation_or_drive_input() {
+    use jarvis_core::fakes::FakeOverlay;
+    use jarvis_core::traits::OverlayCmd;
+    for cancel in [true, false] {
+        let h = harness(
+            "focus e2\ndone \"saved\"",
+            8,
+            TaskLimits::default(),
+            ScriptedConfirmer::default(),
+            ScriptedResponder::default(),
+        );
+        let overlay = Arc::new(FakeOverlay::new());
+        let counter = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let mut planner = h
+            .planner
+            .with_overlay(overlay.clone())
+            .with_user_input(counter.clone())
+            .with_target_lead(std::time::Duration::from_millis(80));
+        let interrupt = async {
+            while !overlay
+                .commands()
+                .iter()
+                .any(|cmd| matches!(cmd, OverlayCmd::Target { .. }))
+            {
+                tokio::task::yield_now().await;
+            }
+            if cancel {
+                h.cancel.cancel();
+            } else {
+                counter.fetch_add(1, Ordering::Release);
+            }
+        };
+        let (outcome, _) = tokio::join!(
+            planner.run("focus", Mode::Drive),
+            tokio::time::timeout(std::time::Duration::from_secs(2), interrupt)
+        );
+        assert!(h.actuator.executed().is_empty());
+        if cancel {
+            assert_eq!(outcome, TaskOutcome::Stopped);
+        } else {
+            assert!(
+                matches!(outcome, TaskOutcome::NeedsUser { .. }),
+                "{outcome:?}"
+            );
+        }
+    }
 }
 
 #[tokio::test]
