@@ -230,6 +230,8 @@ impl WorkerState {
 }
 
 fn create_automation() -> Result<IUIAutomation, UiaError> {
+    use windows::Win32::UI::Accessibility::IUIAutomation2;
+    use windows::core::Interface;
     // SAFETY: both classes are registered in-process COM classes; no outer unknown is needed.
     let created = unsafe {
         CoCreateInstance::<_, IUIAutomation>(
@@ -245,7 +247,15 @@ fn create_automation() -> Result<IUIAutomation, UiaError> {
             )
         })
     };
-    created.map_err(|err| UiaError::CreateClient { code: err.code().0 })
+    let automation = created.map_err(|err| UiaError::CreateClient { code: err.code().0 })?;
+    // UIA can otherwise activate the target just before calling a control
+    // pattern. Only an explicit, gated Focus action should request focus.
+    let client = automation
+        .cast::<IUIAutomation2>()
+        .map_err(|err| UiaError::Setup(err.to_string()))?;
+    // SAFETY: the client belongs to this MTA and no elements have been queried yet.
+    unsafe { client.SetAutoSetFocus(false) }.map_err(|err| UiaError::Setup(err.to_string()))?;
+    Ok(automation)
 }
 
 fn create_cache(automation: &IUIAutomation) -> Result<IUIAutomationCacheRequest, UiaError> {

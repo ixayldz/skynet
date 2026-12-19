@@ -67,6 +67,9 @@ Enable only the features you need in each crate's `Cargo.toml`. Typical features
 ### Thread
 - Dedicated thread: `CoInitializeEx(None, COINIT_MULTITHREADED)`; create
   `IUIAutomation` via `CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)` (fallback `CUIAutomation`).
+  Before obtaining any elements, require `IUIAutomation2::SetAutoSetFocus(false)` on the client.
+  Otherwise a control pattern such as `SetValue` can bring a background window to the front.
+  An explicit `focus` action still goes through the gate.
 - The thread processes `UiaRequest` messages from an `mpsc` channel and answers on `oneshot` channels.
   Requests: `Snapshot { hwnd | foreground, opts }`, `Act { key, action }`, `Resolve { key }`, `FindByName {...}`.
 

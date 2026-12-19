@@ -29,7 +29,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [x] T1.1 Line grammar parser + splitter (done ahead of T0.7 to parse `skynet act` lines)
 - [x] T1.2 Incremental JSON act extractor
 - [x] T1.3 Safety gate
-- [m] T1.4 Executor + modes
+- [x] T1.4 Executor + modes (two-window background acceptance passed)
 - [x] T1.5 Settle detector
 - [x] T1.6 ModelAdapter trait + FakeAdapter + registry
 - [x] T1.7 OpenAI-compatible adapter
@@ -83,6 +83,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [m] T5.7 MCP client
 
 ## Task notes
+- T1.4 (2026-12-19) — A two-window Windows test reproduced automatic foreground activation during background SetValue. The UIA worker now disables automatic focus before requesting elements. Search set and invoke passed with the same other window in front. The test checks the fixture result, protected-field refusals, redaction and private-mode exclusion.
 - T4.6 (2026-12-19) — Desktop recipes can be listed, renamed, disabled, enabled and removed. CLI recording reserves disabled names. Both readers validate file identity and skip invalid or linked files.
 - T2.8 / T4.7 (2026-12-19) — Doctor flags a selected local Whisper or ONNX model, describes missing integration and points to supported alternatives. Installing weights alone is insufficient.
 - T0.1 / T0.3 (2026-12-19) — Renamed packages, executables, UI, paths, credential service, CI, MSIX and documentation to Skynet. Existing unpackaged profiles can still use legacy settings, environment overrides and credentials. See `10-CONFIG.md` for precedence. No files are moved on first launch.

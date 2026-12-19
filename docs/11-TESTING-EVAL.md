@@ -22,6 +22,22 @@ injected clock — `skynet-core::clock::Clock` trait with `SystemClock` and `Man
 - A slow button "Load (1 s)" that shows "Loaded" after 1 s (settle tests)
 - CLI flags: `--title <t>` and `--state-file <path>` (writes JSON state on every change so eval checks are exact)
 
+### Local background acceptance
+
+In an interactive Windows session, run the following from the workspace root. Leave the front window
+unchanged during the test. A change of foreground window during either operation fails the test.
+
+```powershell
+cargo build --offline -p fixture-app
+cargo test --offline --workspace --test fixture_acceptance -- --ignored --nocapture
+```
+
+The ignored test creates two disposable fixture windows and an isolated profile. It addresses the
+search window by handle and checks its process identity, invokes Search through the normal gated CLI,
+then verifies the result in the fixture's JSON file. It checks that the password field remains
+unreadable, a credential request with closed stdin is cancelled, and private mode blocks a different app.
+No live provider or desktop-wide screenshot is needed.
+
 ## 3. Eval harness (`skynet-eval`)
 Task file `eval/tasks/<suite>/<id>.toml`:
 ```toml
