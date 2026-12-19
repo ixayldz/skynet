@@ -1,6 +1,6 @@
 # 05 — Windows Platform Layer
 
-Crates: `jarvis-capture`, `jarvis-uia`, `jarvis-input`, `jarvis-guard`. All use the `windows` crate (microsoft/windows-rs).
+Crates: `skynet-capture`, `skynet-uia`, `skynet-input`, `skynet-guard`. All use the `windows` crate (microsoft/windows-rs).
 Enable only the features you need in each crate's `Cargo.toml`. Typical features:
 
 | Crate | `windows` features |
@@ -13,13 +13,13 @@ Enable only the features you need in each crate's `Cargo.toml`. Typical features
 > Feature names change between `windows` crate versions. If a build fails on a missing type, search the crate docs
 > (microsoft.github.io/windows-docs-rs) for the type and enable the feature it lists.
 
-## 0. Process setup (in `jarvis-runtime` at startup)
+## 0. Process setup (in `skynet-runtime` at startup)
 - DPI: call `SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)` before creating any window
   (also declare it in the app manifest). All coordinates internally are **physical pixels**.
-- Single instance: named mutex `Global\Jarvis-<user-sid>`; second launch signals the first and exits.
+- Single instance: named mutex `Global\Skynet-<user-sid>`; second launch signals the first and exits.
 - Check OS build ≥ 19041 (`RtlGetVersion`); otherwise exit with a clear message.
 
-## 1. Screen capture (`jarvis-capture`)
+## 1. Screen capture (`skynet-capture`)
 
 ### API
 - Windows.Graphics.Capture (WGC):
@@ -47,7 +47,7 @@ Enable only the features you need in each crate's `Cargo.toml`. Typical features
 5. Publish `Frame { id, captured_at, width, height, scale_x, scale_y, origin_x, origin_y, jpeg: Bytes, dirty: bool }`
    on a `watch` channel.
 6. Set-of-Marks (T4.3, only for frames attached to an observation): `draw_marks` decodes the JPEG, draws a box and
-   an `eN` label for every rendered element in frame pixels (`jarvis-core::obs::frame_marks`), and re-encodes at
+   an `eN` label for every rendered element in frame pixels (`skynet-core::obs::frame_marks`), and re-encodes at
    `jpeg_quality`; the frame geometry is unchanged.
 
 ### Change detection
@@ -60,9 +60,9 @@ Enable only the features you need in each crate's `Cargo.toml`. Typical features
   for an observation).
 
 ### Exclusion
-- Every Jarvis window (overlay, panel) calls `SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)` (Win10 2004+).
+- Every Skynet window (overlay, panel) calls `SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)` (Win10 2004+).
 
-## 2. UI Automation client (`jarvis-uia`)
+## 2. UI Automation client (`skynet-uia`)
 
 ### Thread
 - Dedicated thread: `CoInitializeEx(None, COINIT_MULTITHREADED)`; create
@@ -117,14 +117,14 @@ enabled, and its bbox moved less than 30 px; else return `ActionOutcome::Stale` 
 - Chromium exposes UIA when it detects an accessibility client; the first snapshot may be thin. If a Chromium window
   (`Chrome_WidgetWin_1` class) returns < 10 nodes, re-snapshot after 300 ms once.
 
-## 3. Input (`jarvis-input`)
+## 3. Input (`skynet-input`)
 
 ### Keyboard
 - Text: `SendInput` with `KEYEVENTF_UNICODE` per UTF-16 code unit (key down + key up), surrogate pairs sent as two
   units. Newline `\n` → `VK_RETURN`, `\t` → `VK_TAB`. Batch up to 64 INPUTs per `SendInput` call.
 - Chords: virtual-key codes, modifiers down in order, key down/up, modifiers up in reverse order.
   Use `KEYEVENTF_EXTENDEDKEY` for arrows, Insert/Delete/Home/End/PageUp/PageDown, right Ctrl/Alt.
-- Every injected INPUT sets `dwExtraInfo = JARVIS_SIGNATURE` (a constant, e.g. `0x4A41_5256`) so the hook can tell
+- Every injected INPUT sets `dwExtraInfo = SKYNET_SIGNATURE` (a constant, e.g. `0x534B_594E`) so the hook can tell
   ours from the user's (§4).
 - Track held keys/buttons in a set; `release_all()` sends key-up/button-up for every held item.
 
@@ -153,14 +153,14 @@ enabled, and its bbox moved less than 30 px; else return `ActionOutcome::Stale` 
   (`OpenProcessToken` + `GetTokenInformation(TokenIntegrityLevel)`); if higher, return
   `Refused("target runs as administrator")`. `uiAccess=true` signing is Phase 5 (T5.3).
 
-## 4. Guard: hooks, kill switch, user input (`jarvis-guard`)
+## 4. Guard: hooks, kill switch, user input (`skynet-guard`)
 
 - Dedicated thread with `SetWindowsHookExW(WH_KEYBOARD_LL, …)` and `WH_MOUSE_LL`, then a `GetMessageW` loop.
   Raise thread priority (`SetThreadPriority(THREAD_PRIORITY_TIME_CRITICAL)`).
 - Callbacks must return fast (< 1 ms; Windows removes slow hooks after `LowLevelHooksTimeout`). Only: read the struct,
   update atomics, `try_send` to a channel, `CallNextHookEx`.
 - **Injected vs user:** an event is *ours* if `flags & LLKHF_INJECTED` (keyboard) / `LLMHF_INJECTED` (mouse) **and**
-  `dwExtraInfo == JARVIS_SIGNATURE`. Injected events from other tools (e.g. assistive software) count as user input.
+  `dwExtraInfo == SKYNET_SIGNATURE`. Injected events from other tools (e.g. assistive software) count as user input.
 - **Kill switch:** two user `VK_ESCAPE` key-downs within 1000 ms → set `KILL` atomic + `watch` → executor stops before
   its next OS event, `release_all()`, model streams cancelled, overlay shows "Stopped". Swallow the second Esc
   (return 1) so the app under it does not get it. NFR-6: < 50 ms.

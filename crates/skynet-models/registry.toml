@@ -1,0 +1,79 @@
+# Capability registry (docs/04-MODEL-ADAPTERS.md §3). Glob match on the provider string,
+# first match wins, unknown models use [defaults]. Users override in skynet.toml:
+#   [models.overrides."ollama:*"]
+#   tool_mode = "line_grammar"
+
+[defaults]
+vision = true
+tool_mode = "line_grammar"     # act_tool | line_grammar | native_computer_use
+prompt_cache = "none"          # none | auto | explicit
+image_max_edge = 1280
+max_output_tokens = 1024
+streaming = true
+
+[[model]]
+match = "anthropic:*"
+tool_mode = "act_tool"
+prompt_cache = "explicit"      # cache_control on blocks
+image_max_edge = 1568
+
+[[model]]
+match = "openai:*"
+tool_mode = "act_tool"
+prompt_cache = "auto"
+
+[[model]]
+match = "gemini:*"
+tool_mode = "act_tool"
+prompt_cache = "auto"
+
+[[model]]
+match = "openrouter:*"
+tool_mode = "act_tool"
+vision = "probe"
+
+[[model]]
+match = "deepseek:*"
+tool_mode = "act_tool"
+prompt_cache = "auto"          # DeepSeek caches stable prefixes on disk automatically
+vision = "probe"               # image_url parts are accepted per the API reference; probed on first use
+
+[[model]]
+match = "zai:*"
+tool_mode = "act_tool"
+vision = "probe"
+
+[[model]]
+match = "minimax:*"
+tool_mode = "act_tool"
+vision = "probe"
+
+[[model]]
+match = "qwen:*"
+tool_mode = "act_tool"
+vision = "probe"
+
+[[model]]
+match = "ollama:*"
+vision = "probe"               # first use: send a 1-image probe, cache the result in caps.json
+tool_mode = "line_grammar"
+
+[[model]]
+match = "lmstudio:*"
+vision = "probe"
+tool_mode = "line_grammar"
+
+[[model]]
+match = "vllm:*"
+vision = "probe"
+tool_mode = "line_grammar"
+
+[[model]]
+match = "llamacpp:*"
+vision = "probe"
+tool_mode = "line_grammar"
+
+[[model]]
+match = "fake:*"
+vision = true
+tool_mode = "line_grammar"

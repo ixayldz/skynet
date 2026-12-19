@@ -3,7 +3,7 @@
 ## 1. Rust
 - Stable toolchain, edition 2024, `rust-toolchain.toml` pins `stable` + components `rustfmt`, `clippy`.
 - `cargo clippy --workspace --all-targets -- -D warnings` must pass. Add `#![warn(clippy::pedantic)]` only in
-  `jarvis-core`, `jarvis-ir`, `jarvis-safety`, `jarvis-brain` (pure crates), with targeted `allow`s.
+  `skynet-core`, `skynet-ir`, `skynet-safety`, `skynet-brain` (pure crates), with targeted `allow`s.
 - Errors: `thiserror` enums in libraries; `anyhow` only in binaries (`apps/*`). Error messages are lowercase,
   user-meaningful, never contain secrets.
 - No `unwrap()`/`expect()` outside tests, except for invariants with a comment `// invariant: …`.
@@ -14,9 +14,9 @@
 - Channels: `tokio::sync::{mpsc, oneshot, watch, broadcast}`. Bounded channels everywhere except the kill `watch`.
 - Logging: `tracing` with structured fields; `info` for task lifecycle, `debug` for per-action, `trace` for per-frame.
   Never log key values, frame bytes, or password-field content.
-- Public items in `jarvis-core` have doc comments.
+- Public items in `skynet-core` have doc comments.
 - Keep files < 600 lines; split by responsibility.
-- Names: crates `jarvis-*`, modules snake_case, types CamelCase, no abbreviations except `obs`, `el`, `ir`, `uia`.
+- Names: crates `skynet-*`, modules snake_case, types CamelCase, no abbreviations except `obs`, `el`, `ir`, `uia`.
 
 ## 2. Testing
 - Every pure function with branches has unit tests. Bug fix → regression test first.

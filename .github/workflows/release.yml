@@ -4,7 +4,7 @@ name: Release
 # MSIX_PFX_BASE64 (the code-signing certificate, base64) and MSIX_PFX_PASSWORD it is signed and
 # timestamped; without them it is signed with a throwaway test certificate whose .cer is
 # uploaded next to it (see docs/RELEASE.md). The certificate subject must equal the
-# MSIX_PUBLISHER variable (repository variable, default "CN=Jarvis Dev").
+# MSIX_PUBLISHER variable (repository variable, default "CN=Skynet Dev").
 
 on:
   push:
@@ -34,13 +34,13 @@ jobs:
         shell: pwsh
         env:
           PFX_BASE64: ${{ secrets.MSIX_PFX_BASE64 }}
-          JARVIS_SIGN_PFX_PASSWORD: ${{ secrets.MSIX_PFX_PASSWORD }}
-          PUBLISHER: ${{ vars.MSIX_PUBLISHER || 'CN=Jarvis Dev' }}
+          SKYNET_SIGN_PFX_PASSWORD: ${{ secrets.MSIX_PFX_PASSWORD }}
+          PUBLISHER: ${{ vars.MSIX_PUBLISHER || 'CN=Skynet Dev' }}
         run: |
           if ($env:PFX_BASE64) {
             $pfx = Join-Path $env:RUNNER_TEMP "sign.pfx"
             [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
-            $env:JARVIS_SIGN_PFX = $pfx
+            $env:SKYNET_SIGN_PFX = $pfx
             ./scripts/package-msix.ps1 -Publisher $env:PUBLISHER
             Remove-Item -Force $pfx
           } else {
@@ -50,7 +50,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: jarvis-msix
+          name: skynet-msix
           path: |
             target/msix/*.msix
             target/msix/*.cer

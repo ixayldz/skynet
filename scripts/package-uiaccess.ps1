@@ -16,18 +16,18 @@ $sdk = Get-ChildItem "$bin\*\x64\mt.exe" |
     Select-Object -First 1
 if (!$sdk) { throw 'Windows SDK x64 mt.exe and signtool.exe required' }
 $sign = Join-Path $sdk.DirectoryName 'signtool.exe'
-$manifest = Join-Path $root 'packaging\uiaccess\jarvis.manifest'
-$release = Join-Path $root 'target\release\jarvis.exe'
+$manifest = Join-Path $root 'packaging\uiaccess\skynet.manifest'
+$release = Join-Path $root 'target\release\skynet.exe'
 if (!$CheckManifest) {
     $stageBuild = Join-Path $root "target\uiaccess\build-$([guid]::NewGuid())"
-    $release = Join-Path $stageBuild 'release\jarvis.exe'
-    & cargo build --manifest-path "$root\Cargo.toml" --target-dir $stageBuild --offline --locked --release -p jarvis-cli
+    $release = Join-Path $stageBuild 'release\skynet.exe'
+    & cargo build --manifest-path "$root\Cargo.toml" --target-dir $stageBuild --offline --locked --release -p skynet-cli
     if ($LASTEXITCODE) { throw 'Release build failed' }
 }
 
 $stage = Join-Path $root "target\uiaccess\$([guid]::NewGuid())"
 New-Item -ItemType Directory -Path $stage | Out-Null
-$exe = Join-Path $stage 'jarvis-uiaccess.exe'
+$exe = Join-Path $stage 'skynet-uiaccess.exe'
 $embedded = Join-Path $stage 'embedded.xml'
 try {
     [IO.File]::Copy($release, $exe)
@@ -52,7 +52,7 @@ try {
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $Thumbprint) {
         throw 'Invalid or unexpected signer'
     }
-    $output = Join-Path $stage 'Jarvis-UIAccess-signed.exe'
+    $output = Join-Path $stage 'Skynet-UIAccess-signed.exe'
     [IO.File]::Move($exe, $output)
     Write-Host $output
     Write-Host (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash

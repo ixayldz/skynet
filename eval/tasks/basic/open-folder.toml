@@ -1,8 +1,8 @@
 # Starts from the fixture as a neutral window so nothing else on screen is observed.
 id = "open-folder"
 suite = "basic"
-prompt = "Open the folder {tmp}\\JarvisEvalFolder in File Explorer"
-setup = ["mkdir {tmp}\\JarvisEvalFolder", "launch fixture-app"]
-check = { kind = "window_title", contains = "JarvisEvalFolder" }
+prompt = "Open the folder {tmp}\\SkynetEvalFolder in File Explorer"
+setup = ["mkdir {tmp}\\SkynetEvalFolder", "launch fixture-app"]
+check = { kind = "window_title", contains = "SkynetEvalFolder" }
 desktop = true
-close_title = "JarvisEvalFolder"
+close_title = "SkynetEvalFolder"

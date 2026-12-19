@@ -1,11 +1,11 @@
 id = "explorer-rename"
 suite = "basic"
 prompt = "In File Explorer, rename old.txt to new.txt"
-setup = ["mkdir {tmp}\\JarvisRename", "write {tmp}\\JarvisRename\\old.txt hello", "launch explorer.exe {tmp}\\JarvisRename"]
-target = "JarvisRename"
+setup = ["mkdir {tmp}\\SkynetRename", "write {tmp}\\SkynetRename\\old.txt hello", "launch explorer.exe {tmp}\\SkynetRename"]
+target = "SkynetRename"
 check = [
-  { kind = "file_exists", path = "{tmp}\\JarvisRename\\new.txt" },
-  { kind = "file_exists", path = "{tmp}\\JarvisRename\\old.txt", absent = true },
+  { kind = "file_exists", path = "{tmp}\\SkynetRename\\new.txt" },
+  { kind = "file_exists", path = "{tmp}\\SkynetRename\\old.txt", absent = true },
 ]
 desktop = true
-close_title = "JarvisRename"
+close_title = "SkynetRename"

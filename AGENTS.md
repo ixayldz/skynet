@@ -1,6 +1,6 @@
 # AGENTS.md — Instructions for the coding agent
 
-You are implementing **Jarvis**: a fast, model-agnostic voice + screen agent for **Windows 10/11**, written in **Rust**.
+You are implementing **Skynet**: a fast, model-agnostic voice + screen agent for **Windows 10/11**, written in **Rust**.
 Everything you need is in `docs/`. Do not invent architecture; follow the specs. If a spec is wrong or missing,
 write the problem in `docs/STATUS.md` under "Open questions" and pick the simplest option consistent with the docs.
 
@@ -15,7 +15,7 @@ Full doc map (for reference):
 
 | File | Contents |
 |---|---|
-| `docs/00-VISION.md` | What Jarvis is, why, who for, how it beats competitors |
+| `docs/00-VISION.md` | What Skynet is, why, who for, how it beats competitors |
 | `docs/01-PRD.md` | Requirements with IDs (FR-*, NFR-*), user stories, out of scope |
 | `docs/02-ARCHITECTURE.md` | System design, crates, threads, data flow, latency budget |
 | `docs/03-ACTION-IR.md` | The action language: Rust enum, line grammar, JSON tool schema, observation format |
@@ -67,7 +67,7 @@ Full doc map (for reference):
   the shape, the official docs give the current details. Note any difference in `docs/STATUS.md`.
 - **Do not add a dependency that is not listed in `docs/12-CODING-STANDARDS.md` §3** without writing why in
   `docs/DECISIONS.md`.
-- **Do not change public types in `jarvis-core`** (`Action`, `Observation`, traits) without updating `docs/03-ACTION-IR.md`
+- **Do not change public types in `skynet-core`** (`Action`, `Observation`, traits) without updating `docs/03-ACTION-IR.md`
   or `docs/04-MODEL-ADAPTERS.md` in the same commit.
 - Tests must run offline with no real input injection. Tests that touch the real desktop are `#[ignore]` and are
   run by hand (`cargo test -- --ignored`).

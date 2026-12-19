@@ -1,0 +1,50 @@
+[package]
+name = "skynet-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "skynet"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+clap = { workspace = true, features = ["derive"] }
+skynet-audio = { path = "../../crates/skynet-audio" }
+skynet-brain = { path = "../../crates/skynet-brain" }
+skynet-capture = { path = "../../crates/skynet-capture" }
+skynet-core = { path = "../../crates/skynet-core" }
+skynet-eval = { path = "../../crates/skynet-eval" }
+skynet-guard = { path = "../../crates/skynet-guard" }
+skynet-input = { path = "../../crates/skynet-input" }
+skynet-runtime = { path = "../../crates/skynet-runtime" }
+skynet-safety = { path = "../../crates/skynet-safety" }
+skynet-ir = { path = "../../crates/skynet-ir" }
+skynet-mcp = { path = "../../crates/skynet-mcp" }
+skynet-models = { path = "../../crates/skynet-models" }
+skynet-uia = { path = "../../crates/skynet-uia" }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+tempfile.workspace = true
+time.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tokio-util.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+windows = { workspace = true, features = [
+    "Wdk_System_SystemServices",
+    "Win32_Foundation",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_SystemInformation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+] }
+
+[dev-dependencies]
+skynet-core = { path = "../../crates/skynet-core", features = ["fakes"] }

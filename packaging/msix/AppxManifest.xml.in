@@ -8,10 +8,10 @@
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap uap5 desktop4 rescap">
 
-  <Identity Name="Jarvis.Agent" Publisher="@PUBLISHER@" Version="@VERSION@" ProcessorArchitecture="x64" />
+  <Identity Name="Skynet.Agent" Publisher="@PUBLISHER@" Version="@VERSION@" ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>Jarvis</DisplayName>
+    <DisplayName>Skynet</DisplayName>
     <PublisherDisplayName>@PUBLISHER_DISPLAY_NAME@</PublisherDisplayName>
     <Logo>assets\StoreLogo.png</Logo>
     <Description>Voice and screen agent for Windows. Talk to your PC; it does the work.</Description>
@@ -28,18 +28,18 @@
   </Resources>
 
   <Applications>
-    <!-- A console app reached through the `jarvis` execution alias; no Start menu tile yet (the desktop app is T3.4). -->
-    <Application Id="Jarvis" Executable="jarvis.exe" EntryPoint="Windows.FullTrustApplication"
+    <!-- A console app reached through the `skynet` execution alias; no Start menu tile yet (the desktop app is T3.4). -->
+    <Application Id="Skynet" Executable="skynet.exe" EntryPoint="Windows.FullTrustApplication"
                  desktop4:Subsystem="console" desktop4:SupportsMultipleInstances="true">
-      <uap:VisualElements DisplayName="Jarvis" Description="Voice and screen agent for Windows"
+      <uap:VisualElements DisplayName="Skynet" Description="Voice and screen agent for Windows"
                           BackgroundColor="transparent" AppListEntry="none"
                           Square150x150Logo="assets\Square150x150Logo.png"
                           Square44x44Logo="assets\Square44x44Logo.png" />
       <Extensions>
-        <uap5:Extension Category="windows.appExecutionAlias" Executable="jarvis.exe"
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="skynet.exe"
                         EntryPoint="Windows.FullTrustApplication">
           <uap5:AppExecutionAlias desktop4:Subsystem="console">
-            <uap5:ExecutionAlias Alias="jarvis.exe" />
+            <uap5:ExecutionAlias Alias="skynet.exe" />
           </uap5:AppExecutionAlias>
         </uap5:Extension>
       </Extensions>

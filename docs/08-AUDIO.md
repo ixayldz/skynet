@@ -1,6 +1,6 @@
 # 08 — Audio: Mic, VAD, STT, TTS
 
-Crate: `jarvis-audio`. Phase 2.
+Crate: `skynet-audio`. Phase 2.
 
 ## 1. Microphone
 - Phase 2 start: `cpal` (uses WASAPI on Windows), 16 kHz mono f32 (resample with `rubato` if the device gives
@@ -52,9 +52,9 @@ pub trait Tts: Send + Sync {
 - `cancel` stops playback within 50 ms (FR-4 barge-in: PTT down or VAD speech → cancel TTS).
 
 Run the Windows output latency check manually on a machine with a default output device.
-`cargo test -p jarvis-audio --test windows_tts cpal_playback_stops_quickly_on_cancel -- --ignored --nocapture`
+`cargo test -p skynet-audio --test windows_tts cpal_playback_stops_quickly_on_cancel -- --ignored --nocapture`
 plays silence and measures cancellation through stream teardown. The limit is strictly below 50 ms.
-Check audible cutoff separately with `jarvis say "Görev tamamlandı." --lang tr --stop-after 700`.
+Check audible cutoff separately with `skynet say "Görev tamamlandı." --lang tr --stop-after 700`.
 
 ## 5. Push-to-talk flow
 ```
@@ -64,13 +64,16 @@ PttUp → close mic → STT Final → brain.on_final(text)
 ```
 If the hold is shorter than 250 ms, treat it as a tap: toggle the panel instead of recording.
 
-## 6. Live session (`jarvis live`, Phase 5, T5.5)
-- `jarvis live [--provider openai[:model]|gemini[:model]] [--mode M] [--hwnd H] [--voice V] [--barge-in] [--images]`.
+## 6. Live session (`skynet live`, Phase 5, T5.5)
+- `skynet live [--provider openai[:model]|gemini[:model]] [--mode M] [--hwnd H] [--voice V] [--barge-in] [--images]`.
   Asks before starting (`--yes` skips), needs the Esc×2 guard in every mode (it listens and may act), shows the mic
   indicator for the whole session; Esc×2 ends it and silences playback at once.
 - Mic: the 16 kHz ring is read every 100 ms, resampled to the provider rate (24 kHz OpenAI, 16 kHz Gemini) and sent
   as PCM16. Half duplex by default: while the model's audio plays (+400 ms) silence is sent instead, so speakers do
-  not make the model interrupt itself; `--barge-in` keeps the mic live (headphones).
+  not make the model interrupt itself. Any microphone batch overlapping queued playback or the 400 ms
+  tail after the last estimated output frame is muted before resampling, including short bursts between
+  polls. This can mute up to one extra batch. `--barge-in` keeps the mic live for headphones. The cpal
+  backend does not verify acoustic echo cancellation. An output device error ends the session.
 - Playback: `StreamPlayer` queues 24 kHz chunks on one cpal stream; `Interrupted` clears the queue.
 - Screen: the target window (`--hwnd`, else the foreground window at each step) as UI elements, marked as data, at
   the start and after every tool call; `--images` adds a JPEG.
@@ -82,4 +85,4 @@ If the hold is shorter than 250 ms, treat it as a tap: toggle the panel instead 
   the model can never answer one.
 - Reconnect: Gemini Live sessions opt into `sessionResumption`; when the server sends `goAway` the transport opens
   a new socket with the last resumption handle, pauses input until `setupComplete`, and re-sends the screen.
-  `jarvis live` prints the reconnect and continues (OpenAI sessions still end on socket close).
+  `skynet live` prints the reconnect and continues (OpenAI sessions still end on socket close).

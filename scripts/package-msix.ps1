@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-  Builds jarvis.exe in release mode and packs it into a signed MSIX (ROADMAP T5.2, docs/RELEASE.md).
+  Builds skynet.exe in release mode and packs it into a signed MSIX (ROADMAP T5.2, docs/RELEASE.md).
 
 .DESCRIPTION
   Signing, in order of preference:
-    -PfxPath <file> (or env JARVIS_SIGN_PFX) with the password in env JARVIS_SIGN_PFX_PASSWORD
+    -PfxPath <file> (or env SKYNET_SIGN_PFX) with the password in env SKYNET_SIGN_PFX_PASSWORD
       - the real code-signing certificate; its subject must equal -Publisher. Timestamped.
     -TestCert - a throwaway self-signed certificate created in memory (never added to a certificate
       store); the .cer is written next to the package so a tester can trust it on purpose.
@@ -16,11 +16,11 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Publisher = "CN=Jarvis Dev",
-    [string]$PublisherDisplayName = "Jarvis contributors",
+    [string]$Publisher = "CN=Skynet Dev",
+    [string]$PublisherDisplayName = "Skynet contributors",
     [string]$Version = "",
     [string]$OutDir = "target\msix",
-    [string]$PfxPath = $env:JARVIS_SIGN_PFX,
+    [string]$PfxPath = $env:SKYNET_SIGN_PFX,
     [string]$TimestampUrl = "http://timestamp.digicert.com",
     [switch]$TestCert,
     [switch]$NoBuild
@@ -64,7 +64,7 @@ function New-Logo([string]$Path, [int]$Size) {
     $format.Alignment = [System.Drawing.StringAlignment]::Center
     $format.LineAlignment = [System.Drawing.StringAlignment]::Center
     $rect = New-Object System.Drawing.RectangleF 0, 0, $Size, $Size
-    $g.DrawString("J", $font, [System.Drawing.Brushes]::White, $rect, $format)
+    $g.DrawString("S", $font, [System.Drawing.Brushes]::White, $rect, $format)
     $bitmap.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
     $g.Dispose(); $bitmap.Dispose(); $brush.Dispose(); $font.Dispose()
 }
@@ -86,9 +86,9 @@ function New-TestCertificate([string]$Subject, [string]$Dir) {
     $now = [DateTimeOffset]::UtcNow
     $cert = $request.CreateSelfSigned($now.AddMinutes(-5), $now.AddDays(30))
     $password = [Guid]::NewGuid().ToString("N")
-    $pfx = Join-Path $Dir "jarvis-test-cert.pfx"
+    $pfx = Join-Path $Dir "skynet-test-cert.pfx"
     [IO.File]::WriteAllBytes($pfx, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, $password))
-    [IO.File]::WriteAllBytes((Join-Path $Dir "jarvis-test-cert.cer"), $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+    [IO.File]::WriteAllBytes((Join-Path $Dir "skynet-test-cert.cer"), $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
     return @{ Path = $pfx; Password = $password; Thumbprint = $cert.Thumbprint }
 }
 
@@ -98,11 +98,11 @@ $makeappx = Find-SdkTool "makeappx.exe"
 $signtool = Find-SdkTool "signtool.exe"
 
 if (-not $NoBuild) {
-    Write-Host "building jarvis.exe (release)…"
-    & cargo build --release -p jarvis-cli
+    Write-Host "building skynet.exe (release)…"
+    & cargo build --release -p skynet-cli
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 }
-$exe = Join-Path $Root "target\release\jarvis.exe"
+$exe = Join-Path $Root "target\release\skynet.exe"
 if (-not (Test-Path $exe)) { throw "missing $exe; run without -NoBuild" }
 
 $OutDir = Join-Path $Root $OutDir
@@ -123,7 +123,7 @@ $manifest = $manifest.Replace("@PUBLISHER@", (& $escape $Publisher)).
 if ($manifest -match "@[A-Z_]+@") { throw "unfilled manifest field $($Matches[0])" }
 [IO.File]::WriteAllText((Join-Path $stage "AppxManifest.xml"), $manifest, (New-Object Text.UTF8Encoding $false))
 
-$package = Join-Path $OutDir "Jarvis_${Version}_x64.msix"
+$package = Join-Path $OutDir "Skynet_${Version}_x64.msix"
 & $makeappx pack /o /h SHA256 /d $stage /p $package | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "makeappx failed" }
 
@@ -132,8 +132,8 @@ if ($TestCert) {
     $sign = New-TestCertificate $Publisher $OutDir
     $sign.Timestamp = $false
 } elseif ($PfxPath) {
-    if (-not $env:JARVIS_SIGN_PFX_PASSWORD) { throw "set JARVIS_SIGN_PFX_PASSWORD for $PfxPath" }
-    $sign = @{ Path = $PfxPath; Password = $env:JARVIS_SIGN_PFX_PASSWORD; Timestamp = $true }
+    if (-not $env:SKYNET_SIGN_PFX_PASSWORD) { throw "set SKYNET_SIGN_PFX_PASSWORD for $PfxPath" }
+    $sign = @{ Path = $PfxPath; Password = $env:SKYNET_SIGN_PFX_PASSWORD; Timestamp = $true }
 }
 if ($sign) {
     $signArgs = @("sign", "/fd", "SHA256", "/f", $sign.Path, "/p", $sign.Password)

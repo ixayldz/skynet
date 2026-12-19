@@ -1,6 +1,6 @@
 # RELEASE — packaging, signing, installing
 
-Jarvis ships as one signed MSIX (NFR-10): `jarvis.exe` (Silero VAD and ONNX Runtime are linked in), the README and
+Skynet ships as one signed MSIX (NFR-10): `skynet.exe` (Silero VAD and ONNX Runtime are linked in), the README and
 generated logos. No Python or Node runtime.
 
 ## Build a package
@@ -10,36 +10,36 @@ powershell -ExecutionPolicy Bypass -File scripts\package-msix.ps1 -TestCert
 ```
 
 Needs the Windows 10/11 SDK (`makeappx.exe`, `signtool.exe`; the script picks the newest x64 copy). It builds
-`target\release\jarvis.exe` (`-NoBuild` skips that), stages `target\msix\stage`, fills
+`target\release\skynet.exe` (`-NoBuild` skips that), stages `target\msix\stage`, fills
 `packaging\msix\AppxManifest.xml.in` (version = `[workspace.package] version` + `.0`), packs
-`target\msix\Jarvis_<version>_x64.msix` and signs it:
+`target\msix\Skynet_<version>_x64.msix` and signs it:
 
 | Option | Signature |
 |---|---|
-| `-PfxPath cert.pfx` or env `JARVIS_SIGN_PFX`, password in env `JARVIS_SIGN_PFX_PASSWORD` | Real code-signing certificate, SHA-256, RFC 3161 timestamp (`-TimestampUrl`, default DigiCert). |
-| `-TestCert` | Throwaway self-signed certificate made in memory (never put in a certificate store); only its public `jarvis-test-cert.cer` is kept. |
+| `-PfxPath cert.pfx` or env `SKYNET_SIGN_PFX`, password in env `SKYNET_SIGN_PFX_PASSWORD` | Real code-signing certificate, SHA-256, RFC 3161 timestamp (`-TimestampUrl`, default DigiCert). |
+| `-TestCert` | Throwaway self-signed certificate made in memory (never put in a certificate store); only its public `skynet-test-cert.cer` is kept. |
 | neither | Unsigned (Windows refuses to install it; useful to validate the manifest). |
 
-`-Publisher` must equal the certificate subject exactly (default `CN=Jarvis Dev`).
+`-Publisher` must equal the certificate subject exactly (default `CN=Skynet Dev`).
 
 ## CI
 `.github/workflows/release.yml` runs on `v*` tags and by hand: tests, package, sign, upload the artifact
-`jarvis-msix`. Repository secrets `MSIX_PFX_BASE64` (base64 of the PFX) and `MSIX_PFX_PASSWORD` select real signing;
+`skynet-msix`. Repository secrets `MSIX_PFX_BASE64` (base64 of the PFX) and `MSIX_PFX_PASSWORD` select real signing;
 variable `MSIX_PUBLISHER` sets the subject. Without the secrets the build is test-signed and the `.cer` is uploaded too.
 
 ## Install
-- Signed with a trusted certificate: double-click the `.msix` (App Installer) or `Add-AppxPackage Jarvis_….msix`.
+- Signed with a trusted certificate: double-click the `.msix` (App Installer) or `Add-AppxPackage Skynet_….msix`.
 - Test-signed: a tester first trusts the certificate on purpose, in an elevated PowerShell:
-  `Import-Certificate -FilePath jarvis-test-cert.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`, then
+  `Import-Certificate -FilePath skynet-test-cert.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`, then
   installs. Remove it afterwards from `Cert:\LocalMachine\TrustedPeople`.
-- Afterwards `jarvis` works in any terminal (execution alias). There is no Start menu tile until the desktop app
+- Afterwards `skynet` works in any terminal (execution alias). There is no Start menu tile until the desktop app
   (T3.4) exists.
 
 ## Packaged behaviour
 - Full trust (`runFullTrust`): UI Automation, input injection, low-level hooks and capture work as unpackaged.
 - `microphone` capability: Windows asks for microphone access on the first push-to-talk.
 - MSIX redirects writes to `%APPDATA%`/`%LOCALAPPDATA%` into the package's private folder, so the packaged config,
-  logs, runs and recipes live under `%LOCALAPPDATA%\Packages\Jarvis.Agent_<hash>\LocalCache\…` (`jarvis doctor`
+  logs, runs and recipes live under `%LOCALAPPDATA%\Packages\Skynet.Agent_<hash>\LocalCache\…` (`skynet doctor`
   prints the usual paths; inside the package Windows maps them there). Keys in Credential Manager are shared with an
   unpackaged build.
 - Elevated target windows still need the `uiAccess` build (T5.3); an MSIX cannot carry `uiAccess=true`.
@@ -47,7 +47,7 @@ variable `MSIX_PUBLISHER` sets the subject. Without the secrets the build is tes
 ## Optional UIAccess executable (T5.3)
 
 This separate Windows x64 build requests UIAccess with `asInvoker`. The normal CLI and MSIX
-remain unchanged. **Jarvis still denies actions against elevated targets** under the context
+remain unchanged. **Skynet still denies actions against elevated targets** under the context
 checks in 06-SAFETY. This package cannot approve UAC prompts or change safety policy.
 
 From a regular PowerShell session with the x64 Windows SDK and cached Rust dependencies,
@@ -77,14 +77,14 @@ Do not provision a test root or relax Windows UIAccess policy.
    (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
    ```
 
-2. Have an administrator create a **new** folder `C:\Program Files\Jarvis UIAccess` on a
-   standard installation and copy only `Jarvis-UIAccess-signed.exe` there using Explorer.
+2. Have an administrator create a **new** folder `C:\Program Files\Skynet UIAccess` on a
+   standard installation and copy only `Skynet-UIAccess-signed.exe` there using Explorer.
    Reject existing folders, junctions and symbolic links. Verify in Properties > Security
    that ordinary users have read and execute access only. Keep the default inherited ACLs.
 3. Repeat step 1 on the installed file before running anything. If any check fails, have
    the administrator remove the copy. From a regular terminal, run
-   `& 'C:\Program Files\Jarvis UIAccess\Jarvis-UIAccess-signed.exe' doctor`.
+   `& 'C:\Program Files\Skynet UIAccess\Skynet-UIAccess-signed.exe' doctor`.
    Check for normal startup without elevation. Confirm a request targeting an elevated
    test window is still refused and that the kill switch works in live mode.
-4. To uninstall, close Jarvis and have an administrator remove only the installed executable
+4. To uninstall, close Skynet and have an administrator remove only the installed executable
    and its empty directory. No alias, service or certificate is installed.

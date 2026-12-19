@@ -1,0 +1,7 @@
+# Skynet overhead ratios (hot path median / calibration median), release build.
+# Regenerate: SKYNET_UPDATE_LATENCY_BASELINE=1 cargo test --release -p skynet-brain --test latency -- --ignored
+planner_task_3_turns = 0.8044
+prompt_build_10_turns = 0.0124
+reflex_match_and_run = 0.2947
+render_400_elements = 0.0330
+render_diff_400_elements = 0.0417

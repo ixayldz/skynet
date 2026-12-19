@@ -1,6 +1,6 @@
 # 07 — Brain: Router, Tiers, Planner Loop, Recipes
 
-Crate: `jarvis-brain` (pure Rust, uses traits from `jarvis-core`; fully testable with fakes).
+Crate: `skynet-brain` (pure Rust, uses traits from `skynet-core`; fully testable with fakes).
 
 ## 1. Router
 Input: a `UserRequest { text, source: Voice|Text|Mcp, partial: bool, mode, target_app: Option<…> }`.
@@ -76,12 +76,12 @@ Limits (config): `max_turns = 15`, `max_actions = 120`, `turn_timeout = 120 s`, 
 Keep a ring of the last 6 `(action_line_normalized, target_key, obs_hash_after)`. Same action + same target + no
 change 3 times → stop the task, `say` "I'm stuck at …", state `AwaitingUser`.
 
-## 5. Planner system prompt (template, `jarvis-brain/prompts/planner.md`, static → cacheable)
+## 5. Planner system prompt (template, `skynet-brain/prompts/planner.md`, static → cacheable)
 
 ```
-You are Jarvis, an agent that operates a Windows PC for the user.
+You are Skynet, an agent that operates a Windows PC for the user.
 You receive observations of the screen as a list of UI elements (eN) and sometimes an image.
-You act by writing actions, ONE PER LINE, in the Jarvis action language below. Write nothing else.
+You act by writing actions, ONE PER LINE, in the Skynet action language below. Write nothing else.
 
 Rules:
 - Prefer element actions (invoke/set/focus/toggle/expand/select/scroll eN) over pixel actions.
@@ -103,7 +103,7 @@ Examples:
 <3 short examples: notepad typing, browser search, settings toggle>
 ```
 Model-specific notes (second static block) are loaded from `prompts/models/<vendor>.md` if present
-(under the config directory, `%APPDATA%\Jarvis\prompts\models\<vendor>.md`; user-written, never secrets).
+(under the config directory, `%APPDATA%\Skynet\prompts\models\<vendor>.md`; user-written, never secrets).
 When absent the request goes straight from the main system prompt to the task.
 
 ## 6. Settle detector
@@ -126,16 +126,16 @@ the last action outcome was Ok → accept.
 - On final transcript: release held actions.
 
 The current CLI prefetches on press. Streaming transcription can return partials after release.
-For opt-in early planning set `JARVIS_SPECULATIVE_START=1` with `brain.speculative_start`, a model decider,
+For opt-in early planning set `SKYNET_SPECULATIVE_START=1` with `brain.speculative_start`, a model decider,
 `listen --run` and no MCP tools. After 300 ms without another delta the decider has 800 ms to respond.
-Jarvis holds the unopened response stream. Only a matching final transcript and identical first-turn request
+Skynet holds the unopened response stream. Only a matching final transcript and identical first-turn request
 can reuse it. Parsing, safety checks, confirmation and execution all happen after the final transcript.
 A mismatch, timeout or changed context falls back to ordinary planning.
 
 ## 9. Recipes (Tier 0 replay, Phase 4, FR-43)
 - **Record:** after a task ends in `Done` + verified, store `Recipe { id, utterance_examples: [text], params,
   steps: [RecipeStep], app: process_name, created, success_count, fail_count }` in
-  `%LOCALAPPDATA%\Jarvis\recipes\<id>.toml`.
+  `%LOCALAPPDATA%\Skynet\recipes\<id>.toml`.
   `RecipeStep { action_line_template, target: Option<ElementSelector>, expect: Option<ElementSelector> }` —
   selectors, not `eN` numbers (those are per observation). `ElementSelector { control_type, name,
   automation_id, path_hint }`; `expect` is the first new stable named element after the step (names with

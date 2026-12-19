@@ -1,6 +1,6 @@
 # 04 — Model Adapters (model-agnostic layer)
 
-Crate: `jarvis-models`. No vendor SDKs. HTTP via `reqwest` (rustls, http2, stream), WebSocket via `tokio-tungstenite`.
+Crate: `skynet-models`. No vendor SDKs. HTTP via `reqwest` (rustls, http2, stream), WebSocket via `tokio-tungstenite`.
 
 > **Before implementing each adapter, read the provider's current official API reference.** This document fixes the
 > *shape* of our abstraction; endpoint details, event names and headers must be checked against current docs and any
@@ -34,8 +34,8 @@ record the result in `STATUS.md`. A Z.ai *Coding Plan* key works only on `https:
 
 ## 1a. Vendor catalog (what the user picks from)
 Users choose **vendor → model → key**, never type provider strings by hand (the string stays available for power
-users). The catalog is data, not code: `jarvis-models/vendors.toml`, embedded with `include_str!`, overridable by the
-user in `%APPDATA%\Jarvis\vendors.toml` so new models need no new release.
+users). The catalog is data, not code: `skynet-models/vendors.toml`, embedded with `include_str!`, overridable by the
+user in `%APPDATA%\Skynet\vendors.toml` so new models need no new release.
 
 ```toml
 [[vendor]]
@@ -56,8 +56,8 @@ recommended = true                    # pre-selected when the user picks this ve
 vision = false
 ```
 Rules:
-- Every vendor lists 1–5 curated models with exactly one `recommended = true` (best speed/quality for Jarvis:
-  the fast tier is usually right because Jarvis is UIA-first and sends few images). Exception: a vendor with
+- Every vendor lists 1–5 curated models with exactly one `recommended = true` (best speed/quality for Skynet:
+  the fast tier is usually right because Skynet is UIA-first and sends few images). Exception: a vendor with
   `list_models = true` may list none (ids we could not verify, local servers); the live list is then the only source.
   Each curated model may carry `verified = "YYYY-MM-DD"` when its id was confirmed against the vendor.
 - `list_models = true` vendors also show the live `GET /models` result (cached 24 h in `caps.json`); curated
@@ -70,7 +70,7 @@ Rules:
   `glm-5.4` (standard API availability was disputed); MiniMax `MiniMax-M4`, `MiniMax-M3.1-Flash`; Qwen
   `qwen3.8-max`, `qwen3.7-plus`.
 
-## 2. Canonical request / response types (`jarvis-core::model`)
+## 2. Canonical request / response types (`skynet-core::model`)
 
 ```rust
 pub struct ChatRequest {
@@ -119,11 +119,11 @@ the incremental JSON extractor on tool-argument deltas (`03-ACTION-IR.md` §4). 
 `TextDelta` (for `say`-like free text, ignored by default), `Usage`, `Done`, `Error`.
 
 `ModelError` messages must be scrubbed of anything that looks like a key (`sk-…`, `AIza…`, long base64) before
-logging or display (`jarvis-core::redact`).
+logging or display (`skynet-core::redact`).
 
 ## 3. Capability registry
 
-`jarvis-models/registry.toml` (embedded with `include_str!`, user overrides in config). Glob match on provider string,
+`skynet-models/registry.toml` (embedded with `include_str!`, user overrides in config). Glob match on provider string,
 first match wins, unknown models use `[defaults]`.
 
 ```toml
@@ -153,10 +153,10 @@ prompt_cache = "auto"
 
 [[model]]
 match = "ollama:*"
-vision = "probe"               # first use: send a 1-image probe, cache the result in %LOCALAPPDATA%\Jarvis\caps.json
+vision = "probe"               # first use: send a 1-image probe, cache the result in %LOCALAPPDATA%\Skynet\caps.json
 tool_mode = "line_grammar"
 ```
-`jarvis doctor --model <provider>` runs the probe: text answer, image answer, tool call, streaming, and prints the
+`skynet doctor --model <provider>` runs the probe: text answer, image answer, tool call, streaming, and prints the
 detected capabilities.
 
 ## 4. Adapter mapping notes
@@ -181,7 +181,7 @@ detected capabilities.
 - Native computer use (Phase 4, FR-33, T4.8): with `tool_mode = "native_computer_use"` the request declares
   `{"type": "computer_toolset_20260801"}` (GA, no beta header; the older `computer_20251124` is rejected by current
   models on the Claude API). Each member call (`tool_use` with `toolset_name: "computer"`) is translated to IR lines
-  (`jarvis-models::computer_use`) and goes through the normal parser, gate and executor; coordinates are in the
+  (`skynet-models::computer_use`) and goes through the normal parser, gate and executor; coordinates are in the
   screenshot (= frame) pixels we sent. Earlier turns are kept as text IR lines, so no `tool_result` pairs are sent.
   OpenAI (Responses, checked 2026-12): `tools: [{"type": "computer"}]` (GA; the old `computer_use_preview` is not
   used); each `computer_call` item carries a batched `actions[]` (click/double_click/drag/move/scroll/keypress/type/
@@ -225,8 +225,8 @@ Order is fixed and must not change between turns of a session:
 4. Newest user message: screen text (+ image) — always last.
 
 Images are only attached to the newest message; earlier turns carry text only. Verification (T4.5): the run log
-records each turn's `input`/`cached_input` tokens and `jarvis replay` prints the share of input served from the cache
-on turns ≥ 2; `jarvis eval` reports cached input per task. Measured with DeepSeek on the fixture suite: 81 % of input
+records each turn's `input`/`cached_input` tokens and `skynet replay` prints the share of input served from the cache
+on turns ≥ 2; `skynet eval` reports cached input per task. Measured with DeepSeek on the fixture suite: 81 % of input
 from the cache (Anthropic/OpenAI/Gemini parse `cache_read_input_tokens` / `cached_tokens` / `cachedContentTokenCount`).
 
 ## 7. Decider (tier 1) interface
@@ -237,7 +237,7 @@ pub trait Decider: Send + Sync {
 }
 pub enum DecisionQuestion {
     IsRequestComplete { partial_transcript: String },   // has the user finished saying what they want?
-    IsForMe { transcript: String },                      // talking to Jarvis or to someone else?
+    IsForMe { transcript: String },                      // talking to Skynet or to someone else?
     IsGoalMet { task: String },                          // verify after done
     RiskScore { action_line: String, task: String },     // 0.0..1.0
     PickElement { description: String },                 // returns ElRef
@@ -247,7 +247,7 @@ Implementations: `HeuristicDecider` (offline rules, always available), `ModelDec
 strict JSON answer schema), `LocalOnnxDecider` (Phase 4).
 
 ## 8. Realtime sessions (Phase 5, FR-37, T5.5)
-`jarvis-models::realtime` speaks two WebSocket APIs (checked against the official docs, 2026-12):
+`skynet-models::realtime` speaks two WebSocket APIs (checked against the official docs, 2026-12):
 - **OpenAI Realtime** — `wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1`, `Authorization: Bearer`.
   Setup: `session.update` with `type: "realtime"`, PCM16 24 kHz in/out, `server_vad`, input transcription
   (`gpt-transcribe`, language hint), voice (default `marin`), function tools. Client: `input_audio_buffer.append`,
@@ -267,8 +267,8 @@ strict JSON answer schema), `LocalOnnxDecider` (Phase 4).
   `sessionResumptionUpdate` (`resumable`, `newHandle`), `goAway` (`timeLeft`). `goAway` becomes
   `RealtimeEvent::Reconnecting { time_left }`; the transport reconnects with the latest handle as
   `sessionResumption.handle`, holds inputs until the new `Ready`, and re-emits `Ready`. The docs place
-  `responseModalities` both at the setup level and in `generationConfig` in different pages; Jarvis uses
+  `responseModalities` both at the setup level and in `generationConfig` in different pages; Skynet uses
   `generationConfig`.
 Wire formats are pure functions (`setup` / `encode` / `decode`) with unit tests; the socket uses rustls with the
 Windows root store. The model never gets an action channel of its own: its `act` tool takes IR lines, which go through
-the gate one by one (`jarvis live`, `docs/08-AUDIO.md` §6).
+the gate one by one (`skynet live`, `docs/08-AUDIO.md` §6).

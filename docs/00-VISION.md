@@ -1,7 +1,7 @@
 # 00 — Vision
 
 ## One sentence
-Jarvis lets anyone use a Windows PC by talking or typing what they want, and does it faster than they could by hand,
+Skynet lets anyone use a Windows PC by talking or typing what they want, and does it faster than they could by hand,
 with any AI model they choose, while they stay in full control.
 
 ## The problem
@@ -15,7 +15,7 @@ with any AI model they choose, while they stay in full control.
 
 ## The product
 A tray app + overlay for Windows. Hold **Ctrl+Space** and say "rename all photos in Downloads from today with the date",
-or "reply to Ayşe's last mail and say I'll be there at 5", or "how do I add a pivot table?" — Jarvis either **does it**
+or "reply to Ayşe's last mail and say I'll be there at 5", or "how do I add a pivot table?" — Skynet either **does it**
 (Background/Drive mode) or **shows you** (Guide mode).
 
 ## Who it is for
@@ -24,7 +24,7 @@ or "reply to Ayşe's last mail and say I'll be there at 5", or "how do I add a p
 3. **Non-technical users** who need guidance ("where is this setting?") — Guide mode.
 4. **Other agents** (Claude Code, Codex, Cursor) that need to operate Windows GUIs — via MCP.
 
-## How Jarvis wins (differentiators)
+## How Skynet wins (differentiators)
 
 | # | Differentiator | Why it matters |
 |---|---|---|
@@ -43,7 +43,7 @@ or "reply to Ayşe's last mail and say I'll be there at 5", or "how do I add a p
 - Mobile.
 - Controlling games or apps with anti-cheat.
 - Running tasks while the PC is locked or on another desktop.
-- Being a general chatbot. Jarvis answers questions only in Guide mode or as part of a task.
+- Being a general chatbot. Skynet answers questions only in Guide mode or as part of a task.
 
 ## Success at v1.0
 - A user installs one signed installer, picks a model, and completes 20 everyday tasks by voice with no setup help.

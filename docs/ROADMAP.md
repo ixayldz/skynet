@@ -16,15 +16,15 @@ After every task: `cargo fmt`, `cargo clippy -D warnings`, `cargo test` pass, `S
 ### T0.1 Workspace scaffold + CI
 - **Read:** `02-ARCHITECTURE.md` §2, `12-CODING-STANDARDS.md`.
 - **Do:** Root `Cargo.toml` workspace with all crates from §2 as empty libs (lib.rs with a doc comment) and
-  `apps/jarvis-cli` binary (`jarvis --version`). `[workspace.dependencies]` with the dependency list from
+  `apps/skynet-cli` binary (`skynet --version`). `[workspace.dependencies]` with the dependency list from
   `12-CODING-STANDARDS.md` §3 (only those needed now). `rust-toolchain.toml` (stable), `rustfmt.toml`, `.gitignore`,
   `clippy.toml`. GitHub Actions `.github/workflows/ci.yml` on `windows-latest`: fmt check, clippy, test.
   `git init` and first commit.
-- **Done when:** `cargo build` and `cargo test` succeed; `jarvis --version` prints `jarvis 0.1.0`.
+- **Done when:** `cargo build` and `cargo test` succeed; `skynet --version` prints `skynet 0.1.0`.
 
 ### T0.2 Core types
 - **Read:** `03-ACTION-IR.md` §1–2, `02-ARCHITECTURE.md` §3.
-- **Do:** In `jarvis-core`: `ir.rs` (Action, Target, MouseButton, WaitCond, Key, ElRef, ObsId, Point, Rect,
+- **Do:** In `skynet-core`: `ir.rs` (Action, Target, MouseButton, WaitCond, Key, ElRef, ObsId, Point, Rect,
   ActionEnvelope, ActionSource), `obs.rs` (Observation, UiNode, UiTree, Frame), `error.rs` (`thiserror`),
   `redact.rs` (+ tests), `clock.rs` (session clock), `traits.rs` (Perceiver, Actuator, Overlay, ModelAdapter stub),
   `fakes` module behind feature `fakes`. All types `Debug, Clone, PartialEq, Serialize, Deserialize` where sensible.
@@ -32,53 +32,53 @@ After every task: `cargo fmt`, `cargo clippy -D warnings`, `cargo test` pass, `S
 
 ### T0.3 Config + paths + logging
 - **Read:** `10-CONFIG.md` §1–3.
-- **Do:** `jarvis-core::config` (struct with defaults, TOML + env loading, validation with all errors listed),
-  `paths` (directories crate, `JARVIS_HOME` override), `tracing` setup with file + stderr layers.
+- **Do:** `skynet-core::config` (struct with defaults, TOML + env loading, validation with all errors listed),
+  `paths` (directories crate, `SKYNET_HOME` override), `tracing` setup with file + stderr layers.
 - **Done when:** tests: defaults load with no file; env override works; invalid value gives a readable error.
 
 ### T0.4 UIA snapshot
 - **Read:** `05-WINDOWS-PLATFORM.md` §0, §2 (Thread, Snapshot), `03-ACTION-IR.md` §5.
-- **Do:** `jarvis-uia`: UIA thread, cache request, snapshot of foreground window into `UiTree`, password rule,
-  pruning rules. `jarvis-core::obs::render_observation(tree, opts) -> String` (pure, tested with a hand-built tree).
-  CLI `jarvis uia dump` (3 s countdown, then prints).
+- **Do:** `skynet-uia`: UIA thread, cache request, snapshot of foreground window into `UiTree`, password rule,
+  pruning rules. `skynet-core::obs::render_observation(tree, opts) -> String` (pure, tested with a hand-built tree).
+  CLI `skynet uia dump` (3 s countdown, then prints).
 - **Done when:** unit tests for rendering (indentation, truncation, password `<hidden>`, collapse of single-child
-  panes) pass; manual: `jarvis uia dump` over Notepad prints the edit control with `[set,focus]`; snapshot of
+  panes) pass; manual: `skynet uia dump` over Notepad prints the edit control with `[set,focus]`; snapshot of
   Notepad < 30 ms (print timing).
 
 ### T0.5 Input injection
 - **Read:** `05-WINDOWS-PLATFORM.md` §3 (Keyboard, Mouse).
-- **Do:** `jarvis-input`: Unicode typing, chords, mouse move/click/scroll/drag with coordinate mapping (pure mapping
-  function unit-tested for multi-monitor and negative origins), held-key tracking, `release_all`, `JARVIS_SIGNATURE`.
-  CLI `jarvis input type|keys|click`.
-- **Done when:** mapping tests pass; manual: `jarvis input type "Merhaba ğüşiöç İ\nikinci satır"` writes exactly that
+- **Do:** `skynet-input`: Unicode typing, chords, mouse move/click/scroll/drag with coordinate mapping (pure mapping
+  function unit-tested for multi-monitor and negative origins), held-key tracking, `release_all`, `SKYNET_SIGNATURE`.
+  CLI `skynet input type|keys|click`.
+- **Done when:** mapping tests pass; manual: `skynet input type "Merhaba ğüşiöç İ\nikinci satır"` writes exactly that
   into Notepad with a Turkish and an English keyboard layout.
 
 ### T0.6 Guard: hooks + kill switch
 - **Read:** `05-WINDOWS-PLATFORM.md` §4.
-- **Do:** `jarvis-guard`: hook thread, injected-vs-user classification (pure function, unit-tested), Esc×2 detector
+- **Do:** `skynet-guard`: hook thread, injected-vs-user classification (pure function, unit-tested), Esc×2 detector
   (pure state machine with injected clock, unit-tested), user-input events with tolerance, PTT key events, watchdog,
-  `GuardStatus`. CLI `jarvis guard test`.
-- **Done when:** unit tests pass; manual: `jarvis guard test` shows user events, ignores events injected by
-  `jarvis input`, prints KILL on Esc×2 within 1 s and not on two presses 1.5 s apart.
+  `GuardStatus`. CLI `skynet guard test`.
+- **Done when:** unit tests pass; manual: `skynet guard test` shows user events, ignores events injected by
+  `skynet input`, prints KILL on Esc×2 within 1 s and not on two presses 1.5 s apart.
 
 ### T0.7 UIA element actions
 - **Read:** `05-WINDOWS-PLATFORM.md` §2 (Element actions).
 - **Do:** invoke/set/focus/toggle/expand/collapse/select/scroll with fallbacks and re-resolve (stale check).
-  CLI `jarvis act "<line>"` — for now parse only element ops with a tiny temporary parser OR wait for T1.1
+  CLI `skynet act "<line>"` — for now parse only element ops with a tiny temporary parser OR wait for T1.1
   (prefer: implement T1.1 first if convenient; note it in STATUS).
-- **Done when:** manual: in Notepad `jarvis act "set e4 \"deneme\""` replaces the text without moving the mouse;
+- **Done when:** manual: in Notepad `skynet act "set e4 \"deneme\""` replaces the text without moving the mouse;
   Calculator: `invoke` on the "Seven"/"Yedi" button works.
 
 ### T0.8 Screen capture
 - **Read:** `05-WINDOWS-PLATFORM.md` §1.
-- **Do:** `jarvis-capture`: WGC monitor + window capture, CPU downscale, JPEG encode, change detection thumbnail,
-  `watch` publication, `WDA_EXCLUDEFROMCAPTURE` helper. CLI `jarvis capture`.
-- **Done when:** `jarvis capture --out shot.jpg` writes a correct image; printed timing < 25 ms at 1080p (Phase 4
+- **Do:** `skynet-capture`: WGC monitor + window capture, CPU downscale, JPEG encode, change detection thumbnail,
+  `watch` publication, `WDA_EXCLUDEFROMCAPTURE` helper. CLI `skynet capture`.
+- **Done when:** `skynet capture --out shot.jpg` writes a correct image; printed timing < 25 ms at 1080p (Phase 4
   will bring it < 15 ms); change-detection unit test on synthetic images passes.
 
 ### T0.9 Doctor
 - **Read:** `10-CONFIG.md` §4.
-- **Do:** `jarvis doctor`: OS build, DPI awareness, hooks installable, UIA available, capture works, config valid,
+- **Do:** `skynet doctor`: OS build, DPI awareness, hooks installable, UIA available, capture works, config valid,
   keys present (names only). Plain-language fixes.
 - **Done when:** on a healthy machine all checks are green; with a broken config it explains the problem.
 
@@ -86,7 +86,7 @@ After every task: `cargo fmt`, `cargo clippy -D warnings`, `cargo test` pass, `S
 - **Read:** `11-TESTING-EVAL.md` §2.
 - **Do:** `apps/fixture-app` with `eframe/egui` (AccessKit enabled): search field, Search button, result label,
   checkbox, dropdown, list with 20 items, a "Delete" button, a "Send" button, a password field.
-- **Done when:** `jarvis uia dump` over the fixture app shows all controls with names; the password field shows
+- **Done when:** `skynet uia dump` over the fixture app shows all controls with names; the password field shows
   `<hidden>`.
 
 **Phase 0 exit:** text typed and buttons invoked in Notepad/Calculator/fixture app via CLI; Esc×2 works; doctor green.
@@ -97,7 +97,7 @@ After every task: `cargo fmt`, `cargo clippy -D warnings`, `cargo test` pass, `S
 
 ### T1.1 Line grammar parser + splitter
 - **Read:** `03-ACTION-IR.md` §3.
-- **Do:** `jarvis-ir`: `LineSplitter`, noise stripping, parser, serializer, `ParseError`. Property test round-trip
+- **Do:** `skynet-ir`: `LineSplitter`, noise stripping, parser, serializer, `ParseError`. Property test round-trip
   (`proptest`). Fuzz-ish test: random chunk boundaries over a sample stream produce identical lines.
 - **Done when:** all grammar examples parse; round-trip property holds; UTF-8 split inside `ğ` handled.
 
@@ -108,13 +108,13 @@ After every task: `cargo fmt`, `cargo clippy -D warnings`, `cargo test` pass, `S
 
 ### T1.3 Safety gate
 - **Read:** `06-SAFETY.md` (all).
-- **Do:** `jarvis-safety`: `GatedAction` seal, evaluation order, hard rules, TOML rules + matcher, verdicts, audit log
+- **Do:** `skynet-safety`: `GatedAction` seal, evaluation order, hard rules, TOML rules + matcher, verdicts, audit log
   writer, default `policy.toml` creation. Risk hook as an async trait (heuristic impl returns `None`).
 - **Done when:** all tests listed in `06-SAFETY.md` §8 that do not need the brain pass.
 
 ### T1.4 Executor + modes
 - **Read:** `02-ARCHITECTURE.md` §6, `05-WINDOWS-PLATFORM.md` §3 (Background-mode pixel input, Open, UIPI).
-- **Do:** `jarvis-runtime::executor`: takes `GatedAction`, checks kill flag before every OS event, dispatches by mode,
+- **Do:** `skynet-runtime::executor`: takes `GatedAction`, checks kill flag before every OS event, dispatches by mode,
   returns `ActionOutcome { Ok | Stale | Refused(reason) | Error(msg) | Simulated }`, `open` support, integrity check.
 - **Done when:** unit tests with fake Actuator for mode routing; manual: Background `set`/`invoke` on fixture app work
   while another window is in front.
@@ -130,7 +130,7 @@ After every task: `cargo fmt`, `cargo clippy -D warnings`, `cargo test` pass, `S
 - **Read:** `04-MODEL-ADAPTERS.md` §1–3, §4.5, §5.
 - **Do:** trait, canonical types, provider string parser, capability registry with globs and overrides, FakeAdapter,
   vendor catalog `vendors.toml` (`04-MODEL-ADAPTERS.md` §1a: all vendors of the §1 table incl. DeepSeek, Z.ai GLM,
-  MiniMax, Qwen; verify each base URL and curated model id in the official docs) and `jarvis models [<vendor>]`.
+  MiniMax, Qwen; verify each base URL and curated model id in the official docs) and `skynet models [<vendor>]`.
 - **Done when:** tests: provider string parsing (all table rows), registry matching, fake streams in random chunks;
   catalog loads, every vendor has exactly one recommended model, user override file replaces/extends vendors.
 
@@ -164,22 +164,22 @@ After every task: `cargo fmt`, `cargo clippy -D warnings`, `cargo test` pass, `S
 - **Do:** `ModelDecider` with strict JSON answers; risk score hooked into the gate (parallel); `IsGoalMet`.
 - **Done when:** tests with FakeAdapter JSON answers; malformed JSON → falls back to heuristic.
 
-### T1.13 `jarvis run` + keys + replay
+### T1.13 `skynet run` + keys + replay
 - **Read:** `10-CONFIG.md` §3–4, `11-TESTING-EVAL.md` §4.
 - **Do:** CLI run (dry-run default, live needs confirmation prompt), `keys set/list` via keyring, runs JSONL with six
   clocks, `replay` table. Terminal confirmations (y/N with timeout) until the overlay exists.
-- **Done when:** manual: `jarvis run "Not Defteri'ni aç ve 'merhaba' yaz" --mode background` works with two different
+- **Done when:** manual: `skynet run "Not Defteri'ni aç ve 'merhaba' yaz" --mode background` works with two different
   vendors.
 
 ### T1.14 Minimal overlay (target highlight + toast)
 - **Read:** `09-UI.md` §1.
 - **Do:** overlay window(s), `Target`, `Toast`, `Clear` only. Excluded from capture.
-- **Done when:** highlight appears on the element before each action; it is not visible in `jarvis capture` output.
+- **Done when:** highlight appears on the element before each action; it is not visible in `skynet capture` output.
 
 ### T1.15 Mini eval suite
 - **Read:** `11-TESTING-EVAL.md` §3.
-- **Do:** `jarvis-eval` runner + 10 tasks on fixture app/Notepad/Calculator with automatic checks.
-- **Done when:** `jarvis eval --suite basic --planner <p>` prints success rate and latency table.
+- **Do:** `skynet-eval` runner + 10 tasks on fixture app/Notepad/Calculator with automatic checks.
+- **Done when:** `skynet eval --suite basic --planner <p>` prints success rate and latency table.
 
 **Phase 1 exit:** 8/10 basic eval tasks pass with at least two vendors.
 
@@ -207,7 +207,7 @@ After every task: `cargo fmt`, `cargo clippy -D warnings`, `cargo test` pass, `S
 ### T3.3 Guide mode end to end — "how do I…" → `say` + `point`/`circle`; gate denies acting ops.
 ### T3.4 Tauri app scaffold — tray, panel, commands/events. **Read:** `09-UI.md` §2.
 ### T3.5 Settings + keys + model test — vendor dropdown → model list from the catalog (recommended pre-selected,
-live `/models` below) → region (if any) → key field → "Test"; writes `jarvis.toml`, keys via keyring.
+live `/models` below) → region (if any) → key field → "Test"; writes `skynet.toml`, keys via keyring.
 ### T3.6 Onboarding (6 steps) + privacy screen.
 ### T3.7 History view with six clocks.
 ### T3.8 i18n TR/EN.
@@ -224,7 +224,7 @@ live `/models` below) → region (if any) → key field → "Test"; writes `jarv
 ### T4.4 GPU downscale path — NFR-5 < 15 ms.
 ### T4.5 Prompt-cache layout verification — usage shows cached input tokens on turn ≥ 2 (Anthropic/OpenAI).
 ### T4.6 Recipes record/replay — **Read:** `07-BRAIN.md` §9.
-### T4.7 Local ONNX decider (DirectML) — `jarvis-local`; IsRequestComplete + IsGoalMet + PickElement.
+### T4.7 Local ONNX decider (DirectML) — `skynet-local`; IsRequestComplete + IsGoalMet + PickElement.
 ### T4.8 Native computer-use tool translation (Anthropic first) — FR-33.
 ### T4.9 Latency regression check in CI with FakeAdapter (fixed delays) — fail CI if overhead grows > 20%.
 

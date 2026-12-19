@@ -1,5 +1,5 @@
 # Prompts for an API key with a hidden field and stores it as a user environment variable.
-# Development helper until `jarvis keys set <vendor>` (Credential Manager) exists (T1.13).
+# Development helper until `skynet keys set <vendor>` (Credential Manager) exists (T1.13).
 # The key is never printed. Usage:
 #   powershell -ExecutionPolicy Bypass -File .\scripts\dev-set-key.ps1 DEEPSEEK_API_KEY
 param(

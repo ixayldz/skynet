@@ -7,7 +7,7 @@ rust-version = "1.95"
 publish.workspace = true
 
 [[bin]]
-name = "jarvis-fixture"
+name = "skynet-fixture"
 path = "src/main.rs"
 
 [dependencies]

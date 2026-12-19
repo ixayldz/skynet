@@ -1,0 +1,13 @@
+[package]
+name = "skynet-ir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+skynet-core = { path = "../skynet-core" }
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

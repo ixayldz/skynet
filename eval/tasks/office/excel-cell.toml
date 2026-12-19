@@ -1,6 +1,6 @@
 id = "excel-cell"
 suite = "office"
 desktop = true
-prompt = "Enter Jarvis in cell A2 of the open Excel sheet and save in the original CSV format."
+prompt = "Enter Skynet in cell A2 of the open Excel sheet and save in the original CSV format."
 setup = ['write "{tmp}\sheet.csv" Name', 'launch excel.exe /x "{tmp}\sheet.csv"']
-check = { kind = "file_contains", path = '{tmp}\sheet.csv', text = "Name\r\nJarvis" }
+check = { kind = "file_contains", path = '{tmp}\sheet.csv', text = "Name\r\nSkynet" }

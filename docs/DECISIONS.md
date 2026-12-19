@@ -23,7 +23,7 @@ Accepted. Thin HTTP clients keep the binary small, give full control over stream
 Consequence: we must track API changes ourselves (adapter fixture tests + "check official docs" rule).
 
 ## ADR-5 — Safety gate as a sealed type
-Accepted. The executor accepts only `GatedAction`, which only `jarvis-safety` can build. Makes bypass impossible at
+Accepted. The executor accepts only `GatedAction`, which only `skynet-safety` can build. Makes bypass impossible at
 compile time.
 
 ## ADR-6 — Background mode is the app default; CLI defaults to dry-run
@@ -37,7 +37,7 @@ no-activate, capture exclusion and high frame rate, so it is a native window, no
 Open. MIT (simplest, same as Freefall) vs Apache-2.0 (patent grant). Decide before first public release.
 
 ## ADR-9 — Product name
-Open. "Jarvis" is the working name. It is a well-known fictional character name owned by a large media company and
+Open. "Skynet" is the working name. It is a well-known fictional character name owned by a large media company and
 used by other products; check trademarks before a public launch.
 
 ## ADR-10 — `jpeg-encoder` as the JPEG encoder (T0.8)
@@ -45,9 +45,9 @@ Accepted. `docs/12-CODING-STANDARDS.md` lists `image` (jpeg/png) and optional `t
 this machine (release): `image` 0.25.10 encoder ≈40 ms on a real 1080p desktop frame and ≈100 ms on synthetic noise;
 `jpeg-encoder` 0.7.1 with the `simd` feature ≈10 ms and ≈20 ms respectively. `turbojpeg` 1.6.0 builds libjpeg-turbo
 through CMake/NASM, neither of which is available in this toolchain, so it was not chosen. Decision: add
-`jpeg-encoder = { version = "0.7.1", features = ["simd"] }` to `jarvis-capture` (and the workspace dependency list).
+`jpeg-encoder = { version = "0.7.1", features = ["simd"] }` to `skynet-capture` (and the workspace dependency list).
 T4.3 made `image` 0.25.10 (jpeg feature only, already a dev-dependency for capture tests) a regular dependency of
-`jarvis-capture` too, because `draw_marks` decodes the captured JPEG before drawing Set-of-Marks boxes and labels;
+`skynet-capture` too, because `draw_marks` decodes the captured JPEG before drawing Set-of-Marks boxes and labels;
 `jpeg-encoder` still does every encode. Consequences: one extra pure-Rust dependency at runtime (already in the tree);
 each attached frame pays one JPEG decode + re-encode for the marks; quality <90 defaults to 4:2:0; revisit turbojpeg
 or a GPU path in the Phase 4 latency pass if that cost shows up.
@@ -80,12 +80,12 @@ frame (measured overhead negligible); no new dependency.
 Accepted. `docs/12-CODING-STANDARDS.md` §3 lists `rmcp` for MCP. At T5.1, `rmcp` 3.15 needs Rust 1.88 (workspace MSRV
 1.85), pulls `schemars`, proc-macros and (for HTTP) `axum`/`hyper`, and the current MCP revision (2026-07-28) made the
 protocol stateless (`server/discover`, version and client info in each request's `_meta`) while clients in the field
-still use the 2025-xx `initialize` handshake. Jarvis serves exactly six tools and no resources, prompts, sampling or
+still use the 2025-xx `initialize` handshake. Skynet serves exactly six tools and no resources, prompts, sampling or
 server-to-client requests, so the needed surface is small: JSON-RPC dispatch for `initialize` / `server/discover` /
 `ping` / `tools/list` / `tools/call`, version checks (`-32022`), newline-delimited stdio, and a loopback-only
 `POST /mcp` endpoint (JSON responses, `Content-Length` bodies, bearer token compared in constant time, `Host` and
 `Origin` checks against DNS rebinding, `MCP-Protocol-Version` header checks). Decision: implement that in
-`jarvis-mcp` with `serde_json` + `tokio` only (~600 lines with tests), serving both protocol eras. Consequences: no new
+`skynet-mcp` with `serde_json` + `tokio` only (~600 lines with tests), serving both protocol eras. Consequences: no new
 dependency and no MSRV bump; new protocol features (tasks, elicitation, SSE streams) need our own code — revisit
 `rmcp` if the server grows beyond tools or when T5.7 (MCP client) needs the wider surface.
 

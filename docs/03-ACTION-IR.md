@@ -1,7 +1,7 @@
 # 03 — Action IR, Line Grammar, Observation Format
 
 The Action IR is the **only** language between brains (models, reflexes, recipes, MCP) and the executor.
-Types live in `jarvis-core::ir`; parsing/serialization in `jarvis-ir`.
+Types live in `skynet-core::ir`; parsing/serialization in `skynet-ir`.
 
 ## 1. Identifiers and coordinates
 
@@ -16,7 +16,7 @@ Types live in `jarvis-core::ir`; parsing/serialization in `jarvis-ir`.
 ## 2. Rust types
 
 ```rust
-// jarvis-core/src/ir.rs
+// skynet-core/src/ir.rs
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Action {
@@ -140,7 +140,7 @@ invoke e25
 done "Saved the note as not.txt"
 ```
 
-### Parser requirements (`jarvis-ir`)
+### Parser requirements (`skynet-ir`)
 - `LineSplitter`: accepts streamed text chunks, yields complete lines (handles `\r\n`, chunk boundaries inside
   strings and inside multibyte UTF-8 characters).
 - Strip common model noise before parsing: leading `- `, `* `, numbering `1. `, surrounding backticks, code fences
@@ -170,7 +170,7 @@ Expose **one** tool to keep prompts short and cache-friendly:
       "lines": {
         "type": "array",
         "items": { "type": "string" },
-        "description": "Actions in Jarvis line grammar, one per item, e.g. [\"focus e4\", \"type \\\"hi\\\"\"]"
+        "description": "Actions in Skynet line grammar, one per item, e.g. [\"focus e4\", \"type \\\"hi\\\"\"]"
       }
     },
     "required": ["lines"]

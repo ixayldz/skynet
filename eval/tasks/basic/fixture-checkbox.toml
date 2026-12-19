@@ -1,5 +1,5 @@
 id = "fixture-checkbox"
 suite = "basic"
-prompt = "Turn on Remember me in the Jarvis Fixture app"
+prompt = "Turn on Remember me in the Skynet Fixture app"
 setup = ["launch fixture-app --state-file {tmp}\\s.json"]
 check = { kind = "state_json", path = "{tmp}\\s.json", equals = { remember_me = true } }

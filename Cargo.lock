@@ -2136,250 +2136,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
-name = "jarvis-audio"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "cpal",
- "ort",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "windows 0.101.0",
- "wiremock",
-]
-
-[[package]]
-name = "jarvis-brain"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "bytes",
- "futures",
- "jarvis-core",
- "jarvis-ir",
- "jarvis-models",
- "jarvis-safety",
- "regex",
- "serde",
- "serde_json",
- "tokio",
- "tokio-util",
- "toml",
- "tracing",
-]
-
-[[package]]
-name = "jarvis-capture"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "fast_image_resize",
- "image",
- "jarvis-core",
- "jpeg-encoder",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "windows 0.101.0",
-]
-
-[[package]]
-name = "jarvis-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "clap",
- "futures",
- "jarvis-audio",
- "jarvis-brain",
- "jarvis-capture",
- "jarvis-core",
- "jarvis-eval",
- "jarvis-guard",
- "jarvis-input",
- "jarvis-ir",
- "jarvis-mcp",
- "jarvis-models",
- "jarvis-runtime",
- "jarvis-safety",
- "jarvis-uia",
- "serde",
- "serde_json",
- "tempfile",
- "time",
- "tokio",
- "tokio-util",
- "toml",
- "tracing",
- "windows 0.101.0",
-]
-
-[[package]]
-name = "jarvis-core"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "bytes",
- "directories",
- "figment",
- "futures",
- "keyring",
- "regex",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "jarvis-eval"
-version = "0.1.0"
-dependencies = [
- "jarvis-brain",
- "jarvis-core",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "toml",
-]
-
-[[package]]
-name = "jarvis-guard"
-version = "0.1.0"
-dependencies = [
- "jarvis-core",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "windows 0.101.0",
-]
-
-[[package]]
-name = "jarvis-input"
-version = "0.1.0"
-dependencies = [
- "jarvis-core",
- "thiserror 2.0.21",
- "tracing",
- "windows 0.101.0",
-]
-
-[[package]]
-name = "jarvis-ir"
-version = "0.1.0"
-dependencies = [
- "jarvis-core",
- "proptest",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "jarvis-local"
-version = "0.1.0"
-
-[[package]]
-name = "jarvis-mcp"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "jarvis-core",
- "serde_json",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "jarvis-models"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "bytes",
- "futures",
- "jarvis-core",
- "jarvis-ir",
- "reqwest",
- "rustls",
- "rustls-native-certs",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
- "toml",
- "tracing",
- "wiremock",
-]
-
-[[package]]
-name = "jarvis-overlay"
-version = "0.1.0"
-dependencies = [
- "fontdue",
- "jarvis-core",
- "tiny-skia",
- "tracing",
- "windows 0.101.0",
-]
-
-[[package]]
-name = "jarvis-runtime"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "jarvis-brain",
- "jarvis-capture",
- "jarvis-core",
- "jarvis-input",
- "jarvis-overlay",
- "jarvis-uia",
- "tokio",
- "tracing",
- "windows 0.101.0",
-]
-
-[[package]]
-name = "jarvis-safety"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "jarvis-core",
- "jarvis-ir",
- "regex",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml",
- "tracing",
-]
-
-[[package]]
-name = "jarvis-uia"
-version = "0.1.0"
-dependencies = [
- "jarvis-core",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "windows 0.101.0",
- "windows-core 0.101.0",
-]
-
-[[package]]
 name = "jni"
 version = "0.22.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4138,6 +3894,250 @@ dependencies = [
  "read-fonts",
  "smallvec 1.16.6",
  "yoke",
+]
+
+[[package]]
+name = "skynet-audio"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "cpal",
+ "ort",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "windows 0.101.0",
+ "wiremock",
+]
+
+[[package]]
+name = "skynet-brain"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures",
+ "regex",
+ "serde",
+ "serde_json",
+ "skynet-core",
+ "skynet-ir",
+ "skynet-models",
+ "skynet-safety",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tracing",
+]
+
+[[package]]
+name = "skynet-capture"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "fast_image_resize",
+ "image",
+ "jpeg-encoder",
+ "skynet-core",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "skynet-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "clap",
+ "futures",
+ "serde",
+ "serde_json",
+ "skynet-audio",
+ "skynet-brain",
+ "skynet-capture",
+ "skynet-core",
+ "skynet-eval",
+ "skynet-guard",
+ "skynet-input",
+ "skynet-ir",
+ "skynet-mcp",
+ "skynet-models",
+ "skynet-runtime",
+ "skynet-safety",
+ "skynet-uia",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tracing",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "skynet-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "directories",
+ "figment",
+ "futures",
+ "keyring",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "skynet-eval"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "skynet-brain",
+ "skynet-core",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
+name = "skynet-guard"
+version = "0.1.0"
+dependencies = [
+ "skynet-core",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "skynet-input"
+version = "0.1.0"
+dependencies = [
+ "skynet-core",
+ "thiserror 2.0.21",
+ "tracing",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "skynet-ir"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "skynet-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "skynet-local"
+version = "0.1.0"
+
+[[package]]
+name = "skynet-mcp"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde_json",
+ "skynet-core",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "skynet-models"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures",
+ "reqwest",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "skynet-core",
+ "skynet-ir",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "toml",
+ "tracing",
+ "wiremock",
+]
+
+[[package]]
+name = "skynet-overlay"
+version = "0.1.0"
+dependencies = [
+ "fontdue",
+ "skynet-core",
+ "tiny-skia",
+ "tracing",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "skynet-runtime"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "skynet-brain",
+ "skynet-capture",
+ "skynet-core",
+ "skynet-input",
+ "skynet-overlay",
+ "skynet-uia",
+ "tokio",
+ "tracing",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "skynet-safety"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "regex",
+ "serde",
+ "serde_json",
+ "skynet-core",
+ "skynet-ir",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+]
+
+[[package]]
+name = "skynet-uia"
+version = "0.1.0"
+dependencies = [
+ "skynet-core",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "windows 0.101.0",
+ "windows-core 0.101.0",
 ]
 
 [[package]]

@@ -4,16 +4,16 @@
 | Layer | Where | Runs on CI | Notes |
 |---|---|---|---|
 | Unit (pure logic) | every crate, `#[cfg(test)]` | yes | parser, gate, state machine, mapping, settle, redact, registry |
-| Adapter fixture tests | `jarvis-models/tests/` | yes | local mock HTTP server (`wiremock` or `axum`) replaying recorded SSE files |
-| Brain integration | `jarvis-brain/tests/` | yes | FakeAdapter + fake Perceiver/Actuator/Overlay |
+| Adapter fixture tests | `skynet-models/tests/` | yes | local mock HTTP server (`wiremock` or `axum`) replaying recorded SSE files |
+| Brain integration | `skynet-brain/tests/` | yes | FakeAdapter + fake Perceiver/Actuator/Overlay |
 | Platform tests | platform crates, `#[ignore]` | no | touch the real desktop; run by hand: `cargo test -- --ignored` |
-| Eval | `jarvis eval` | nightly/manual | real models, real apps |
+| Eval | `skynet eval` | nightly/manual | real models, real apps |
 
 Rules: no network in CI tests; no real input injection in non-ignored tests; deterministic seeds; no sleeps (use an
-injected clock — `jarvis-core::clock::Clock` trait with `SystemClock` and `ManualClock`).
+injected clock — `skynet-core::clock::Clock` trait with `SystemClock` and `ManualClock`).
 
 ## 2. Fixture app (`apps/fixture-app`)
-`eframe`/`egui` window titled "Jarvis Fixture" with AccessKit (UIA exposed):
+`eframe`/`egui` window titled "Skynet Fixture" with AccessKit (UIA exposed):
 - Text field "Search" + button "Search" → label "Results for <text>"
 - Checkbox "Remember me", combo box "Country" (Türkiye, Germany, USA)
 - List "Contacts" with 20 named items (scrollable)
@@ -22,7 +22,7 @@ injected clock — `jarvis-core::clock::Clock` trait with `SystemClock` and `Man
 - A slow button "Load (1 s)" that shows "Loaded" after 1 s (settle tests)
 - CLI flags: `--title <t>` and `--state-file <path>` (writes JSON state on every change so eval checks are exact)
 
-## 3. Eval harness (`jarvis-eval`)
+## 3. Eval harness (`skynet-eval`)
 Task file `eval/tasks/<suite>/<id>.toml`:
 ```toml
 id = "fixture-search"
@@ -50,7 +50,7 @@ Suites:
 - `office` (Phase 4): Excel/Word basics if installed; skipped otherwise.
   Run with `--desktop` to edit a temporary CSV in Excel and plain text in Word. Detection covers
   Microsoft Office/root/Office16 in standard Program Files directories. Close Office first in a test account.
-- `jarvis eval --suite waa --dir <bundle>` imports local WindowsAgentArena evaluator output offline.
+- `skynet eval --suite waa --dir <bundle>` imports local WindowsAgentArena evaluator output offline.
   Put the selected benchmark manifest at `<bundle>/test_all.json` (e.g. `{"notepad":["task-id"]}`)
   and arrange the model folders from one evaluation setting as
   `<bundle>/results/<model>/<domain>/<task-id>/result.txt`. Use unique model labels and letters,
@@ -61,16 +61,16 @@ Suites:
   The importer only reads scores. It does not provision a VM, run the WAA agent or evaluator,
   verify model identities, or collect token and latency data.
 - In a prepared isolated Windows test VM only, use
-  `jarvis eval --suite waa --desktop --dir <examples/domain> --only <id> --planner <provider>`.
+  `skynet eval --suite waa --desktop --dir <examples/domain> --only <id> --planner <provider>`.
   The runner reads only `id` and a single-line `instruction` from `<id>.json`. Review the displayed
   instruction before confirming and focus the task window during the three-second countdown.
   This runs a live Background planner with the configured provider, safety gate and kill switch.
-  The operator must arrange isolation. Jarvis cannot verify the VM. Setup, scoring and reset belong
+  The operator must arrange isolation. Skynet cannot verify the VM. Setup, scoring and reset belong
   to the external WAA harness. Planner completion never supplies a score. Automatic consent and
   repeated attempts are disabled. Live eval is unavailable in private mode because desktop checks
   can inspect windows outside the selected app.
 
-For optional planner cost estimates, set `$env:JARVIS_EVAL_USD_PER_MILLION = '2,0.5,10'` in
+For optional planner cost estimates, set `$env:SKYNET_EVAL_USD_PER_MILLION = '2,0.5,10'` in
 PowerShell before a basic or office run. These illustrative rates are USD per million uncached
 input, cached input and output tokens, in that order. Use your own rates for each model.
 Cached input is already part of input and is charged only once. Cache creation uses the
@@ -85,5 +85,5 @@ Report: `eval-report-<date>.md` + JSON: per task success, turns, actions, tokens
 For each action write to runs JSONL:
 `observed_at` (observation built), `sent_at` (request sent), `first_token_at`, `parsed_at` (line complete),
 `dispatched_at` (OS event / UIA call issued), `settled_at`. For voice tasks also `speech_end_at`, `final_transcript_at`.
-`jarvis replay` prints p50/p95 per stage and the end-to-end numbers used in NFR-1..6.
+`skynet replay` prints p50/p95 per stage and the end-to-end numbers used in NFR-1..6.
 `docs/BENCHMARKS.md` (Phase 4) records results with machine specs.

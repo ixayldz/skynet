@@ -1,4 +1,4 @@
-//! "Jarvis Fixture": a small egui app with known controls for UIA, executor and eval tests
+//! "Skynet Fixture": a small egui app with known controls for UIA, executor and eval tests
 //! (`docs/11-TESTING-EVAL.md` §2). AccessKit exposes every widget through UI Automation.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -19,12 +19,12 @@ const COUNTRIES: [&str; 3] = ["Türkiye", "Germany", "USA"];
 /// Command-line flags.
 #[derive(Debug, Parser)]
 #[command(
-    name = "jarvis-fixture",
-    about = "Test app with known controls for Jarvis"
+    name = "skynet-fixture",
+    about = "Test app with known controls for Skynet"
 )]
 struct Args {
     /// Window title.
-    #[arg(long, default_value = "Jarvis Fixture")]
+    #[arg(long, default_value = "Skynet Fixture")]
     title: String,
     /// Write the app state as JSON to this file on every change.
     #[arg(long)]
@@ -168,7 +168,7 @@ impl FixtureApp {
     }
 
     fn draw(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Jarvis Fixture");
+        ui.heading("Skynet Fixture");
         if let Some(banner) = &self.banner {
             ui.label(format!("Notice: {banner}"));
         }

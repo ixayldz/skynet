@@ -1,0 +1,21 @@
+[package]
+name = "skynet-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+skynet-brain = { path = "../skynet-brain" }
+skynet-capture = { path = "../skynet-capture" }
+skynet-core = { path = "../skynet-core" }
+skynet-input = { path = "../skynet-input" }
+skynet-overlay = { path = "../skynet-overlay" }
+skynet-uia = { path = "../skynet-uia" }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+] }

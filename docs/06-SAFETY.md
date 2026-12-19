@@ -1,8 +1,8 @@
 # 06 — Safety
 
-Crate: `jarvis-safety` (pure Rust, no Win32). Every `ActionEnvelope` from every source passes
+Crate: `skynet-safety` (pure Rust, no Win32). Every `ActionEnvelope` from every source passes
 `SafetyGate::check()` before the executor sees it. There is **no other path** to the executor
-(the executor's `execute` takes a `GatedAction` that can only be constructed inside `jarvis-safety`).
+(the executor's `execute` takes a `GatedAction` that can only be constructed inside `skynet-safety`).
 
 ```rust
 pub struct GatedAction { inner: ActionEnvelope, verdict: Verdict, _seal: private::Seal }
@@ -38,7 +38,7 @@ entry. Deny is never relaxed.
 - More than 200 actions in one task or 20 actions/second → Deny + stop (runaway protection).
 - Any action while `KILL` is set → Deny.
 
-## 3. Default user policy (`%APPDATA%\Jarvis\policy.toml`, created on first run)
+## 3. Default user policy (`%APPDATA%\Skynet\policy.toml`, created on first run)
 
 ```toml
 threshold = 0.7          # risk score that requires confirmation
@@ -110,14 +110,14 @@ no host).
   URL check rule).
 
 ## 6. Secrets
-- API keys: Windows Credential Manager via the `keyring` crate (service `Jarvis`, user = provider name).
+- API keys: Windows Credential Manager via the `keyring` crate (service `Skynet`, user = provider name).
   Env vars override. Never written to config, logs, crash dumps, or UI.
-- `redact()` in `jarvis-core` scrubs key-like strings from any error/log line.
+- `redact()` in `skynet-core` scrubs key-like strings from any error/log line.
 - Password fields: never read (UIA `IsPassword`), never included in observations, never captured in Private mode
   thumbnails of recipes.
 
 ## 7. Audit log
-`%LOCALAPPDATA%\Jarvis\audit\YYYY-MM-DD.jsonl`, one line per gated action:
+`%LOCALAPPDATA%\Skynet\audit\YYYY-MM-DD.jsonl`, one line per gated action:
 `{t, session, task_id, source, line, verdict, reason, rule_id, risk, outcome, ms}`. Owner-only ACL. Rotated after 30 days.
 
 ## 8. Tests that must exist
