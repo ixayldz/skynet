@@ -296,6 +296,22 @@ fn escape_for_line(text: &str) -> String {
         .replace('\t', "\\t")
 }
 
+impl Recipe {
+    /// A single Windows file stem, reserving space for the .disabled suffix.
+    pub fn valid_id(id: &str) -> bool {
+        let upper = id.to_ascii_uppercase();
+        !(id.is_empty()
+            || id.trim() != id
+            || id.encode_utf16().count() > 246
+            || !id.chars().all(|c| c.is_alphanumeric() || "-_ ".contains(c))
+            || matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || ((upper.starts_with("COM") || upper.starts_with("LPT"))
+                && upper.chars().count() == 4
+                && upper.ends_with(char::is_numeric))
+            || !skynet_core::redact::find_secrets(id).is_empty())
+    }
+}
+
 /// A short readable file stem: ascii words of the utterance plus the app.
 fn recipe_id(utterance: &str, app: &str) -> String {
     let without_params = regex::Regex::new(r"\{param_\d+\}").map_or_else(

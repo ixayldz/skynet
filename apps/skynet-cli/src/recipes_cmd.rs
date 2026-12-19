@@ -1,19 +1,49 @@
 //! Recipe files in `%LOCALAPPDATA%\Skynet\recipes\<id>.toml` and `skynet recipes …`
 //! (`docs/07-BRAIN.md` §9, `docs/10-CONFIG.md` §4).
 
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    io::{self, Write},
+    path::Path,
+};
 
 use skynet_brain::Recipe;
 use skynet_core::paths::Paths;
 
 use crate::UsageError;
 
-fn file_for(dir: &Path, id: &str) -> PathBuf {
-    dir.join(format!("{id}.toml"))
+fn invalid() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "invalid recipe")
+}
+
+fn read(dir: &Path, id: &str) -> io::Result<Recipe> {
+    if !Recipe::valid_id(id) || !dir.symlink_metadata()?.is_dir() {
+        return Err(invalid());
+    }
+    let file = dir.join(format!("{id}.toml"));
+    if !file.symlink_metadata()?.is_file() {
+        return Err(invalid());
+    }
+    let recipe: Recipe = toml::from_str(&fs::read_to_string(file)?).map_err(|_| invalid())?;
+    if recipe.id != id {
+        return Err(invalid());
+    }
+    Ok(recipe)
+}
+
+fn occupied(file: &Path) -> io::Result<bool> {
+    match file.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// Every readable recipe in `dir` (invalid files are skipped with a warning).
 pub(crate) fn load_all(dir: &Path) -> Vec<Recipe> {
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Vec::new();
+    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -23,28 +53,45 @@ pub(crate) fn load_all(dir: &Path) -> Vec<Recipe> {
         if path.extension().and_then(|e| e.to_str()) != Some("toml") {
             continue;
         }
-        match std::fs::read_to_string(&path).map(|text| toml::from_str::<Recipe>(&text)) {
-            Ok(Ok(recipe)) => recipes.push(recipe),
-            Ok(Err(err)) => tracing::warn!(path = %path.display(), %err, "skipping invalid recipe"),
-            Err(err) => tracing::warn!(path = %path.display(), %err, "cannot read recipe"),
+        let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        match read(dir, id) {
+            Ok(recipe) => recipes.push(recipe),
+            Err(_) => tracing::warn!("skipping invalid or unreadable recipe"),
         }
     }
     recipes.sort_by(|a, b| a.id.cmp(&b.id));
     recipes
 }
 
-fn write(dir: &Path, recipe: &Recipe) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let text = toml::to_string_pretty(recipe).map_err(std::io::Error::other)?;
-    let path = file_for(dir, &recipe.id);
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, &path)
+fn write(dir: &Path, recipe: &Recipe, replace: bool) -> io::Result<()> {
+    let path = dir.join(format!("{}.toml", recipe.id));
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(
+        toml::to_string_pretty(recipe)
+            .map_err(|_| invalid())?
+            .as_bytes(),
+    )?;
+    if replace {
+        read(dir, &recipe.id)?;
+        tmp.persist(path).map_err(|e| e.error)?;
+    } else {
+        tmp.persist_noclobber(path).map_err(|e| e.error)?;
+    }
+    Ok(())
 }
 
 /// Saves a newly recorded recipe. The same steps under the same id only add the new
 /// utterance example; different steps under a taken id get a numbered id.
 pub(crate) fn save_recorded(dir: &Path, mut recipe: Recipe) -> std::io::Result<String> {
+    if !Recipe::valid_id(&recipe.id) {
+        return Err(invalid());
+    }
+    fs::create_dir_all(dir)?;
+    if !dir.symlink_metadata()?.is_dir() {
+        return Err(invalid());
+    }
     let existing = load_all(dir);
     let base = recipe.id.clone();
     for n in 1.. {
@@ -53,10 +100,19 @@ pub(crate) fn save_recorded(dir: &Path, mut recipe: Recipe) -> std::io::Result<S
         } else {
             format!("{base}-{n}")
         };
+        if !Recipe::valid_id(&id) {
+            return Err(invalid());
+        }
+        if occupied(&dir.join(format!("{id}.disabled")))? {
+            continue;
+        }
         match existing.iter().find(|r| r.id == id) {
             None => {
+                if occupied(&dir.join(format!("{id}.toml")))? {
+                    continue;
+                }
                 recipe.id = id.clone();
-                write(dir, &recipe)?;
+                write(dir, &recipe, false)?;
                 return Ok(id);
             }
             Some(old) if old.steps == recipe.steps && old.app == recipe.app => {
@@ -66,7 +122,7 @@ pub(crate) fn save_recorded(dir: &Path, mut recipe: Recipe) -> std::io::Result<S
                         merged.utterance_examples.push(example.clone());
                     }
                 }
-                write(dir, &merged)?;
+                write(dir, &merged, true)?;
                 return Ok(id);
             }
             Some(_) => {}
@@ -77,15 +133,15 @@ pub(crate) fn save_recorded(dir: &Path, mut recipe: Recipe) -> std::io::Result<S
 
 /// Counts a replay as a success or failure.
 pub(crate) fn count_run(dir: &Path, id: &str, success: bool) {
-    let Some(mut recipe) = load_all(dir).into_iter().find(|r| r.id == id) else {
+    let Ok(mut recipe) = read(dir, id) else {
         return;
     };
     if success {
-        recipe.success_count += 1;
+        recipe.success_count = recipe.success_count.saturating_add(1);
     } else {
-        recipe.fail_count += 1;
+        recipe.fail_count = recipe.fail_count.saturating_add(1);
     }
-    if let Err(err) = write(dir, &recipe) {
+    if let Err(err) = write(dir, &recipe, true) {
         tracing::warn!(%err, "could not update the recipe counters");
     }
 }
@@ -111,18 +167,22 @@ pub fn list() -> anyhow::Result<()> {
 
 pub fn show(id: &str) -> anyhow::Result<()> {
     let paths = Paths::discover()?;
-    let path = file_for(&paths.recipes_dir(), id);
-    let text = std::fs::read_to_string(&path)
-        .map_err(|_| UsageError(format!("no recipe `{id}`; see `skynet recipes list`")))?;
-    print!("{text}");
+    let recipe = read(&paths.recipes_dir(), id).map_err(|_| missing())?;
+    print!(
+        "{}",
+        toml::to_string_pretty(&recipe).map_err(|_| invalid())?
+    );
     Ok(())
 }
 
+fn missing() -> UsageError {
+    UsageError("no such recipe; see `skynet recipes list`".to_owned())
+}
+
 pub fn remove(id: &str) -> anyhow::Result<()> {
-    let paths = Paths::discover()?;
-    let path = file_for(&paths.recipes_dir(), id);
-    std::fs::remove_file(&path)
-        .map_err(|_| UsageError(format!("no recipe `{id}`; see `skynet recipes list`")))?;
+    let dir = Paths::discover()?.recipes_dir();
+    read(&dir, id).map_err(|_| missing())?;
+    fs::remove_file(dir.join(format!("{id}.toml"))).map_err(|_| missing())?;
     println!("removed recipe {id}");
     Ok(())
 }
@@ -147,6 +207,30 @@ mod tests {
             created: "t".to_owned(),
             success_count: 0,
             fail_count: 0,
+        }
+    }
+
+    #[test]
+    fn reserved_names_invalid_files_and_disabled_ids_are_preserved() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let sample = recipe("app", "keys ctrl+s", "save");
+        for id in ["../app", "nul", "COM1", "a:b", "a\\b", ""] {
+            assert!(save_recorded(dir, recipe(id, "keys ctrl+s", "save")).is_err());
+        }
+        let text = toml::to_string(&sample).unwrap();
+        fs::write(dir.join("app.disabled"), &text).unwrap();
+        fs::write(dir.join("app-2.toml"), "invalid").unwrap();
+        fs::write(dir.join("app-3.toml"), &text).unwrap();
+        count_run(dir, "app-3", true);
+        assert!(load_all(dir).is_empty());
+        assert_eq!(save_recorded(dir, sample).unwrap(), "app-4");
+        assert_eq!(
+            fs::read_to_string(dir.join("app-2.toml")).unwrap(),
+            "invalid"
+        );
+        for file in ["app.disabled", "app-3.toml"] {
+            assert_eq!(fs::read_to_string(dir.join(file)).unwrap(), text);
         }
     }
 

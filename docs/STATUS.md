@@ -83,6 +83,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [m] T5.7 MCP client
 
 ## Task notes
+- T4.6 (2026-12-19) — Desktop recipes can be listed, renamed, disabled, enabled and removed. CLI recording reserves disabled names. Both readers validate file identity and skip invalid or linked files.
 - T2.8 / T4.7 (2026-12-19) — Doctor flags a selected local Whisper or ONNX model, describes missing integration and points to supported alternatives. Installing weights alone is insufficient.
 - T0.1 / T0.3 (2026-12-19) — Renamed packages, executables, UI, paths, credential service, CI, MSIX and documentation to Skynet. Existing unpackaged profiles can still use legacy settings, environment overrides and credentials. See `10-CONFIG.md` for precedence. No files are moved on first launch.
 - T1.11 (2026-12-19) — The timeout and retry test uses paused Tokio time so compiler load cannot consume the second task's deadline. The first task dispatches nothing and the second dispatches once.
