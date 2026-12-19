@@ -167,10 +167,11 @@ pub fn check_model(name: &str) -> Check {
 
 /// Runs every live check in order.
 pub fn run_all(dpi_result: Result<(), String>) -> Vec<Check> {
-    let (config, private) = check_config();
+    let (config, loaded) = check_config();
+    let private = loaded.as_ref().map(|cfg| cfg.perception.private_mode);
     let hooks = check_hooks();
     let [uia, capture] = screen_checks(private);
-    vec![
+    let mut checks = vec![
         check_os_build(os_build()),
         check_dpi(dpi_result, dpi_is_per_monitor_v2()),
         config,
@@ -187,7 +188,34 @@ pub fn run_all(dpi_result: Result<(), String>) -> Vec<Check> {
                     .is_some()
         }),
         check_microphone(skynet_audio::input_devices().map_err(|err| err.to_string())),
-    ]
+    ];
+    if let Some(cfg) = loaded {
+        checks.extend(local_model_checks(&cfg.models.stt, &cfg.models.decider));
+    }
+    checks
+}
+
+fn local_model_checks(stt: &str, decider: &str) -> Vec<Check> {
+    let mut checks = Vec::new();
+    if stt.trim().starts_with("local:") {
+        checks.push(Check::warn(
+            "Local Whisper",
+            "this build cannot transcribe locally, even with weights installed",
+            "use an OpenAI-compatible models.stt or run text tasks. For future setup, install LLVM \
+             (winget install LLVM.LLVM) and CMake for compilation, then save ggml-large-v3-turbo-q5_0.bin \
+             from https://huggingface.co/ggerganov/whisper.cpp/tree/main in %LOCALAPPDATA%\\Skynet\\models \
+             (default location).",
+        ));
+    }
+    if decider.trim().starts_with("local:") {
+        checks.push(Check::warn(
+            "Local ONNX decider",
+            "this build lacks ONNX/DirectML integration and uses the heuristic decider",
+            "set models.decider = \"heuristic\" or configure a model provider. \
+             Installing weights alone cannot enable local decisions.",
+        ));
+    }
+    checks
 }
 
 /// Microphone rule: at least one input device (needed only for voice).
@@ -334,7 +362,7 @@ fn screen_checks(private: Option<bool>) -> [Check; 2] {
     }
 }
 
-fn check_config() -> (Check, Option<bool>) {
+fn check_config() -> (Check, Option<Config>) {
     let paths = match Paths::discover() {
         Ok(paths) => paths,
         Err(err) => {
@@ -355,10 +383,7 @@ fn check_config() -> (Check, Option<bool>) {
             } else {
                 format!("no {} yet; using defaults", file.display())
             };
-            (
-                Check::ok("Config", detail),
-                Some(config.perception.private_mode),
-            )
+            (Check::ok("Config", detail), Some(config))
         }
         Err(err) => {
             let mut check = Check::fail(
@@ -482,6 +507,20 @@ fn dpi_is_per_monitor_v2() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_models_warn_only_when_selected() {
+        assert!(local_model_checks("openai-compatible:whisper-1", "heuristic").is_empty());
+        let checks = local_model_checks(" local:private-stt ", " local:private-decider ");
+        assert_eq!(checks.len(), 2);
+        assert!(checks.iter().all(|check| check.level == Level::Warn));
+        assert_eq!(exit_code(&checks), 0);
+        let report = render(&checks);
+        assert!(report.contains("cannot transcribe locally"));
+        assert!(report.contains("ggml-large-v3-turbo-q5_0.bin"));
+        assert!(report.contains("uses the heuristic decider"));
+        assert!(!report.contains("private"));
+    }
 
     #[test]
     fn screen_checks_skip_private_or_unreadable_configuration() {
