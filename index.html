@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Jarvis — bilgisayarına söyle, o yapsın</title>
+  <title>Skynet — bilgisayarına söyle, o yapsın</title>
   <meta name="description" content="Windows için açık kaynaklı, hızlı, istediğin yapay zekâ modeliyle çalışan sesli ve ekran tabanlı asistan. Rust ile yazıldı.">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="hero">
     <nav class="wrap nav">
-      <span class="logo" aria-hidden="true">J</span>
-      <strong>Jarvis</strong>
+      <span class="logo" aria-hidden="true">S</span>
+      <strong>Skynet</strong>
       <span class="spacer"></span>
       <a href="#nasil">Nasıl çalışır</a>
       <a href="#guvenlik">Güvenlik</a>
@@ -21,14 +21,14 @@
     <div class="wrap hero-body">
       <p class="eyebrow">Açık kaynak · Windows 10/11 · Rust · alfa sürüm</p>
       <h1>Bilgisayarına söyle.<br>O yapsın.</h1>
-      <p class="lead"><kbd>Ctrl</kbd>+<kbd>Space</kbd>'e basılı tut, ne istediğini Türkçe ya da İngilizce söyle. Jarvis
+      <p class="lead"><kbd>Ctrl</kbd>+<kbd>Space</kbd>'e basılı tut, ne istediğini Türkçe ya da İngilizce söyle. Skynet
         bunu Windows UI Automation üzerinden yapar ya da sana nasıl yapılacağını gösterir. Seçtiğin yapay zekâ
         modeliyle çalışır, kontrol hep sende kalır.</p>
       <div class="cta">
         <a class="button" href="#basla">Hemen başla</a>
         <a class="button ghost" href="#demo">Demoyu dene</a>
       </div>
-      <pre class="terminal" aria-label="Örnek oturum"><span class="prompt">&gt;</span> jarvis run "Search kutusuna kedi yaz ve ara" --mode background
+      <pre class="terminal" aria-label="Örnek oturum"><span class="prompt">&gt;</span> skynet run "Search kutusuna kedi yaz ve ara" --mode background
 <span class="dim">set e11 "kedi"
 invoke e12</span>
 done: Search kutusuna 'kedi' yazdım ve aradım.</pre>
@@ -44,7 +44,7 @@ done: Search kutusuna 'kedi' yazdım ve aradım.</pre>
       </article>
       <article>
         <h2>Piksel tahmini değil, anlam</h2>
-        <p>Jarvis pencereleri numaralı arayüz öğeleri olarak okur ve onlar üzerinde işlem yapar
+        <p>Skynet pencereleri numaralı arayüz öğeleri olarak okur ve onlar üzerinde işlem yapar
           (<code>invoke e12</code>). Ekran görüntüsü yalnızca gerektiğinde kullanılır; her adım çok daha az token harcar.</p>
       </article>
       <article>
@@ -62,7 +62,7 @@ done: Search kutusuna 'kedi' yazdım ve aradım.</pre>
           <li><strong>Yönlendirir:</strong> refleks komutlar (“aşağı kaydır”) anında çalışır, kayıtlı tarifler tekrar oynatılır, gerisi planlayıcı modele gider.</li>
           <li><strong>Görür:</strong> hedef pencereyi arayüz öğeleri olarak okur, gerekirse ekran görüntüsü ekler; sonraki turlarda yalnızca değişenleri gönderir, böylece istem önbellekte kalır.</li>
           <li><strong>Yapar:</strong> her eylem satırı önce güvenlik kapısından geçer, sonra UI Automation ya da klavye/fare ile uygulanır ve ekran durulana kadar beklenir.</li>
-          <li><strong>Doğrular:</strong> Jarvis “bitti” demeden önce sonucu kontrol eder.</li>
+          <li><strong>Doğrular:</strong> Skynet “bitti” demeden önce sonucu kontrol eder.</li>
         </ol>
       </div>
     </section>
@@ -79,10 +79,10 @@ done: Search kutusuna 'kedi' yazdım ve aradım.</pre>
       </article>
       <article>
         <h2>Diğer ajanlar için de</h2>
-        <p><code>jarvis mcp</code> bir MCP sunucusudur: Claude Code, Codex, Cursor ve diğer istemciler Windows
+        <p><code>skynet mcp</code> bir MCP sunucusudur: Claude Code, Codex, Cursor ve diğer istemciler Windows
           uygulamalarını aynı güvenlik kapısından geçerek okuyup kullanabilir.</p>
-        <pre class="code">claude mcp add jarvis -- jarvis mcp</pre>
-        <p><code>jarvis live</code> ise OpenAI Realtime ya da Gemini Live ile kesintisiz bir sesli sohbet açar.</p>
+        <pre class="code">claude mcp add skynet -- skynet mcp</pre>
+        <p><code>skynet live</code> ise OpenAI Realtime ya da Gemini Live ile kesintisiz bir sesli sohbet açar.</p>
       </article>
     </section>
 
@@ -100,8 +100,8 @@ done: Search kutusuna 'kedi' yazdım ve aradım.</pre>
     </section>
 
     <section id="demo" class="wrap">
-      <p class="eyebrow">Etkileşimli simülasyon · Jarvis Fixture</p>
-      <h2>Jarvis ile üç kısa görev</h2>
+      <p class="eyebrow">Etkileşimli simülasyon · Skynet Fixture</p>
+      <h2>Skynet ile üç kısa görev</h2>
       <p>Bir senaryo seç. Bu örnekler yalnızca sayfada çalışır. Mikrofonuna veya bilgisayarındaki uygulamalara erişmez.</p>
       <div class="walkthrough">
         <details name="scenario" open>
@@ -109,7 +109,7 @@ done: Search kutusuna 'kedi' yazdım ve aradım.</pre>
           <div class="scene">
             <div>
               <h3>“Arama kutusuna kedi yaz ve ara.”</h3>
-              <p>Jarvis kutuya “kedi” yazar ve Search düğmesini çalıştırır. Sonucu pencerenin altında görebilirsin.</p>
+              <p>Skynet kutuya “kedi” yazar ve Search düğmesini çalıştırır. Sonucu pencerenin altında görebilirsin.</p>
               <pre class="code"><span class="prompt">&gt;</span> set e11 "kedi"
 <span class="prompt">&gt;</span> invoke e12</pre>
             </div>
@@ -125,7 +125,7 @@ done: Search kutusuna 'kedi' yazdım ve aradım.</pre>
           <div class="scene">
             <div>
               <h3>“Kedi kelimesini nasıl ararım?”</h3>
-              <p>Jarvis adımları gösterir. Önce arama kutusuna “kedi” yaz, ardından Search düğmesine bas. İşlemi sen yaparsın.</p>
+              <p>Skynet adımları gösterir. Önce arama kutusuna “kedi” yaz, ardından Search düğmesine bas. İşlemi sen yaparsın.</p>
             </div>
             <div class="fixture">
               <strong>Guide · İşaretlenen öğeler</strong>
@@ -139,7 +139,7 @@ done: Search kutusuna 'kedi' yazdım ve aradım.</pre>
           <div class="scene">
             <div>
               <h3>“Send düğmesine bas.”</h3>
-              <p>Jarvis onayını bekler. Onay verirsen test uygulamasının durum etiketi değişir. Gerçek bir mesaj gönderilmez.</p>
+              <p>Skynet onayını bekler. Onay verirsen test uygulamasının durum etiketi değişir. Gerçek bir mesaj gönderilmez.</p>
             </div>
             <div class="fixture">
               <strong>Send · Onay gerekiyor</strong>
@@ -158,10 +158,10 @@ done: Search kutusuna 'kedi' yazdım ve aradım.</pre>
     <section id="basla" class="band">
       <div class="wrap">
         <h2>Hemen başla</h2>
-        <pre class="code">jarvis doctor
-jarvis keys set deepseek
-jarvis run "Notepad'ı aç ve merhaba yaz" --planner deepseek:deepseek-flash
-jarvis run "Notepad'ı aç ve merhaba yaz" --planner deepseek:deepseek-flash --mode background</pre>
+        <pre class="code">skynet doctor
+skynet keys set deepseek
+skynet run "Notepad'ı aç ve merhaba yaz" --planner deepseek:deepseek-flash
+skynet run "Notepad'ı aç ve merhaba yaz" --planner deepseek:deepseek-flash --mode background</pre>
         <p>İmzalı MSIX paketini bir sürümden kur ya da Windows 10 2004+ veya 11 üzerinde Rust (MSVC) ile kaynaktan
           derle. Ayrıntılı talimatlar README dosyasında.</p>
       </div>
@@ -184,7 +184,7 @@ jarvis run "Notepad'ı aç ve merhaba yaz" --planner deepseek:deepseek-flash --m
   </main>
 
   <footer class="wrap footer">
-    <p>Jarvis bağımsız bir açık kaynak projesidir. Alfa sürüm: dry-run modunda başla ve planladığı adımları oku.</p>
+    <p>Skynet bağımsız bir açık kaynak projesidir. Alfa sürüm: dry-run modunda başla ve planladığı adımları oku.</p>
   </footer>
   <script>
     // GitHub Pages'te (sahip.github.io/depo) depoya bağlantı ver.
