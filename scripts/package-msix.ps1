@@ -111,6 +111,8 @@ if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "assets") | Out-Null
 Copy-Item $exe $stage
 Copy-Item (Join-Path $Root "README.md") $stage
+Copy-Item (Join-Path $Root "LICENSE") $stage
+Copy-Item (Join-Path $Root "crates\skynet-audio\models\LICENSE-silero-vad") $stage
 New-Logo (Join-Path $stage "assets\StoreLogo.png") 50
 New-Logo (Join-Path $stage "assets\Square150x150Logo.png") 150
 New-Logo (Join-Path $stage "assets\Square44x44Logo.png") 44

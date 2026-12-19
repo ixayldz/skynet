@@ -5,6 +5,7 @@ edition.workspace = true
 # eframe 0.38 needs Rust 1.95; the fixture app is a test tool, not part of the runtime.
 rust-version = "1.95"
 publish.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "skynet-fixture"

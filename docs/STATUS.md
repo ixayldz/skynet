@@ -100,6 +100,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [m] T5.7 MCP client
 
 ## Task notes
+- T5.2 / T5.6 (2026-12-19) — Adopted MIT across all 18 workspace packages. Both Windows distributions include the project and Silero VAD notices. Prepared the Turkish GitHub guide and a portable CLI alpha with a separate SHA-256 checksum.
 - T1.4 (2026-12-19) — A two-window Windows test reproduced automatic foreground activation during background SetValue. The UIA worker now disables automatic focus before requesting elements. Search set and invoke passed with the same other window in front. The test checks the fixture result, protected-field refusals, redaction and private-mode exclusion.
 - T2.8 / T4.7 (2026-12-19) — Doctor flags a selected local Whisper or ONNX model, describes missing integration and points to supported alternatives. Installing weights alone is insufficient.
 - T3.5 (2026-12-19) — Settings use the credential store, model probes and region-bound model lists. The speech test uses fixed synthetic input with the saved endpoint only. Microphone testing is separate and explicit, local and limited to two seconds. The policy editor keeps existing rules and timeout, accepts a lower threshold and appended confirmation or denial rules, and rejects stale documents. Confirmed MCP token replacement never returns a token to the panel.

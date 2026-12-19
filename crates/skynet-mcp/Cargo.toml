@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 # Re-enter the test binary as a child with stdout reserved for JSON-RPC.
 [[test]]

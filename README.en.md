@@ -1,0 +1,100 @@
+# Skynet
+
+[Türkçe](README.md) · [Windows x64 portable alpha](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.1)
+
+**Talk to your PC. It does the work.**
+A fast, open, model-agnostic voice + screen agent for Windows, written in Rust.
+
+- **Any model:** DeepSeek, Anthropic, OpenAI, Google Gemini, OpenRouter, Z.ai (GLM), MiniMax, Qwen, any
+  OpenAI-compatible server, or a model on your own machine (Ollama, LM Studio).
+- **Semantic first:** acts on UI elements through Windows UI Automation (`invoke e12`, `set e11 "kedi"`) and uses
+  pixels only when it has to. Far fewer tokens per step than screenshot-only agents.
+- **Fast by design:** one Rust process, actions streamed and run line by line, event-driven settling instead of
+  sleeps, instant reflex commands, and recipes that replay a finished task without calling a model.
+- **You stay in control:** dry-run by default, Background mode keeps your mouse free, a confirmation pill before
+  anything irreversible, screen text is treated as data (never as instructions), and **Esc twice stops everything**.
+- **Turkish and English** for voice, typing and replies.
+
+> **Status: alpha.** The CLI works end to end (text and push-to-talk tasks, overlay, guide mode, reflexes, recipes,
+> MCP server, live voice sessions, MSIX packaging). A bilingual desktop preview and Rust settings library are available.
+> The native Tauri host, local Whisper transcription and local ONNX decision model are pending.
+> See [implementation status](docs/STATUS.md) and [performance measurements](docs/BENCHMARKS.md).
+
+## Upgrading from Jarvis
+
+Use `skynet.exe` for commands and update the executable path in any MCP clients or shortcuts.
+Existing unpackaged profiles can continue using their settings and Windows credentials.
+See [profile compatibility](docs/10-CONFIG.md#profile-compatibility) for precedence and package isolation.
+
+## Preview the desktop panel
+
+With Node 24 already installed, run `node apps/skynet-desktop/build.mjs` and open
+`apps/skynet-desktop/dist/index.html` in a browser. No package installation or internet connection
+is needed. Explore setup, settings and the Turkish or English panel. This local preview cannot
+operate Windows, record audio, store keys or write settings. The release executable runs the CLI.
+
+## Install
+
+- **Portable ZIP** — Extract the Windows x64 archive from [Releases](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.1). Open PowerShell inside the extracted folder and run `.\skynet.exe --help`. Use `.\skynet.exe` in place of `skynet` in the examples below unless the folder is on PATH. This alpha is unsigned. Check the published SHA-256 digest before running it. Microsoft Visual C++ Redistributable x64 may be required.
+- **From source:** Windows 10 2004+ or Windows 11, Rust stable (MSVC), Visual Studio Build Tools with
+  "Desktop development with C++":
+  ```
+  cargo build --release
+  target\release\skynet.exe doctor
+  ```
+
+## Quick start
+
+Even dry-run may send the task, UI text and screenshots to the selected provider. Start with a test window. Select a planner matching your stored key before running the examples below.
+
+```
+skynet doctor                         # checks hooks, UI Automation, capture, config, keys
+skynet models                         # vendors and recommended models
+skynet keys set deepseek              # key goes to Windows Credential Manager (never to files or logs)
+skynet run "Notepad'ı aç ve merhaba yaz"                       # dry-run: shows what it would do
+skynet run "Notepad'ı aç ve merhaba yaz" --mode background     # does it (asks first)
+skynet run "how do I turn on dark mode?" --mode guide          # shows you on screen, does not act
+skynet listen --run --mode background                          # hold Ctrl+Space and speak (needs an STT key)
+```
+
+The planner model comes from `skynet.toml` (`[models] planner`, default `anthropic:claude-sonnet-5-5`); set it to the
+vendor whose key you stored, e.g. `planner = "deepseek:deepseek-flash"`, or pass `--planner vendor:model` to a task. Configuration reference: [`docs/10-CONFIG.md`](docs/10-CONFIG.md).
+
+## Modes
+
+| Mode | What happens |
+|---|---|
+| `dry-run` (default) | Every action is planned, checked by the safety policy and shown; nothing is done. |
+| `guide` | Skynet explains and points at controls on your screen; it does not act. |
+| `background` | Acts through UI Automation without moving your mouse or keyboard focus. |
+| `drive` | May also move the pointer and type (off until `[safety] allow_drive_mode = true`). |
+
+Live modes refuse to start unless the Esc×2 kill switch hook is installed.
+
+## Use Skynet from other agents (MCP)
+
+`skynet mcp` is an MCP server (stdio; `--http` for a token-protected localhost endpoint) with the tools `observe`,
+`act`, `run_task`, `task_status`, `stop` and `set_mode`. With Claude Code:
+
+```
+claude mcp add skynet -- skynet mcp
+```
+
+or in an MCP client's JSON config: `{"mcpServers": {"skynet": {"command": "skynet", "args": ["mcp"]}}}`. Clients start
+in dry-run; live modes need `skynet mcp --allow-live`, and confirmations are always answered by you, never by the
+client.
+
+## Live voice
+
+`skynet live` (OpenAI Realtime or `--provider gemini` for Gemini Live) keeps a voice conversation open: talk, it
+answers aloud, looks at the window you choose and acts through the same safety gate. Esc twice ends it.
+
+## Documentation
+
+- Users: this README, [`docs/10-CONFIG.md`](docs/10-CONFIG.md), [`docs/06-SAFETY.md`](docs/06-SAFETY.md),
+  [`docs/RELEASE.md`](docs/RELEASE.md). Website source: [`site/`](site/).
+- Contributors and coding agents: start with [`AGENTS.md`](AGENTS.md), then [`docs/00-VISION.md`](docs/00-VISION.md).
+
+## License
+
+[MIT](LICENSE). The embedded Silero VAD model retains its [own notice](crates/skynet-audio/models/LICENSE-silero-vad).

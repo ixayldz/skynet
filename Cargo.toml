@@ -26,6 +26,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 publish = false
+license = "MIT"
 
 # Approved dependencies (docs/12-CODING-STANDARDS.md §3). Versions are pinned in Cargo.lock.
 # Entries are added here as tasks need them.

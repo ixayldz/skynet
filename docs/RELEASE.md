@@ -1,7 +1,21 @@
 # RELEASE — packaging, signing, installing
 
-Skynet ships as one signed MSIX (NFR-10): `skynet.exe` (Silero VAD and ONNX Runtime are linked in), the README and
-generated logos. No Python or Node runtime.
+The public Windows x64 alpha uses a portable ZIP. The separate MSIX packaging workflow is for installer testing
+and signed distribution. Both use the CLI with embedded Silero VAD and ONNX Runtime.
+
+## Portable prerelease
+
+From a Windows x64 checkout, build and package both executables.
+
+```powershell
+cargo build --release --locked -p skynet-cli -p fixture-app
+.\scripts\package-portable.ps1 -Version 0.1.0-alpha.1
+```
+
+Publish the ZIP and the adjacent `.zip.sha256` file from `target\portable` together. Use a matching
+`v0.1.0-alpha.1` tag. The archive contains both executables, a Turkish quick start, two README files and the
+project and Silero VAD license notices. It excludes profiles, models outside the executable and signing material.
+The portable build is unsigned. Some machines require the Visual C++ x64 runtime.
 
 ## Build a package
 

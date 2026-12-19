@@ -34,11 +34,10 @@ Accepted. Tauri embeds the Rust core in-process with a small WebView2 UI. The ov
 no-activate, capture exclusion and high frame rate, so it is a native window, not a webview.
 
 ## ADR-8 — License
-Open. MIT (simplest, same as Freefall) vs Apache-2.0 (patent grant). Decide before first public release.
+Accepted. Skynet is distributed under the [MIT License](../LICENSE). Bundled third-party components retain their own notices.
 
 ## ADR-9 — Product name
-Open. "Skynet" is the working name. It is a well-known fictional character name owned by a large media company and
-used by other products; check trademarks before a public launch.
+Accepted. The product name is Skynet. CLI commands use `skynet` and configuration overrides use `SKYNET_`.
 
 ## ADR-10 — `jpeg-encoder` as the JPEG encoder (T0.8)
 Accepted. `docs/12-CODING-STANDARDS.md` lists `image` (jpeg/png) and optional `turbojpeg`. Measured at 1280×720 on

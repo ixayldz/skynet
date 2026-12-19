@@ -1,97 +1,166 @@
 # Skynet
 
-**Talk to your PC. It does the work.**
-A fast, open, model-agnostic voice + screen agent for Windows, written in Rust.
+**Windows’ta ekrandaki öğeleri anlayan, sesle veya yazıyla yönetilen açık kaynaklı masaüstü asistanı.**
 
-- **Any model:** DeepSeek, Anthropic, OpenAI, Google Gemini, OpenRouter, Z.ai (GLM), MiniMax, Qwen, any
-  OpenAI-compatible server, or a model on your own machine (Ollama, LM Studio).
-- **Semantic first:** acts on UI elements through Windows UI Automation (`invoke e12`, `set e11 "kedi"`) and uses
-  pixels only when it has to. Far fewer tokens per step than screenshot-only agents.
-- **Fast by design:** one Rust process, actions streamed and run line by line, event-driven settling instead of
-  sleeps, instant reflex commands, and recipes that replay a finished task without calling a model.
-- **You stay in control:** dry-run by default, Background mode keeps your mouse free, a confirmation pill before
-  anything irreversible, screen text is treated as data (never as instructions), and **Esc twice stops everything**.
-- **Turkish and English** for voice, typing and replies.
+[![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20%C2%B7%20x64-0078D4)](#kurulum)
+[![Sürüm](https://img.shields.io/badge/0.1.0-alpha.1-b45309)](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.1)
+[![CI](https://github.com/ixayldz/skynet/actions/workflows/ci.yml/badge.svg)](https://github.com/ixayldz/skynet/actions/workflows/ci.yml)
+[![Lisans](https://img.shields.io/badge/lisans-MIT-16803c)](LICENSE)
 
-> **Status: alpha.** The CLI works end to end (text and push-to-talk tasks, overlay, guide mode, reflexes, recipes,
-> MCP server, live voice sessions, MSIX packaging). A bilingual desktop preview and Rust settings library are available.
-> The native Tauri host, local Whisper transcription and local ONNX decision model are pending.
-> See [implementation status](docs/STATUS.md) and [performance measurements](docs/BENCHMARKS.md).
+[**Windows için indir**](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.1/Skynet-0.1.0-alpha.1-windows-x64.zip) · [Hızlı başlangıç](#hızlı-başlangıç) · [Gizlilik](#gizlilik-ve-güvenlik) · [Geliştirici belgeleri](#geliştiriciler-için) · [English](README.en.md)
 
-## Upgrading from Jarvis
+Skynet’e “Arama kutusuna kedi yaz ve ara” gibi bir görev verin. Skynet, Windows UI Automation üzerinden pencerenin düğmelerini ve metin alanlarını bulur. Seçtiğiniz modele ve çalışma moduna göre adımları gösterebilir, ekranda yol tarif edebilir veya desteklenen işlemleri sizin için yapabilir.
 
-Use `skynet.exe` for commands and update the executable path in any MCP clients or shortcuts.
-Existing unpackaged profiles can continue using their settings and Windows credentials.
-See [profile compatibility](docs/10-CONFIG.md#profile-compatibility) for precedence and package isolation.
+> [!IMPORTANT]
+> Bu ön sürüm **PowerShell üzerinden** çalışır. Grafik arayüz henüz [etkileşimli önizleme](#masaüstü-önizlemesi) aşamasındadır. Varsayılan `dry-run` modu planlanan işlemleri gösterir. Canlı bir görevi durdurmak için **Esc tuşuna art arda iki kez** basın.
 
-## Preview the desktop panel
+## Kurulum
 
-With Node 24 already installed, run `node apps/skynet-desktop/build.mjs` and open
-`apps/skynet-desktop/dist/index.html` in a browser. No package installation or internet connection
-is needed. Explore setup, settings and the Turkish or English panel. This local preview cannot
-operate Windows, record audio, store keys or write settings. The release executable runs the CLI.
+Windows 10 sürüm 2004 (derleme 19041) veya üzeri ya da Windows 11, **x64** gerekir. Taşınabilir sürümü kullanmak için Rust, Python veya Node.js kurmanız gerekmez.
 
-## Install
+1. [Sürüm sayfasından](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.1) **Skynet-0.1.0-alpha.1-windows-x64.zip** dosyasını indirin. GitHub’ın otomatik hazırladığı *Source code* arşivleri kaynak kodunu içerir.
+2. ZIP’in tamamını bir klasöre çıkartın. Klasörü açın, Dosya Gezgini’nin adres çubuğuna `powershell` yazın ve Enter’a basın.
+3. Aşağıdaki komutlarla sürümü, kullanılabilen komutları ve sağlayıcı listesini kontrol edin.
 
-- **Package:** download `Skynet_<version>_x64.msix` from a release and open it (see [`docs/RELEASE.md`](docs/RELEASE.md)
-  for test-signed builds). Then `skynet` works in any terminal.
-- **From source:** Windows 10 2004+ or Windows 11, Rust stable (MSVC), Visual Studio Build Tools with
-  "Desktop development with C++":
-  ```
-  cargo build --release
-  target\release\skynet.exe doctor
-  ```
-
-## Quick start
-
-```
-skynet doctor                         # checks hooks, UI Automation, capture, config, keys
-skynet models                         # vendors and recommended models
-skynet keys set deepseek              # key goes to Windows Credential Manager (never to files or logs)
-skynet run "Notepad'ı aç ve merhaba yaz"                       # dry-run: shows what it would do
-skynet run "Notepad'ı aç ve merhaba yaz" --mode background     # does it (asks first)
-skynet run "how do I turn on dark mode?" --mode guide          # shows you on screen, does not act
-skynet listen --run --mode background                          # hold Ctrl+Space and speak (needs an STT key)
+```powershell
+.\skynet.exe --version
+.\skynet.exe --help
+.\skynet.exe models
 ```
 
-The planner model comes from `skynet.toml` (`[models] planner`, default `anthropic:claude-sonnet-5-5`); set it to the
-vendor whose key you stored, e.g. `planner = "deepseek:deepseek-flash"`, or pass `--planner vendor:model` to a task. Configuration reference: [`docs/10-CONFIG.md`](docs/10-CONFIG.md).
+<details>
+<summary>Dosya doğrulama ve Windows bağımlılıkları</summary>
 
-## Modes
+Ön sürümdeki çalıştırılabilir dosyalar imzasızdır. ZIP’in bulunduğu klasörde aşağıdaki komutu çalıştırın. Çıktıyı sürümle birlikte yayımlanan [SHA-256 dosyasındaki](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.1/Skynet-0.1.0-alpha.1-windows-x64.zip.sha256) değerle karşılaştırın. Değerler farklıysa dosyayı çalıştırmayın.
 
-| Mode | What happens |
-|---|---|
-| `dry-run` (default) | Every action is planned, checked by the safety policy and shown; nothing is done. |
-| `guide` | Skynet explains and points at controls on your screen; it does not act. |
-| `background` | Acts through UI Automation without moving your mouse or keyboard focus. |
-| `drive` | May also move the pointer and type (off until `[safety] allow_drive_mode = true`). |
-
-Live modes refuse to start unless the Esc×2 kill switch hook is installed.
-
-## Use Skynet from other agents (MCP)
-
-`skynet mcp` is an MCP server (stdio; `--http` for a token-protected localhost endpoint) with the tools `observe`,
-`act`, `run_task`, `task_status`, `stop` and `set_mode`. With Claude Code:
-
-```
-claude mcp add skynet -- skynet mcp
+```powershell
+Get-FileHash .\Skynet-0.1.0-alpha.1-windows-x64.zip -Algorithm SHA256
 ```
 
-or in an MCP client's JSON config: `{"mcpServers": {"skynet": {"command": "skynet", "args": ["mcp"]}}}`. Clients start
-in dry-run; live modes need `skynet mcp --allow-live`, and confirmations are always answered by you, never by the
-client.
+Windows `VCRUNTIME140` veya `MSVCP140` eksik uyarısı verirse [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe) bileşenini kurun. ZIP kurulum gerektirmez. Ayarlar ve çalışma kayıtları Windows kullanıcı profilinde tutulur.
 
-## Live voice
+</details>
 
-`skynet live` (OpenAI Realtime or `--provider gemini` for Gemini Live) keeps a voice conversation open: talk, it
-answers aloud, looks at the window you choose and acts through the same safety gate. Esc twice ends it.
+## Hızlı başlangıç
 
-## Documentation
+### 1. API anahtarı olmadan deneyin
 
-- Users: this README, [`docs/10-CONFIG.md`](docs/10-CONFIG.md), [`docs/06-SAFETY.md`](docs/06-SAFETY.md),
-  [`docs/RELEASE.md`](docs/RELEASE.md). Website source: [`site/`](site/).
-- Contributors and coding agents: start with [`AGENTS.md`](AGENTS.md), then [`docs/00-VISION.md`](docs/00-VISION.md).
+ZIP’teki `skynet-fixture.exe` küçük bir deneme uygulamasıdır. Uygulamayı bir kez açın ve arama kutusu göründüğünde PowerShell’e dönün.
 
-## License
+```powershell
+$hedef = (Get-Process -Name skynet-fixture).MainWindowHandle
+.\skynet.exe uia dump --hwnd $hedef
+```
 
-TBD (MIT or Apache-2.0, see `docs/DECISIONS.md`).
+Çıktıda `Search` adlı metin alanını ve düğmeyi bulun. Her birinin yanında `e11` gibi bir kimlik görürsünüz. Bu komut pencerenin erişilebilirlik ağacını yerel olarak okur. Model çağrısı yapmaz ve alana metin yazmaz.
+
+### 2. Bir model seçin
+
+Doğal dil görevleri için bir sağlayıcı veya çalışan bir yerel model sunucusu gerekir. Örneğin DeepSeek kullanacaksanız aşağıdaki komutla kendi anahtarınızı ekleyin. Anahtarı yalnızca gizli giriş istemine yazın.
+
+```powershell
+.\skynet.exe keys set deepseek
+.\skynet.exe models deepseek
+```
+
+Aşağıdaki örnek proje kataloğundaki `deepseek-flash` modelini kullanır. Hesabınızda farklı bir model varsa kimliği listeden seçin. OpenAI, Anthropic, Gemini, OpenRouter, GLM, MiniMax, Qwen ve OpenAI uyumlu sunucular için [model kataloğuna](crates/skynet-models/vendors.toml) bakın. Sağlayıcılar kullanım ücreti alabilir.
+
+### 3. Önce planı inceleyin
+
+Deneme penceresini açık bırakıp aynı PowerShell oturumunda çalıştırın.
+
+```powershell
+$gorev = "Arama kutusuna kedi yaz ve ara"
+$model = "deepseek:deepseek-flash"
+.\skynet.exe run $gorev --planner $model --hwnd $hedef --mode dry-run
+```
+
+Planı kontrol ettikten sonra görevi gerçekten çalıştırmak isterseniz aşağıdaki komutu kullanın. Başlangıç onayını okuyun. Başarılı bir aramadan sonra deneme penceresinde **Results for kedi** görünür.
+
+```powershell
+.\skynet.exe run $gorev --planner $model --hwnd $hedef --mode background
+```
+
+## Çalışma modları
+
+| Mod | Ne zaman kullanılır? | Davranış |
+| --- | --- | --- |
+| `dry-run` | İlk denemede | Varsayılan mod. Modelin planladığı eylemleri çalıştırmadan gösterir. |
+| `guide` | İşlemi kendiniz öğrenirken | Ekrandaki hedefleri işaretler ve size yol gösterir. |
+| `background` | Başka bir pencerede çalışırken | Desteklenen kontrolleri pencere üzerinden yönetir. Bazı uygulamalar arka plan işlemlerini kabul etmez. |
+| `drive` | Doğrudan fare ve klavye gerektiğinde | İmleci hareket ettirebilir ve yazı yazabilir. Varsayılan olarak kapalıdır. |
+
+## Ses, tarifler ve MCP
+
+- **Bas konuş** — `.\skynet.exe listen --lang tr` ile **Ctrl + Boşluk** tuşlarını basılı tutun, konuşun ve bırakın. Bu komut yalnızca çevriyazıyı gösterir. `--run` seçeneği metni göreve dönüştürür. Varsayılan ses tanıma için ayrı bir OpenAI anahtarı gerekir.
+- **Sesli yanıtlar** — `.\skynet.exe say "Merhaba"` yüklü Windows seslerini kullanır. Bulut üzerinden seslendirme isteğe bağlıdır.
+- **Canlı konuşma** — `.\skynet.exe live` OpenAI Realtime, `--provider gemini` ise Gemini Live kullanır. Canlı oturum boyunca mikrofon açık kalır. Kulaklıkla söz kesmek için `--barge-in` kullanılabilir.
+- **Tarifler** — `.\skynet.exe recipes list` kayıtlı görevleri listeler. Uygun bir tarif eşleştiğinde Skynet daha önce başarılı olan adımları yeniden kullanabilir.
+- **MCP** — `.\skynet.exe mcp` diğer istemcilere `observe`, `act`, `run_task`, `task_status`, `stop` ve `set_mode` araçlarını sunar. Canlı işlemler için açıkça `--allow-live` gerekir.
+
+## Gizlilik ve güvenlik
+
+**Deneme modu da bulut modeline veri gönderebilir.** Görev metni, pencerenin erişilebilirlik bilgileri ve ayarlarınıza bağlı olarak ekran görüntüleri sağlayıcıya iletilebilir. Bulut üzerinden ses tanımada ses verisi de iletilir. Hassas içerik bulunan pencereleri kapatın.
+
+İlk denemeleri yalnızca örnek uygulamayla sınırlamak için `%APPDATA%\Skynet\skynet.toml` dosyasındaki ilgili alanları aşağıdaki gibi ayarlayabilirsiniz. Aynı bölüm zaten varsa mevcut değerleri düzenleyin.
+
+```toml
+language = "tr"
+
+[models]
+planner = "deepseek:deepseek-flash"
+
+[perception]
+private_mode = true
+private_app = "skynet-fixture.exe"
+image_policy = "never"
+```
+
+Bu örnek ekran görüntülerini kapatır. İzin verilen pencerenin metinleri modele ulaşabilir. Başka bir uygulamaya geçmeden önce `private_app` değerini değiştirin.
+
+- API anahtarlarını `keys set` ile Windows Kimlik Bilgileri Yöneticisi’nde saklayın. Yapılandırma dosyasına veya hata raporuna eklemeyin.
+- Eylemler güvenlik denetiminden geçer. Riskli adımlar onay gerektirebilir. Acil durdurma kancası kurulamazsa canlı kontrol başlamaz.
+- Çalışma geçmişi ve denetim günlükleri `%LOCALAPPDATA%\Skynet` altında tutulur. Paylaşmadan önce içeriklerini inceleyin.
+
+[Ayarlar ve komutlar](docs/10-CONFIG.md) · [Güvenlik kuralları](docs/06-SAFETY.md) · [Jarvis profilinden geçiş](docs/10-CONFIG.md#profile-compatibility)
+
+## Masaüstü önizlemesi
+
+<p>
+  <img src="docs/images/panel-tr.png" height="390" alt="Skynet Türkçe panel önizlemesi ve dört çalışma modu">
+  <img src="docs/images/models-tr.png" height="390" alt="Koyu temada sağlayıcı, bölge ve model seçimi">
+</p>
+
+Türkçe ve İngilizce önizlemeyi kaynak kodundan açmak için Node.js 24 kurulu bir bilgisayarda aşağıdaki komutları çalıştırın. Tarayıcı önizlemesi Windows’u yönetmez, mikrofonu açmaz ve ayarları kaydetmez.
+
+```powershell
+node apps/skynet-desktop/build.mjs
+Start-Process .\apps\skynet-desktop\dist\index.html
+```
+
+Yerel Tauri uygulaması, cihaz üzerinde Whisper ile konuşma tanıma ve ONNX karar modeli geliştirme aşamasındadır. [İlerleme ve doğrulama notları](docs/STATUS.md) bu özelliklerin durumunu ayrıntılı olarak açıklar.
+
+## Geliştiriciler için
+
+Rust stable (MSVC), Windows SDK ve Visual Studio Build Tools içindeki **C++ ile masaüstü geliştirme** bileşenleri gerekir. İlk derleme bağımlılıkları indirir.
+
+```powershell
+git clone https://github.com/ixayldz/skynet.git
+cd skynet
+cargo build --locked --release -p skynet-cli -p fixture-app
+.\target\release\skynet.exe doctor
+```
+
+Değişiklik göndermeden önce çalıştırın.
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+[Katkı kılavuzu](AGENTS.md) · [Mimari](docs/02-ARCHITECTURE.md) · [Testler](docs/11-TESTING-EVAL.md) · [Performans](docs/BENCHMARKS.md) · [Sürüm hazırlama](docs/RELEASE.md)
+
+## Lisans
+
+Skynet [MIT lisansı](LICENSE) ile yayımlanır. Paketle birlikte gelen Silero VAD modelinin [kendi MIT lisansı](crates/skynet-audio/models/LICENSE-silero-vad) korunur.
