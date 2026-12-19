@@ -100,6 +100,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [m] T5.7 MCP client
 
 ## Task notes
+- T0.1 / T5.2 (2026-12-19) — GitHub rejected the initial push because the Git session lacks workflow scope. CI, Pages and MSIX definitions are preserved as inactive templates in `docs/workflows/`. Local checks passed before publication.
 - T5.2 / T5.6 (2026-12-19) — Adopted MIT across all 18 workspace packages. Both Windows distributions include the project and Silero VAD notices. Prepared the Turkish GitHub guide and a portable CLI alpha with a separate SHA-256 checksum.
 - T1.4 (2026-12-19) — A two-window Windows test reproduced automatic foreground activation during background SetValue. The UIA worker now disables automatic focus before requesting elements. Search set and invoke passed with the same other window in front. The test checks the fixture result, protected-field refusals, redaction and private-mode exclusion.
 - T2.8 / T4.7 (2026-12-19) — Doctor flags a selected local Whisper or ONNX model, describes missing integration and points to supported alternatives. Installing weights alone is insufficient.

@@ -1,5 +1,6 @@
 name: Release
 
+
 # T5.2: builds the MSIX on a version tag (or by hand). With the repository secrets
 # MSIX_PFX_BASE64 (the code-signing certificate, base64) and MSIX_PFX_PASSWORD it is signed and
 # timestamped; without them it is signed with a throwaway test certificate whose .cer is

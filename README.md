@@ -4,7 +4,6 @@
 
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20%C2%B7%20x64-0078D4)](#kurulum)
 [![Sürüm](https://img.shields.io/badge/0.1.0-alpha.1-b45309)](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.1)
-[![CI](https://github.com/ixayldz/skynet/actions/workflows/ci.yml/badge.svg)](https://github.com/ixayldz/skynet/actions/workflows/ci.yml)
 [![Lisans](https://img.shields.io/badge/lisans-MIT-16803c)](LICENSE)
 
 [**Windows için indir**](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.1/Skynet-0.1.0-alpha.1-windows-x64.zip) · [Hızlı başlangıç](#hızlı-başlangıç) · [Gizlilik](#gizlilik-ve-güvenlik) · [Geliştirici belgeleri](#geliştiriciler-için) · [English](README.en.md)
@@ -159,7 +158,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-[Katkı kılavuzu](AGENTS.md) · [Mimari](docs/02-ARCHITECTURE.md) · [Testler](docs/11-TESTING-EVAL.md) · [Performans](docs/BENCHMARKS.md) · [Sürüm hazırlama](docs/RELEASE.md)
+[Katkı kılavuzu](AGENTS.md) · [Mimari](docs/02-ARCHITECTURE.md) · [Testler](docs/11-TESTING-EVAL.md) · [Performans](docs/BENCHMARKS.md) · [Sürüm hazırlama](docs/RELEASE.md) · [GitHub Actions şablonları](docs/workflows/)
 
 ## Lisans
 
