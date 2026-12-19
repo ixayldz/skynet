@@ -55,7 +55,19 @@ impl OpenAiCompatibleTts {
         })
     }
 
-    async fn stream(&self, input: &str, tx: &mpsc::Sender<Vec<i16>>) -> Result<(), TtsError> {
+    /// Synthesize a fixed phrase and discard the PCM without starting playback.
+    ///
+    /// # Errors
+    /// Returns an error if the request fails or the PCM response is invalid.
+    pub async fn probe(&self) -> Result<(), TtsError> {
+        self.stream("Hello.", None).await
+    }
+
+    async fn stream(
+        &self,
+        input: &str,
+        tx: Option<&mpsc::Sender<Vec<i16>>>,
+    ) -> Result<(), TtsError> {
         let mut request = self
             .client
             .post(self.endpoint.clone())
@@ -100,9 +112,11 @@ impl OpenAiCompatibleTts {
                 let samples = decode(block, &mut low);
                 if !samples.is_empty() {
                     received = true;
-                    tx.send(samples)
-                        .await
-                        .map_err(|_| failure("speech player stopped"))?;
+                    if let Some(tx) = tx {
+                        tx.send(samples)
+                            .await
+                            .map_err(|_| failure("speech player stopped"))?;
+                    }
                 }
             }
         }
@@ -165,7 +179,7 @@ impl Tts for OpenAiCompatibleTts {
                 let mut rest = sentence.as_str();
                 while !rest.is_empty() {
                     let end = rest.char_indices().nth(4096).map_or(rest.len(), |(i, _)| i);
-                    self.stream(&rest[..end], &tx).await?;
+                    self.stream(&rest[..end], Some(&tx)).await?;
                     rest = &rest[end..];
                 }
             }
@@ -234,7 +248,7 @@ mod tests {
             OpenAiCompatibleTts::new(&format!("{}/v1/", server.uri()), "tts", Some("test".into()))
                 .unwrap();
         let (tx, mut rx) = mpsc::channel(4);
-        tts.stream("Merhaba", &tx).await.unwrap();
+        tts.stream("Merhaba", Some(&tx)).await.unwrap();
         drop(tx);
         let mut samples = vec![];
         while let Some(block) = rx.recv().await {
@@ -244,5 +258,16 @@ mod tests {
         let cancel = CancellationToken::new();
         cancel.cancel();
         tts.speak("Merhaba", "tr", cancel).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn probe_discards_fixed_phrase_without_playback() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(body_json(serde_json::json!({"model":"tts","voice":"alloy","input":"Hello.","response_format":"pcm"})))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(vec![1u8; 65536], "audio/pcm"))
+            .expect(1).mount(&server).await;
+        let tts = OpenAiCompatibleTts::new(&server.uri(), "tts", None).unwrap();
+        tts.probe().await.unwrap();
     }
 }

@@ -4004,6 +4004,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "skynet-desktop"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "skynet-audio",
+ "skynet-brain",
+ "skynet-core",
+ "skynet-models",
+ "skynet-safety",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml",
+]
+
+[[package]]
 name = "skynet-eval"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,19 @@
+[package]
+name = "skynet-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+skynet-safety = { path = "../../crates/skynet-safety" }
+skynet-audio = { path = "../../crates/skynet-audio" }
+skynet-brain = { path = "../../crates/skynet-brain" }
+skynet-core = { path = "../../crates/skynet-core" }
+skynet-models = { path = "../../crates/skynet-models" }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+toml.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["time", "rt", "sync"] }
+tokio-util.workspace = true

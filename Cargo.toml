@@ -17,6 +17,7 @@ members = [
     "crates/skynet-safety",
     "crates/skynet-uia",
     "apps/skynet-cli",
+    "apps/skynet-desktop",
     "apps/fixture-app",
 ]
 

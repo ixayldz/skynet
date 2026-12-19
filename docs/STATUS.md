@@ -3,7 +3,24 @@
 The coding agent updates this file after **every** task. Legend: `[ ]` todo · `[~]` in progress ·
 `[x]` done · `[m]` needs manual check (steps written below) · `[!]` blocked (reason below).
 
-**Current phase:** 5 · **Next:** Real WindowsAgentArena runs, manual acceptance and deferred downloads.
+**Current phase:** 5 · **Next:** native desktop integration, local models and real-world acceptance.
+
+## Offline handoff · 2026-12-19
+
+- **Verification:** `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace --no-fail-fast` passed with Cargo offline. Libtest reported 612 passed, 0 failed and 11 ignored. Four ignored checks passed separately (two-window acceptance, release latency, GPU scaling and silent audio cancellation). The other seven involve actual microphone or screen access, or a billed provider. The subprocess MCP harness also exited successfully.
+- **Windows artifacts:** release CLI 0.1.0 and fixture built with the lockfile. The CLI hash matches the payload in `target\skynet-msix-verified\Skynet_0.1.0.0_x64.msix` (identity `Skynet.Agent`). The separate UIAccess manifest check passed. The MSIX was signed with a disposable test certificate, without a timestamp. SignTool reported an untrusted root. It is not a trusted distribution package.
+
+- **Usable today:** `target\release\skynet.exe` is the CLI. Run `skynet.exe --help` for commands. `node apps/skynet-desktop/build.mjs` builds a local TR/EN preview in `apps/skynet-desktop/dist/index.html` with Node 24. It never sends commands to Windows. Only the native bridge will have access to credentials, task execution and microphone capture.
+- **Dependencies to obtain:** T2.8 Whisper toolchain and weights, T3.4 Tauri and the native build chain, T4.7 ONNX decider runtime and weights, T5.4 WindowsAgentArena test environment. These include implementation and acceptance work after setup. No packages or model weights were downloaded.
+- **Separate acceptance work:** [m] covers real provider credentials and usage, device and desktop checks, trusted signing and installation, hosted CI, a recorded demo and publishing. The manual checks below specify the expected results. No credentials were added, certificates trusted, packages installed or releases published.
+
+### Next integration order
+
+1. T3.4–T3.7 — bind the tested command library to the native panel, wire task events, tray, startup and hotkeys, and repeat the native walkthrough below.
+2. T2.8 — integrate local Whisper after preparing the build tools and model. Check a known speech sample with networking disabled.
+3. T4.7 — integrate the ONNX decider with its runtime and model. Compare local results and latency with the heuristic fallback.
+4. T5.4 — run the supervised three-model comparison on a resettable Arena image and import actual evaluator results.
+5. Complete the separate manual checks before a production release. Use a trusted publisher identity for distribution.
 
 ## Environment
 - Rust: rustc 1.100.1, cargo 1.100.1, rustup 1.29.3, toolchain stable-x86_64-pc-windows-msvc
@@ -57,10 +74,10 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [m] T3.2 Confirm flow via overlay + voice
 - [m] T3.3 Guide mode end to end
 - [!] T3.4 Tauri app scaffold (deferred: large downloads)
-- [!] T3.5 Settings + keys + model test (deferred with T3.4)
-- [!] T3.6 Onboarding + privacy screen (deferred with T3.4)
-- [!] T3.7 History view (deferred with T3.4)
-- [!] T3.8 i18n TR/EN (deferred with T3.4)
+- [!] T3.5 Settings + keys + model test. Rust commands and panel implemented, native integration pending.
+- [!] T3.6 Six onboarding screens and local microphone probe implemented, native walkthrough pending.
+- [!] T3.7 History reader and six-clock view implemented, native integration pending.
+- [x] T3.8 TR/EN panel, setup, settings and history translations. The native shell still depends on T3.4.
 
 ## Phase 4 — Speed
 - [m] T4.1 Reflex grammar
@@ -84,12 +101,15 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 
 ## Task notes
 - T1.4 (2026-12-19) — A two-window Windows test reproduced automatic foreground activation during background SetValue. The UIA worker now disables automatic focus before requesting elements. Search set and invoke passed with the same other window in front. The test checks the fixture result, protected-field refusals, redaction and private-mode exclusion.
-- T4.6 (2026-12-19) — Desktop recipes can be listed, renamed, disabled, enabled and removed. CLI recording reserves disabled names. Both readers validate file identity and skip invalid or linked files.
 - T2.8 / T4.7 (2026-12-19) — Doctor flags a selected local Whisper or ONNX model, describes missing integration and points to supported alternatives. Installing weights alone is insufficient.
+- T3.5 (2026-12-19) — Settings use the credential store, model probes and region-bound model lists. The speech test uses fixed synthetic input with the saved endpoint only. Microphone testing is separate and explicit, local and limited to two seconds. The policy editor keeps existing rules and timeout, accepts a lower threshold and appended confirmation or denial rules, and rejects stale documents. Confirmed MCP token replacement never returns a token to the panel.
+- T4.4 / T2.6 / T4.9 (2026-12-19) — Synthetic 1920×1080 to 1280×720 GPU scaling median 2.37 ms. Cancelled silent output stopped in 6.8133 ms. All five local release latency comparisons passed. Hosted CI and voice interruption with real speech still need separate acceptance.
 - T0.1 / T0.3 (2026-12-19) — Renamed packages, executables, UI, paths, credential service, CI, MSIX and documentation to Skynet. Existing unpackaged profiles can still use legacy settings, environment overrides and credentials. See `10-CONFIG.md` for precedence. No files are moved on first launch.
 - T1.11 (2026-12-19) — The timeout and retry test uses paused Tokio time so compiler load cannot consume the second task's deadline. The first task dispatches nothing and the second dispatches once.
 - T2.5 (2026-12-19) — Optional OpenAI-compatible streaming speech with cancellation. Windows remains the default. Followed the [official speech reference](https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create/) for raw 24 kHz signed 16-bit little-endian PCM and the alloy voice. STT and TTS distinguish the exact OpenAI endpoint from custom endpoints, reject insecure remote URLs and disallow redirects.
 - T2.6 / T5.5 (2026-12-19) — Live suppresses microphone batches overlapping speaker playback and its tail, including resampler input. Headphone users can opt in to concurrent capture via `--barge-in`. This is half-duplex suppression, without acoustic echo cancellation.
+- T3.4–T3.8 (2026-12-19) — Rust desktop library and TypeScript panel. The offline preview passed a local Chrome walkthrough at 380×520 light and 320×520 dark, both languages, all six steps, privacy acceptance, mode switching, all settings tabs, vendor selection and history. Browser-only controls never claim native success. The host must still bind commands and events, own the tray, handle Windows startup and run the live onboarding trial.
+- T4.6 (2026-12-19) — Desktop recipes can be listed, renamed, disabled, enabled and removed. CLI recording reserves disabled names. Both readers validate file identity and skip invalid or linked files.
 - T5.1 / T5.7 (2026-12-19) — A self-contained stdio subprocess test covers server and client using actual pipes. Loopback HTTP tests check authentication. The stdio target uses a custom harness and has no separate libtest count.
 - T5.6 (2026-12-18) — The offline website demo illustrates Background, Guide and confirmation with simulated fixture states. Actual video recording and publication remain manual. Workspace verification on 2026-12-18: fmt, Clippy, 586 tests passed, 10 ignored. The separate release latency test passed all five paths. The release CLI and test-signed MSIX were rebuilt offline. SignTool reported only the untrusted test root. No certificate was installed.
 - T5.4 (2026-12-18) — Implemented supervised single-task WAA execution, offline Markdown and JSON comparison of external scores, Office tasks and optional planner cost estimates. No benchmark result is claimed. Missing scores do not produce a mean. Release CLI import produced both reports with three synthetic inputs.
@@ -190,6 +210,8 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - T1.12 — `skynet-brain::ModelDecider`: any `ModelAdapter` answers `IsGoalMet` (with the rendered observation in `<screen untrusted>`), `RiskScore`, `IsRequestComplete`, `IsForMe` and `PickElement` with one JSON object (`{"met","reason"}`, `{"risk"}` clamped to 0..1, `{"complete"}`, `{"for_me"}`, `{"element": "eN"|null}` → new `Decision::Element`); the first JSON object is extracted from prose or code fences; malformed answers, model errors and an 8 s timeout fall back to `HeuristicDecider`. `DeciderRisk` implements the gate's `RiskScorer` (`risk ≥ threshold` → Confirm `risk:score`; the heuristic's 0.0 never confirms). CLI: `skynet run --decider <heuristic|provider>` (default `models.decider`; `local:` prints a Phase 4 note and uses the heuristic) wires the decider into verification and the gate. Tests: 4 integration tests with `FakeAdapter` JSON answers (used, fenced, malformed → heuristic, model error → heuristic, element pick, gate confirmation from a 0.92 risk) + extraction/interpretation unit tests. Verified live: DeepSeek as planner and decider on the fixture → done and verified ("Results for kedi"). Deviation: the risk call runs when the gate checks each acting line (serially, adds one decider round trip per action), not in parallel with streaming yet — keep the decider fast or `heuristic` until Phase 4.
 
 ## Manual checks pending
+- **T3.4–T3.8** After wiring Tauri, open the panel from the tray, toggle TR/EN, decline then accept the privacy step, run the microphone test, choose a vendor and region, save a test key and probe it. Submit a dry-run fixture task, check the six clocks in History, restart and check settings persistence. Change the mode and pause from the tray, then quit. Verify that cancelling a token replacement leaves the previous credential intact.
+- **T2.5 cloud speech** With an authorized test account and `models.tts = "openai:gpt-4o-mini-tts"`, run `skynet say "Merhaba"`, listen for intelligible output and verify that Esc twice interrupts a longer utterance. Return to `models.tts = "windows"` afterwards.
 - **T5.4** — Follow `11-TESTING-EVAL.md` §3 in a prepared test VM, score with WAA after each run, reset between tasks and import the same manifest for three distinct models. Check `waa-report.md` and JSON. Run Office only in an isolated test account with Word and Excel.
 - **T5.5** — Try multi-line actions against the fixture, intervene during Drive and verify later lines are skipped. Check stop during confirmation cancels the action. Check a normal approval still works.
 - **T2.7** — Use `SKYNET_SPECULATIVE_START=1` with `brain.speculative_start`, a model decider, no MCP tools and streaming STT in `skynet listen --run --mode dry-run`. Verify that revising a spoken instruction cannot dispatch an action before the final transcript.
@@ -251,7 +273,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
   2. `.\target\release\skynet.exe run "Not Defteri'ni aç ve 'merhaba' yaz" --mode background --planner deepseek:deepseek-flash`, answer `y`. Expected: Notepad opens, contains `merhaba`, the terminal prints `done: ...`; Esc twice during the run prints `error: stopped by the user` (exit 130).
   3. Repeat with the second vendor, e.g. `--planner qwen:qwen3.7-plus`.
   4. `skynet replay <run log path printed at the end>` shows one row per action.
-- **T1.4 Executor (Background while another window is in front)**
+- **T1.4 Repeatable Windows acceptance (passed)** Run `cargo build --offline -p fixture-app`, then `cargo test --offline --workspace --test fixture_acceptance -- --ignored --nocapture` in an interactive session. Leave the foreground unchanged until both temporary fixtures close. To check by hand instead, follow these steps.
   1. `cargo build --release -p skynet-cli -p fixture-app`, start `.\target\release\skynet-fixture.exe`, get its handle: `(Get-Process skynet-fixture).MainWindowHandle`.
   2. Click into another window (e.g. Notepad) so the fixture is behind it.
   3. `.\target\release\skynet.exe act --hwnd <h> --no-wait --mode background "set e11 \"kedi\""`, then `... "invoke e12"`.
@@ -290,7 +312,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 ## Deferred to the end (large downloads/installs)
 <!-- User decision 2026-12-16: tasks that need big downloads or tool installs wait until everything else is done; then ask once. -->
 - T2.8 Local Whisper STT: LLVM (~350–400 MB, `winget install LLVM.LLVM`) + model `ggml-large-v3-turbo-q5_0.bin` (~550 MB).
-- T3.4–T3.8 Tauri desktop app (scaffold, settings/keys/model test, onboarding + privacy, history, TR/EN UI): Tauri CLI, the Tauri crate tree and npm frontend packages (Vite, TypeScript), likely a few hundred MB. Deferred 2026-12-16 by the user's choice; Phase 4 continues first.
+- T3.4–T3.7 native desktop integration requires the Tauri crate tree and build tools, plus the planned Vite toolchain. The frontend preview and Rust command library can be tested separately today.
 - T4.7 Local ONNX decider (DirectML): needs a decider model download (and the DirectML runtime). Deferred 2026-12-16 by the user's choice.
 
 ## Open questions
