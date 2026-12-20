@@ -7,6 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+skynet-ir = { path = "../../crates/skynet-ir" }
 skynet-safety = { path = "../../crates/skynet-safety" }
 skynet-audio = { path = "../../crates/skynet-audio" }
 skynet-brain = { path = "../../crates/skynet-brain" }

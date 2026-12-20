@@ -5,7 +5,7 @@ mod policy;
 pub use policy::PolicyDocument;
 mod microphone;
 mod recipes;
-pub use recipes::RecipeEntry;
+pub use recipes::{RecipeDraft, RecipeEntry};
 mod models;
 pub use history::{Row, Run};
 use serde::{Deserialize, Serialize};

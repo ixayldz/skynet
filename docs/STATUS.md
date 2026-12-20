@@ -7,6 +7,8 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 
 - [m] T6.4 Live duplex uses a rolling playback reference and an adaptive echo filter. Hardware checks remain open.
 
+- [x] T6.8 Native editor supports ordering navigation steps and optional postconditions. New routines start disabled and edits reset replay counters.
+
 ## Offline handoff · 2026-12-19
 
 - **Verification:** `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace --no-fail-fast` passed with Cargo offline. Libtest reported 612 passed, 0 failed and 11 ignored. Four ignored checks passed separately (two-window acceptance, release latency, GPU scaling and silent audio cancellation). The other seven involve actual microphone or screen access, or a billed provider. The subprocess MCP harness also exited successfully.

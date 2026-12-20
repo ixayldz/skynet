@@ -2,6 +2,35 @@ use super::*;
 use skynet_core::secrets::MemoryStore;
 
 #[test]
+fn navigation_drafts_validate_and_detect_stale_edits() {
+    let (_temp, mut desktop) = fixture();
+    let mut draft = RecipeDraft::default();
+    draft.recipe.id = "demo".into();
+    draft.recipe.app = "notepad.exe".into();
+    draft.recipe.utterance_examples[0] = "focus editor".into();
+    draft.recipe.success_count = 8;
+    assert!(!draft.valid());
+    draft.recipe.steps[0].target.as_mut().unwrap().name = "Editor".into();
+    desktop.save_recipe(&draft).unwrap();
+    assert!(desktop.save_recipe(&draft).is_err());
+    let mut edit = desktop.edit_recipe("demo", false).unwrap();
+    assert_eq!(edit.recipe.success_count, 0);
+    edit.recipe.steps[0].action_template = "keys Win+R".into();
+    assert!(desktop.save_recipe(&edit).is_err());
+    edit.recipe.steps[0].action_template = "select e1".into();
+    assert!(!edit.valid());
+    edit.recipe.steps[0].action_template = "select {target}".into();
+    edit.recipe.steps[0].expect = RecipeDraft::step().target;
+    assert!(!edit.valid());
+    edit.recipe.steps[0].expect = None;
+    edit.recipe.utterance_examples[0] = "password=redacted".into();
+    assert!(!edit.valid());
+    edit.recipe.utterance_examples[0] = "select editor".into();
+    desktop.save_recipe(&edit).unwrap();
+    assert!(desktop.save_recipe(&edit).is_err());
+}
+
+#[test]
 fn audio_probe_requires_saved_selection_and_approved_endpoint() {
     let (_temp, d) = fixture();
     let runtime = tokio::runtime::Builder::new_current_thread()
