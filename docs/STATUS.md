@@ -21,6 +21,8 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 
 - [x] T6.3 Passed the six isolated Windows checks above. Broader app workflow coverage remains open.
 
+- [m] T6.2 MSIX contains a Start entry and CLI alias. Public distribution still needs a trusted signing identity and a clean installation test.
+
 ## Offline handoff · 2026-12-19
 
 - **Verification:** `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace --no-fail-fast` passed with Cargo offline. Libtest reported 612 passed, 0 failed and 11 ignored. Four ignored checks passed separately (two-window acceptance, release latency, GPU scaling and silent audio cancellation). The other seven involve actual microphone or screen access, or a billed provider. The subprocess MCP harness also exited successfully.

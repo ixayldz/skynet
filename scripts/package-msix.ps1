@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Builds skynet.exe in release mode and packs it into a signed MSIX (ROADMAP T5.2, docs/RELEASE.md).
+  Packages the release desktop and CLI.
 
 .DESCRIPTION
   Signing, in order of preference:
@@ -86,9 +86,9 @@ function New-TestCertificate([string]$Subject, [string]$Dir) {
     $now = [DateTimeOffset]::UtcNow
     $cert = $request.CreateSelfSigned($now.AddMinutes(-5), $now.AddDays(30))
     $password = [Guid]::NewGuid().ToString("N")
-    $pfx = Join-Path $Dir "skynet-test-cert.pfx"
-    [IO.File]::WriteAllBytes($pfx, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, $password))
+    $pfx = Join-Path $Dir ("skynet-test-" + [Guid]::NewGuid().ToString("N") + ".pfx")
     [IO.File]::WriteAllBytes((Join-Path $Dir "skynet-test-cert.cer"), $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+    [IO.File]::WriteAllBytes($pfx, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, $password))
     return @{ Path = $pfx; Password = $password; Thumbprint = $cert.Thumbprint }
 }
 
@@ -98,11 +98,13 @@ $makeappx = Find-SdkTool "makeappx.exe"
 $signtool = Find-SdkTool "signtool.exe"
 
 if (-not $NoBuild) {
-    Write-Host "building skynet.exe (release)…"
-    & cargo build --release -p skynet-cli
+    Write-Host "building desktop and CLI (release)"
+    & cargo build --release --locked -p skynet-cli -p skynet-desktop
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 }
 $exe = Join-Path $Root "target\release\skynet.exe"
+$desktop = Join-Path $Root "target\release\skynet-desktop.exe"
+if (-not (Test-Path $desktop)) { throw "missing $desktop; run without -NoBuild" }
 if (-not (Test-Path $exe)) { throw "missing $exe; run without -NoBuild" }
 
 $OutDir = Join-Path $Root $OutDir
@@ -110,6 +112,7 @@ $stage = Join-Path $OutDir "stage"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "assets") | Out-Null
 Copy-Item $exe $stage
+Copy-Item $desktop $stage
 Copy-Item (Join-Path $Root "README.md") $stage
 Copy-Item (Join-Path $Root "LICENSE") $stage
 Copy-Item (Join-Path $Root "crates\skynet-audio\models\LICENSE-silero-vad") $stage
@@ -141,9 +144,12 @@ if ($sign) {
     $signArgs = @("sign", "/fd", "SHA256", "/f", $sign.Path, "/p", $sign.Password)
     if ($sign.Timestamp) { $signArgs += @("/tr", $TimestampUrl, "/td", "SHA256") }
     $signArgs += $package
-    & $signtool @signArgs 2>&1 | ForEach-Object { $_.ToString().Replace($sign.Password, "***") } | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "signtool failed (does the certificate subject equal -Publisher `"$Publisher`"?)" }
-    if ($TestCert) { Remove-Item -Force $sign.Path } # keep only the public .cer
+    try {
+        & $signtool @signArgs 2>&1 | ForEach-Object { $_.ToString().Replace($sign.Password, "***") } | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "signtool failed (does the certificate subject equal -Publisher `"$Publisher`"?)" }
+    } finally {
+        if ($TestCert) { Remove-Item -Force -LiteralPath $sign.Path }
+    }
     $sig = Get-AuthenticodeSignature $package
     Write-Host "signed by $($sig.SignerCertificate.Subject) ($($sig.Status))"
 } else {

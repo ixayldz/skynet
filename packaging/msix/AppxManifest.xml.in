@@ -28,10 +28,16 @@
   </Resources>
 
   <Applications>
-    <!-- A console app reached through the `skynet` execution alias; no Start menu tile yet (the desktop app is T3.4). -->
+    <Application Id="SkynetDesktop" Executable="skynet-desktop.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Skynet" Description="Voice and screen agent for Windows"
+                          BackgroundColor="transparent"
+                          Square150x150Logo="assets\Square150x150Logo.png"
+                          Square44x44Logo="assets\Square44x44Logo.png" />
+    </Application>
+    <!-- Keep the CLI application identity and alias across upgrades. -->
     <Application Id="Skynet" Executable="skynet.exe" EntryPoint="Windows.FullTrustApplication"
                  desktop4:Subsystem="console" desktop4:SupportsMultipleInstances="true">
-      <uap:VisualElements DisplayName="Skynet" Description="Voice and screen agent for Windows"
+      <uap:VisualElements DisplayName="Skynet CLI" Description="Skynet command line"
                           BackgroundColor="transparent" AppListEntry="none"
                           Square150x150Logo="assets\Square150x150Logo.png"
                           Square44x44Logo="assets\Square44x44Logo.png" />

@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [ValidatePattern('\A[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?\z')]
-    [string]$Version = '0.1.0-alpha.1'
+    [string]$Version = '0.1.0-alpha.2'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,6 +10,7 @@ $output = Join-Path $root 'target\portable'
 $archive = Join-Path $output "Skynet-$Version-windows-x64.zip"
 $files = @(
     'target\release\skynet.exe'
+    'target\release\skynet-desktop.exe'
     'target\release\skynet-fixture.exe'
     'LICENSE'
     'crates\skynet-audio\models\LICENSE-silero-vad'
@@ -36,7 +37,12 @@ $quickStart = Join-Path $output 'BASLANGIC.txt'
 Skynet | Windows 10/11 x64 | Taşınabilir ön sürüm
 
 1. ZIP dosyasının tamamını bir klasöre çıkarın.
-2. Bu klasörde PowerShell açın ve şu komutları çalıştırın.
+2. skynet-desktop.exe dosyasını açın. Ayarlar bölümünden modeli ve dili seçin.
+   Görev sekmesinde önce deneme modunu kullanın. Onayladıktan sonra
+   üç saniye içinde hedef pencereye geçin.
+   Pencereyi kapatınca Skynet tepside kalır. Tamamen kapatmak için
+   tepsi simgesine sağ tıklayıp Çıkış seçeneğini kullanın.
+   Komut satırını tercih ediyorsanız bu klasörde PowerShell açın.
 
    .\skynet.exe --help
    .\skynet.exe models
