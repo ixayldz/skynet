@@ -83,6 +83,7 @@ pub struct VoiceClocks {
 
 /// Writes [`RunEvent`]s as JSONL. Errors are collected and returned by [`RunWriter::finish`].
 pub struct RunWriter {
+    updates: Option<std::sync::mpsc::Sender<String>>,
     inner: Mutex<Inner>,
 }
 
@@ -108,6 +109,7 @@ impl RunWriter {
     pub fn new(path: &Path, session: impl Into<String>) -> std::io::Result<Self> {
         let file = BufWriter::new(File::create(path)?);
         Ok(Self {
+            updates: None,
             inner: Mutex::new(Inner {
                 file,
                 session: session.into(),
@@ -122,6 +124,11 @@ impl RunWriter {
                 error: None,
             }),
         })
+    }
+
+    pub fn with_progress(mut self, updates: Option<std::sync::mpsc::Sender<String>>) -> Self {
+        self.updates = updates;
+        self
     }
 
     /// Adds the voice clocks of a spoken task to every record.
@@ -216,6 +223,13 @@ impl RunRecorder for RunWriter {
                 let expects_settle = expects_settle(inner.mode, &outcome);
                 if let Some(record) = inner.find_mut(turn, line) {
                     record.outcome = Some(outcome_text(&outcome).to_owned());
+                    if let Some(updates) = &self.updates {
+                        let _ = updates.send(format!(
+                            "{turn}.{line}  {} · {}",
+                            record.action,
+                            outcome_text(&outcome)
+                        ));
+                    }
                 }
                 if !expects_settle {
                     inner.flush_record(turn, line);

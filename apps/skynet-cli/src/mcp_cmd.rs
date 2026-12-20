@@ -88,6 +88,7 @@ pub fn mcp(args: &McpArgs<'_>) -> anyhow::Result<()> {
     let confirm = ConfirmHub::new();
     let (tools, mcp_allow) = runtime.block_on(crate::mcp_tools::start(&config.mcp));
     let context = TaskContext {
+        updates: None,
         speaker: TaskContext::speaker(&config, &runtime, &stop_all),
         screen: TaskContext::screen_overlay(args.no_overlay, &confirm),
         paths,

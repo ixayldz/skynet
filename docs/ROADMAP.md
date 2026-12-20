@@ -241,3 +241,18 @@ live `/models` below) → region (if any) → key field → "Test"; writes `skyn
 ### T5.5 Live mode (realtime voice+screen) with OpenAI Realtime / Gemini Live — P2.
 ### T5.6 Website + docs + demo video.
 ### T5.7 MCP client (use MCP tools instead of GUI when available) — P2.
+
+## Phase 6 — Windows desktop product
+
+| Task | Read | Acceptance |
+|---|---|---|
+| T6.1 Desktop and tray | 09-UI, 06-SAFETY | Launch, review, cancel, hide and restore with the shared guarded runner |
+| T6.2 Installation | RELEASE | Signed MSIX launches the panel and exposes the CLI |
+| T6.3 Real applications | 11-TESTING-EVAL, 05-WINDOWS-PLATFORM | Check owned Windows fixtures and application-specific results |
+| T6.4 Duplex | 08-AUDIO | Filter playback echo while preserving near-end speech and interruption |
+| T6.5 Economy routing | 04-MODEL-ADAPTERS, 07-BRAIN | Choose compatible alternatives and respect explicit planner selection |
+| T6.6 App commands | 05-WINDOWS-PLATFORM, 06-SAFETY | Scope shortcuts by app and foreground window through the safety gate |
+| T6.7 Updates | RELEASE | Verify trusted identity and publish an HTTPS App Installer feed |
+| T6.8 Routine editor | 09-UI, 07-BRAIN | Save ordered steps and invalidate trust after edits |
+| T6.9 Scheduling | 09-UI, 06-SAFETY | Persist one-off and repeating tasks and request review before execution |
+| T6.10 Preferences | 09-UI, 10-CONFIG | Persist language and safe mode choices across restarts |

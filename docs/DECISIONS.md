@@ -95,3 +95,11 @@ the implicit choice ambiguous at runtime. Decision: build the `rustls::ClientCon
 `rustls::crypto::aws_lc_rs::default_provider()` (already compiled for `reqwest`) and the Windows root store from
 `rustls-native-certs` (already a transitive dependency), and pass it as `Connector::Rustls`. Consequences: two direct
 dependencies that were already in `Cargo.lock`; no new code is compiled.
+
+## ADR-15 — Native Rust desktop host for offline builds (T6.1)
+
+Accepted. The Tauri host still requires downloads. Reuse the fixture's locked `eframe` version and the
+`skynet-desktop` settings, history and recipe library. The two Windows entry points share one Rust library,
+planner, kill switch and safety gate. No webview, external runner or subprocess sits on the task path.
+The CLI package now needs Rust 1.95, like the fixture. The TypeScript preview remains a separate design reference.
+Use Windows App Installer for update checks so the application needs no independent updater or signing keys.

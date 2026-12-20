@@ -159,6 +159,7 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
         (None, Vec::new())
     };
     let context = TaskContext {
+        updates: None,
         paths,
         config,
         adapter,
@@ -255,10 +256,12 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                     eprintln!("transcribing {seconds:.1} s…");
                 }
                 VoiceEvent::Partial(text) => {
-                    if speculate && running.is_none() && !context.confirm.is_waiting() {
-                        if let Some(prefetch) = &prefetch {
-                            partials.push(&text, prefetch, &context, &stop);
-                        }
+                    if speculate
+                        && running.is_none()
+                        && !context.confirm.is_waiting()
+                        && let Some(prefetch) = &prefetch
+                    {
+                        partials.push(&text, prefetch, &context, &stop);
                     }
                     eprintln!("… {text}");
                 }
@@ -305,10 +308,11 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                     let ctx = &context;
                     let token = stop.child_token();
                     let mut voice = prefetch.as_ref().map(|p| p.take());
-                    if let Some(start) = &mut voice {
-                        if reflex.is_none() && start.prefetched.is_some() {
-                            start.speculative = candidate.finish(&text, &context.adapter);
-                        }
+                    if let Some(start) = &mut voice
+                        && reflex.is_none()
+                        && start.prefetched.is_some()
+                    {
+                        start.speculative = candidate.finish(&text, &context.adapter);
                     }
                     let pointer = voice
                         .as_ref()

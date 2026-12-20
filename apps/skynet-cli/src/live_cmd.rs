@@ -116,6 +116,7 @@ pub fn live(args: &LiveArgs<'_>) -> anyhow::Result<()> {
     let confirm = ConfirmHub::new();
     let (tools, mcp_allow) = runtime.block_on(crate::mcp_tools::start(&config.mcp));
     let context = TaskContext {
+        updates: None,
         screen: TaskContext::screen_overlay(args.no_overlay, &confirm),
         adapter: Arc::new(skynet_models::FakeAdapter::from_script(
             "live:none",

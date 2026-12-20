@@ -76,12 +76,11 @@ pub(crate) fn resolve_key(
     vendor: &str,
     store: &dyn SecretStore,
 ) -> anyhow::Result<Option<String>> {
-    if let Some(var) = key_env_for(catalog, vendor) {
-        if let Some(value) = std::env::var_os(&var).and_then(|v| v.into_string().ok()) {
-            if !value.is_empty() {
-                return Ok(Some(value));
-            }
-        }
+    if let Some(var) = key_env_for(catalog, vendor)
+        && let Some(value) = std::env::var_os(&var).and_then(|v| v.into_string().ok())
+        && !value.is_empty()
+    {
+        return Ok(Some(value));
     }
     Ok(store
         .get(vendor)
@@ -321,6 +320,7 @@ async fn match_recipe(
 
 /// Everything a task needs that outlives one task (`skynet run`, `skynet listen`).
 pub(crate) struct TaskContext {
+    pub updates: Option<std::sync::mpsc::Sender<String>>,
     pub paths: Paths,
     pub config: Config,
     pub adapter: Arc<dyn ModelAdapter>,
@@ -491,7 +491,9 @@ impl TaskContext {
                 .with_privacy(&self.config.perception),
         );
         let recorder = Arc::new(
-            RunWriter::new(&self.paths.run_file(&session), session.clone())?.with_voice(clocks),
+            RunWriter::new(&self.paths.run_file(&session), session.clone())?
+                .with_voice(clocks)
+                .with_progress(self.updates.clone()),
         );
         let confirm_timeout = Duration::from_secs(self.config.safety.confirm_timeout_s);
         let planner_config = PlannerConfig {
@@ -606,12 +608,9 @@ impl TaskContext {
         if let Err(err) = recorder.finish() {
             eprintln!("warning: could not write the run log: {err}");
         }
-        if is_reflex {
-            if let Some(ms) = first_dispatch_ms(&self.paths.run_file(&session), started_ms) {
-                eprintln!(
-                    "reflex: first OS action {ms} ms after the command (NFR-1 target < 15 ms)"
-                );
-            }
+        if is_reflex && let Some(ms) = first_dispatch_ms(&self.paths.run_file(&session), started_ms)
+        {
+            eprintln!("reflex: first OS action {ms} ms after the command (NFR-1 target < 15 ms)");
         }
         eprintln!("run log: {}", self.paths.run_file(&session).display());
         Ok(outcome)
@@ -664,6 +663,26 @@ pub(crate) fn check_drive_allowed(config: &Config, mode: Mode) -> anyhow::Result
 }
 
 pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
+    run_controlled(args, CancellationToken::new(), None)
+}
+
+pub(crate) fn run_panel(
+    args: &RunArgs<'_>,
+    cancel: CancellationToken,
+    updates: std::sync::mpsc::Sender<String>,
+) -> anyhow::Result<()> {
+    run_controlled(args, cancel, Some(updates))
+}
+
+fn run_controlled(
+    args: &RunArgs<'_>,
+    cancel: CancellationToken,
+    updates: Option<std::sync::mpsc::Sender<String>>,
+) -> anyhow::Result<()> {
+    let panel = updates.is_some();
+    if cancel.is_cancelled() {
+        return Err(TaskStopped.into());
+    }
     // Tier 0: short commands run without a model call (docs/07-BRAIN.md §2).
     ReflexGrammar::warm();
     let reflex = if args.no_reflex {
@@ -678,6 +697,20 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
     if reflex.is_some() {
         eprintln!("reflex command: no model call");
     }
+    let prefs = crate::panel::preferences::Preferences::load();
+    let economy = if prefs.economy && args.planner.is_none() && reflex.is_none() {
+        let paths = Paths::discover()?;
+        let config = Config::load(&paths).map_err(|e| UsageError(e.to_string()))?;
+        let model = prefs.economy_model.trim();
+        crate::routing::select(
+            &catalog(&paths)?,
+            &config,
+            args.task,
+            (!model.is_empty()).then_some(model),
+        )
+    } else {
+        None
+    };
     let Prepared {
         paths,
         config,
@@ -685,16 +718,24 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
         adapter,
         decider,
         model_notes,
-    } = prepare_with(args.planner, args.decider, reflex.is_some())?;
+    } = prepare_with(
+        args.planner.or(economy.as_deref()),
+        args.decider,
+        reflex.is_some(),
+    )?;
 
     let live = matches!(args.mode, Mode::Background | Mode::Drive);
     check_drive_allowed(&config, args.mode)?;
-    let terminal = Terminal::start()?;
+    let terminal = if panel {
+        Terminal::detached()
+    } else {
+        Terminal::start()?
+    };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()?;
-    if live && !args.yes {
+    if live && !panel && !args.yes {
         let question = format!(
             "Run `{}` in {} mode with {provider}? It will act on this computer. [y/N]",
             args.task, args.mode
@@ -703,13 +744,21 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
             anyhow::bail!("cancelled before starting");
         }
     }
-    let cancel = CancellationToken::new();
-    let (guard, killed): (Option<Guard>, KillCheck) = if live {
+    let (guard, killed): (Option<Guard>, KillCheck) = if live || panel {
         let (guard, killed) = start_guard(&config, &runtime, &cancel)?;
         (Some(guard), killed)
     } else {
         (None, Arc::new(|| false))
     };
+    let stopped = cancel.clone();
+    let killed: KillCheck = Arc::new(move || stopped.is_cancelled() || killed());
+    if let Some(tx) = &updates {
+        let _ = tx.send(if reflex.is_some() {
+            "⚡".to_owned()
+        } else {
+            format!("{} · {}", provider.vendor, provider.model)
+        });
+    }
     let speaker = TaskContext::speaker(&config, &runtime, &cancel);
     let confirm = ConfirmHub::new();
     let (tools, mcp_allow) = if reflex.is_some() {
@@ -717,7 +766,13 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
     } else {
         runtime.block_on(crate::mcp_tools::start(&config.mcp))
     };
+    let screen = TaskContext::screen_overlay(args.no_overlay, &confirm);
+    anyhow::ensure!(
+        !panel || !live || screen.is_some(),
+        "confirmation overlay unavailable"
+    );
     let context = TaskContext {
+        updates: updates.clone(),
         paths,
         config,
         adapter,
@@ -725,12 +780,12 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
         terminal,
         uia: Uia::spawn()?,
         killed,
-        screen: TaskContext::screen_overlay(args.no_overlay, &confirm),
+        screen,
         speaker,
         confirm,
         voice_answers: false,
         use_recipes: !args.no_recipe,
-        terminal_answers: true,
+        terminal_answers: !panel,
         tools,
         mcp_allow,
         user_input: guard
@@ -738,22 +793,48 @@ pub fn run(args: &RunArgs<'_>) -> anyhow::Result<()> {
             .map(|guard| user_input_counter(guard, &runtime)),
         model_notes,
     };
-    if !args.no_wait {
+    if panel && !args.no_wait {
+        // This is an explicit user target-selection period, not a UI settle wait.
+        runtime.block_on(async {
+            tokio::select! {
+                () = cancel.cancelled()=>Err(anyhow::Error::new(TaskStopped)),
+                () = tokio::time::sleep(Duration::from_secs(3))=>Ok(()),
+            }
+        })?;
+    } else if !args.no_wait {
         eprintln!("click the window Skynet should work in (or leave the desktop as is)");
         countdown(3);
     }
     if live {
         eprintln!("mode {}: press Esc twice to stop", args.mode);
     }
+    if (context.killed)() {
+        return Err(TaskStopped.into());
+    }
+    let hwnd = if panel && args.hwnd.is_none() {
+        Some(crate::panel::selected_window()?)
+    } else {
+        args.hwnd
+    };
     let outcome = runtime.block_on(context.run_task(
         args.task,
         args.mode,
-        args.hwnd,
+        hwnd,
         cancel,
         None,
         reflex.map(|reflex| (reflex, crate::desktop::cursor_pos())),
     ))?;
     drop(guard);
+    if let Some(tx) = &updates {
+        let note = match &outcome {
+            TaskOutcome::Done { summary, .. } => summary,
+            TaskOutcome::NeedsUser { question } => question,
+            _ => "",
+        };
+        if !note.is_empty() {
+            let _ = tx.send(skynet_core::redact::redact(note));
+        }
+    }
     report_outcome(outcome)
 }
 

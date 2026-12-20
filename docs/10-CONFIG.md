@@ -102,6 +102,18 @@ level = "info"
 Every key can be overridden by env var `SKYNET_<SECTION>_<KEY>` (e.g. `SKYNET_MODELS_PLANNER`).
 Use `figment` (TOML + env) or `config` crate; validate on load and print **all** errors in plain language.
 
+### Panel files
+
+In the configuration directory, `panel.toml` stores `tr`, `remember_mode`, `guide`, `economy` and
+`economy_model`. Only Guide and Dry run can be remembered. The optional economy model is a bare catalog
+ID. When enabled for desktop tasks and `skynet run`, short single-step commands can use that compatible
+model or a catalog model tagged `cheap`. Explicit planner selection, reflexes, local servers, model
+overrides and custom deployments bypass selection. The provider and endpoint stay fixed. Catalog
+tags are hints and do not guarantee a particular bill.
+
+`schedule.json` stores task text in plain text, Unix time, repetition interval and enabled state.
+Never put passwords, personal data or API keys in a schedule. Missed tasks wait for review.
+
 ## 3. Secrets
 Windows speech stays local by default. Choosing a cloud TTS provider sends spoken text from
 `say`, `run` and `listen` to that provider and may incur charges. Speech is AI-generated.
@@ -124,6 +136,13 @@ the approved window are available for desktop control. Drive also requires that 
 Raw input, launching apps, and pixel fallbacks are unavailable while private mode is active.
 
 ## 4. CLI (`apps/skynet-cli`, binary `skynet`, `clap` derive)
+
+- `skynet desktop` opens the same native panel as `skynet-desktop.exe`.
+- `skynet office <operation> [--drive]` gives three seconds to focus a supported window. Choose
+  `excel-goto`, `excel-next-sheet`, `word-find`, `word-select-all`, `browser-find`, `browser-address`
+  or `browser-next-tab`. Browser commands support Chrome, Edge and Firefox. The default is a dry run.
+  Live shortcuts require Drive permission and the standard guard and policy checks. A changed foreground
+  window or process cancels the command.
 | Command | Purpose | Phase |
 |---|---|---|
 | `skynet doctor [--model <p>]` | OS build, DPI, hooks, UIA, capture, mic, keys present (names only), optional model probe (one fixed text request, no screen data, 15 s limit, may incur provider charges) | 0/1 |
