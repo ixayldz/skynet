@@ -23,13 +23,18 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
+
+      - name: Build before loading signing credentials
+        run: cargo build --release --locked -p skynet-cli
 
       - name: Package and sign
         shell: pwsh
@@ -39,14 +44,19 @@ jobs:
           PUBLISHER: ${{ vars.MSIX_PUBLISHER || 'CN=Skynet Dev' }}
         run: |
           if ($env:PFX_BASE64) {
-            $pfx = Join-Path $env:RUNNER_TEMP "sign.pfx"
-            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
-            $env:SKYNET_SIGN_PFX = $pfx
-            ./scripts/package-msix.ps1 -Publisher $env:PUBLISHER
-            Remove-Item -Force $pfx
+            $pfx = Join-Path $env:RUNNER_TEMP ("sign-" + [Guid]::NewGuid().ToString("N") + ".pfx")
+            try {
+              [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+              $env:PFX_BASE64 = $null
+              ./scripts/package-msix.ps1 -NoBuild -Publisher $env:PUBLISHER -PfxPath $pfx
+            } finally {
+              if (Test-Path -LiteralPath $pfx -PathType Leaf) {
+                Remove-Item -Force -LiteralPath $pfx
+              }
+            }
           } else {
             Write-Warning "no signing secrets: using a test certificate"
-            ./scripts/package-msix.ps1 -Publisher $env:PUBLISHER -TestCert
+            ./scripts/package-msix.ps1 -NoBuild -Publisher $env:PUBLISHER -TestCert
           }
 
       - uses: actions/upload-artifact@v4

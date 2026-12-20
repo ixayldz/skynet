@@ -544,10 +544,10 @@ mod tests {
         let mut q = Queue::load(file.clone())?;
         q.commit(vec![reminder("safe", 90, 0)], None)?;
         let original = fs::read(&file)?;
-        assert!(
-            q.commit(vec![reminder("sk-1234567890abcdef", 20, 0)], None)
-                .is_err()
-        );
+        for prefix in ["sk-", "Authorization: Bearer ", "x-api-key: "] {
+            let text = format!("{prefix}{}", "X".repeat(16));
+            assert!(q.commit(vec![reminder(&text, 20, 0)], None).is_err());
+        }
         assert_eq!(fs::read(file)?, original);
         assert_eq!(q.due(100).as_deref(), Some("safe"));
         Ok(())

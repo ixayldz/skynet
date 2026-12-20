@@ -113,6 +113,11 @@ no host).
 - API keys: Windows Credential Manager via the `keyring` crate (service `Skynet`, user = provider name).
   Env vars override. Never written to config, logs, crash dumps, or UI.
 - `redact()` in `skynet-core` scrubs key-like strings from any error/log line.
+- `find_secrets()` also extracts unprefixed Bearer, Basic and API header values for persistence
+  checks and the safety gate. Scheduled tasks containing recognized credentials are rejected
+  before the schedule is replaced. Detection is pattern based. Never paste credentials into a task.
+- Generate mock credentials in redaction tests at runtime. Avoid literal authorization headers with
+  reusable values in source, fixtures, reports and screenshots.
 - Password fields: never read (UIA `IsPassword`), never included in observations, never captured in Private mode
   thumbnails of recipes.
 

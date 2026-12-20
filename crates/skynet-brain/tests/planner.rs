@@ -4,7 +4,7 @@
 //! cancel -> replan, loop guard, ask, max turns and kill mid-stream.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -27,6 +27,7 @@ use tokio_util::sync::CancellationToken;
 struct RecordingAdapter {
     inner: FakeAdapter,
     requests: Mutex<Vec<ChatRequest>>,
+    input_on_stream: Mutex<Option<Arc<AtomicU64>>>,
 }
 
 impl RecordingAdapter {
@@ -34,6 +35,7 @@ impl RecordingAdapter {
         Self {
             inner: FakeAdapter::from_script("fake:planner", script, Capabilities::default(), 7),
             requests: Mutex::new(Vec::new()),
+            input_on_stream: Mutex::new(None),
         }
     }
 
@@ -58,7 +60,12 @@ impl ModelAdapter for RecordingAdapter {
         cancel: CancellationToken,
     ) -> Result<EventStream, ModelError> {
         self.requests.lock().expect("requests").push(req.clone());
-        self.inner.stream(req, cancel).await
+        let stream = self.inner.stream(req, cancel).await?;
+        // Deliver the simulated user event after task start and before the first model line.
+        if let Some(counter) = self.input_on_stream.lock().expect("input trigger").take() {
+            counter.fetch_add(1, Ordering::Release);
+        }
+        Ok(stream)
     }
 }
 
@@ -1666,11 +1673,12 @@ async fn mcp_tools_are_not_called_when_refused_or_in_dry_run() {
 
 #[tokio::test]
 async fn drive_mode_pauses_when_the_user_takes_the_mouse() {
-    // A slow model: the user moves the mouse while lines are still arriving.
-    let script =
-        "!delay 15\nfocus e2\ntype \"hello world, this is a long line\"\nfocus e2\ndone \"typed\"";
+    let script = "focus e2\ntype \"hello\"\ndone \"typed\"";
     let Harness {
-        planner, actuator, ..
+        planner,
+        adapter,
+        actuator,
+        ..
     } = harness(
         script,
         8,
@@ -1678,14 +1686,15 @@ async fn drive_mode_pauses_when_the_user_takes_the_mouse() {
         ScriptedConfirmer::default(),
         ScriptedResponder::default(),
     );
-    let counter = Arc::new(std::sync::atomic::AtomicU64::new(5));
+    let counter = Arc::new(AtomicU64::new(5));
+    *adapter.input_on_stream.lock().expect("input trigger") = Some(Arc::clone(&counter));
     let mut planner = planner.with_user_input(Arc::clone(&counter));
-    let bump = Arc::clone(&counter);
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-        bump.fetch_add(1, Ordering::Release);
-    });
     let outcome = planner.run("write hello", Mode::Drive).await;
+    assert_eq!(counter.load(Ordering::Acquire), 6);
+    assert!(
+        actuator.executed().is_empty(),
+        "user took control before execution"
+    );
     assert_eq!(
         outcome,
         TaskOutcome::NeedsUser {
@@ -1701,17 +1710,20 @@ async fn drive_mode_pauses_when_the_user_takes_the_mouse() {
 #[tokio::test]
 async fn user_input_does_not_pause_background_mode() {
     let script = "focus e2\ntype \"hello\"\ndone \"typed hello\"";
-    let Harness { planner, .. } = harness(
+    let Harness {
+        planner, adapter, ..
+    } = harness(
         script,
         8,
         TaskLimits::default(),
         ScriptedConfirmer::default(),
         ScriptedResponder::default(),
     );
-    let counter = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    counter.fetch_add(10, Ordering::Release);
-    let mut planner = planner.with_user_input(counter);
+    let counter = Arc::new(AtomicU64::new(0));
+    *adapter.input_on_stream.lock().expect("input trigger") = Some(Arc::clone(&counter));
+    let mut planner = planner.with_user_input(Arc::clone(&counter));
     let outcome = planner.run("write hello", Mode::Background).await;
+    assert_eq!(counter.load(Ordering::Acquire), 1);
     assert!(matches!(outcome, TaskOutcome::Done { .. }), "{outcome:?}");
 }
 

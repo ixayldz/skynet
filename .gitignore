@@ -3,6 +3,26 @@
 *.pdb
 *.log
 
+# Local credentials, signing material and private Skynet profiles.
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pfx
+*.p12
+*.key
+*.pem
+*.p8
+*.jks
+*.kdbx
+credentials.json
+service-account*.json
+/skynet.toml
+/jarvis.toml
+/panel.toml
+/schedule.json
+/recipes/
+
 # Local models, run logs and audit logs are never committed.
 /models/
 /runs/

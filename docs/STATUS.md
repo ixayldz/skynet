@@ -5,6 +5,28 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 
 **Current phase:** 6 · **Next:** Windows acceptance, trusted release and device verification.
 
+## Security maintenance · 2026-12-20
+
+- [x] T6.11 Updated the minimum `time` version to 0.3.47 and locked 0.3.55 for
+  [GHSA-r6v5-fh4h-64xc](https://github.com/advisories/GHSA-r6v5-fh4h-64xc). The affected
+  RFC 2822 parser has no direct call site in workspace Rust sources. The CLI uses RFC 3339.
+  The patched dependency requires Rust 1.88 or newer. The CLI already requires Rust 1.95.
+- Checked local history for common credential patterns and private file names. The reported
+  commits contain synthetic authentication examples. Generate redaction fixtures at test time
+  and keep private profiles, signing material and local environment files outside Git.
+- Extended credential detection for unprefixed authorization and API header values. Schedule
+  persistence tests check that rejecting these inputs leaves the previous file intact.
+- GitHub Dependabot alerts and the dependency graph were enabled. Secret scanning and push
+  protection were already enabled. These checks do not cover every possible credential format.
+- The inactive release workflow template builds before loading signing secrets. Offline smoke
+  tests verified temporary PFX cleanup with simulated success and failure and the test-signing
+  branch. The hosted workflow and previously published release assets were not changed.
+- Offline verification passed with formatting, workspace Clippy (all targets, warnings denied)
+  and locked workspace tests (628 passed, 0 failed, 16 ignored). An initial run exposed a timing
+  race in the simulated mouse takeover test. Drive and Background now receive the same simulated
+  input at stream creation. Both checks passed ten more consecutive runs. Production planner
+  behavior is unchanged.
+
 ## Windows desktop · 2026-12-20
 
 The published alpha.1 archive is unchanged. The source now builds the CLI and a native desktop application.

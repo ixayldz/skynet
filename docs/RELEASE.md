@@ -40,6 +40,10 @@ Needs the Windows 10/11 SDK (`makeappx.exe`, `signtool.exe`; the script picks th
 `-Publisher` must equal the certificate subject exactly (default `CN=Skynet Dev`).
 
 ## CI
+
+Build and test before making any signing secrets available. The release template uses a temporary
+PFX unique to the signing step and removes it on success or failure. Use a dedicated, trusted Windows
+runner for release signing. The portable ZIP contains no certificate or private signing material.
 The [workflow templates](workflows/) are inactive. Maintainers with workflow permissions can review
 and copy the desired templates to `.github/workflows/`. The release workflow then runs on `v*` tags or by hand to test, package, sign and upload the artifact
 `skynet-msix`. Repository secrets `MSIX_PFX_BASE64` (base64 of the PFX) and `MSIX_PFX_PASSWORD` select real signing;

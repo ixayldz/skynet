@@ -443,8 +443,8 @@ mod tests {
                 "params":{"name":"set_mode","arguments":{"mode":mode}}
             })
             .to_string();
-            let wrong = "Authorization: Bearer incorrect-token-value\r\n";
-            assert_eq!(send(addr, post(addr, &request, wrong)).await.0, 401);
+            let wrong = format!("Authorization: Bearer {TOKEN}-invalid\r\n");
+            assert_eq!(send(addr, post(addr, &request, &wrong)).await.0, 401);
             let (status, body) = send(addr, post(addr, &request, &auth())).await;
             assert_eq!(status, 200);
             let reply: Value = serde_json::from_str(&body).unwrap();
@@ -504,7 +504,7 @@ mod tests {
                 post(
                     addr,
                     ping,
-                    "Authorization: Bearer test-token-0123456780\r\n"
+                    &format!("Authorization: Bearer invalid-{TOKEN}\r\n")
                 )
             )
             .await

@@ -40,7 +40,7 @@ static SECRET_HEADER: LazyLock<Regex> = LazyLock::new(|| {
 
 /// `Bearer <token>` / `Basic <token>` authentication schemes.
 static AUTH_SCHEME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(bearer|basic)[ \t]+[A-Za-z0-9._~+/=-]{8,}")
+    Regex::new(r"(?i)\b(bearer|basic)[ \t]+([A-Za-z0-9._~+/=-]{8,})")
         .unwrap_or_else(|_| unreachable!("static regex"))
 });
 
@@ -56,6 +56,11 @@ static LONG_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
 #[must_use]
 pub fn find_secrets(input: &str) -> Vec<String> {
     let mut found = Vec::new();
+    let mut remember = |text: &str| {
+        if text != REDACTED && !found.iter().any(|known: &String| known.contains(text)) {
+            found.push(text.to_owned());
+        }
+    };
     for re in [
         &*PREFIXED_KEY,
         &*GOOGLE_KEY,
@@ -64,10 +69,13 @@ pub fn find_secrets(input: &str) -> Vec<String> {
         &*LONG_TOKEN,
     ] {
         for m in re.find_iter(input) {
-            let text = m.as_str().to_owned();
-            if !found.iter().any(|known: &String| known.contains(&text)) {
-                found.push(text);
-            }
+            remember(m.as_str());
+        }
+    }
+    // Persisted drafts and the safety gate need the credential value without the scheme.
+    for re in [&*SECRET_HEADER, &*AUTH_SCHEME] {
+        for captures in re.captures_iter(input) {
+            remember(&captures[2]);
         }
     }
     found
@@ -127,94 +135,100 @@ mod tests {
         assert_eq!(redact(&out), out, "redact must be idempotent");
     }
 
+    // Use deterministic, generated test data so no literal credential is stored in the repo.
+    fn fixture(prefix: &str, length: usize) -> String {
+        format!("{prefix}{}", "X".repeat(length))
+    }
+
     #[test]
     fn scrubs_openai_keys() {
-        assert_scrubbed(
-            "error: Incorrect API key provided: sk-proj-AbCdEf1234567890GhIjKlMnOpQrSt",
-            &["error: Incorrect API key provided: "],
-            &["sk-proj-", "AbCdEf1234567890"],
-        );
-        assert_scrubbed(
-            "using sk-1234567890abcdef",
-            &["using "],
-            &["sk-1234567890abcdef"],
-        );
+        for key in [fixture("sk-proj-", 30), fixture("sk-", 16)] {
+            let prefix = "error: Incorrect API key provided: ";
+            assert_scrubbed(&format!("{prefix}{key}"), &[prefix], &["sk-", "XXXX"]);
+        }
     }
 
     #[test]
     fn scrubs_anthropic_keys() {
+        let key = fixture("sk-ant-api03-", 36);
         assert_scrubbed(
-            "invalid x-api-key: sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789",
+            &format!("invalid x-api-key: {key}"),
             &["invalid x-api-key: "],
-            &["sk-ant-", "abcdefghijklmnopqrstuvwxyz0123456789"],
+            &["sk-ant-", "XXXX"],
         );
     }
 
     #[test]
     fn scrubs_google_keys() {
+        let api = fixture("AIzaSyD-", 32);
+        let oauth = fixture("ya29.", 26);
         assert_scrubbed(
-            "request failed for key AIzaSyD-1234567890abcdefghijklmnopqrstuv",
+            &format!("request failed for key {api}"),
             &["request failed for key "],
-            &["AIzaSyD", "1234567890abcdefghijklmnopqrstuv"],
+            &["AIzaSyD", "XXXX"],
         );
-        assert_scrubbed(
-            "token ya29.a0AfH6SMBx1234567890abcdef",
-            &["token "],
-            &["ya29.", "a0AfH6SMBx"],
-        );
+        assert_scrubbed(&format!("token {oauth}"), &["token "], &["ya29.", "XXXX"]);
     }
 
     #[test]
     fn scrubs_bearer_tokens_and_secret_headers() {
+        // Exercise the full header without embedding a token-shaped credential in source.
+        let token = ["test-header", "test-payload", "test-signature"].join(".");
         assert_scrubbed(
-            "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig",
+            &format!("Authorization: Bearer {token}"),
             &["Bearer "],
-            &["eyJhbGciOiJIUzI1NiJ9", "payload.sig"],
+            &["test-header", "test-payload", "test-signature"],
         );
         assert_scrubbed(
             "x-goog-api-key: abcdef1234567890",
             &["x-goog-api-key: "],
             &["abcdef1234567890"],
         );
+        let basic = format!("{}Qg==", "QkJC".repeat(4));
         assert_scrubbed(
-            "authorization=Basic dXNlcjpwYXNzd29yZA==",
+            &format!("authorization=Basic {basic}"),
             &["authorization="],
-            &["dXNlcjpwYXNzd29yZA=="],
+            &[&basic],
         );
     }
 
     #[test]
     fn scrubs_long_base64_blobs() {
-        let blob = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2";
+        let blob = "QkJC".repeat(16);
         assert_scrubbed(
             &format!("payload={blob}&x=1"),
             &["payload=", "&x=1"],
-            &[blob],
+            &[&blob],
         );
     }
 
     #[test]
     fn scrubs_github_tokens() {
+        let token = fixture("ghp_", 36);
         assert_scrubbed(
-            "remote: ghp_1234567890abcdefghijklmnopqrstuvwxyz rejected",
+            &format!("remote: {token} rejected"),
             &["remote: ", " rejected"],
-            &["ghp_1234567890"],
+            &["ghp_", "XXXX"],
         );
     }
 
     #[test]
     fn finds_secrets_without_duplicates() {
-        let text =
-            "key sk-proj-AbCdEf1234567890GhIjKl and AIzaSyD-1234567890abcdefghijklmnopqrstuv";
-        let found = find_secrets(text);
-        assert_eq!(
-            found,
-            vec![
-                "sk-proj-AbCdEf1234567890GhIjKl".to_owned(),
-                "AIzaSyD-1234567890abcdefghijklmnopqrstuv".to_owned()
-            ]
-        );
+        let first = fixture("sk-proj-", 30);
+        let second = fixture("AIzaSyD-", 32);
+        let found = find_secrets(&format!("key {first} and {second}, then {first}"));
+        assert_eq!(found, vec![first, second]);
         assert_eq!(find_secrets("nothing secret here"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn finds_unprefixed_header_values_and_skips_redaction_markers() {
+        let value = fixture("test-", 12);
+        for header in ["Authorization: Bearer", "Basic", "X-Api-Key:", "api_key="] {
+            let input = format!("{header} {value}");
+            assert_eq!(find_secrets(&input), vec![value.clone()]);
+            assert_eq!(find_secrets(&redact(&input)), Vec::<String>::new());
+        }
     }
 
     #[test]

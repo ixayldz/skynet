@@ -256,3 +256,4 @@ live `/models` below) → region (if any) → key field → "Test"; writes `skyn
 | T6.8 Routine editor | 09-UI, 07-BRAIN | Save ordered steps and invalidate trust after edits |
 | T6.9 Scheduling | 09-UI, 06-SAFETY | Persist one-off and repeating tasks and request review before execution |
 | T6.10 Preferences | 09-UI, 10-CONFIG | Persist language and safe mode choices across restarts |
+| T6.11 Security maintenance | 06-SAFETY §6, RELEASE | Resolve dependency alerts, prevent saved credentials, and verify package contents |
