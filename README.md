@@ -11,7 +11,18 @@
 Skynet’e “Arama kutusuna kedi yaz ve ara” gibi bir görev verin. Skynet, Windows UI Automation üzerinden pencerenin düğmelerini ve metin alanlarını bulur. Seçtiğiniz modele ve çalışma moduna göre adımları gösterebilir, ekranda yol tarif edebilir veya desteklenen işlemleri sizin için yapabilir.
 
 > [!IMPORTANT]
-> Bu ön sürüm **PowerShell üzerinden** çalışır. Grafik arayüz henüz [etkileşimli önizleme](#masaüstü-önizlemesi) aşamasındadır. Varsayılan `dry-run` modu planlanan işlemleri gösterir. Canlı bir görevi durdurmak için **Esc tuşuna art arda iki kez** basın.
+> GitHub’daki **alpha.1** sürümü PowerShell üzerinden çalışır. **Kaynak kodunda** Windows masaüstü paneli de var. Varsayılan `dry-run` modu planlanan işlemleri gösterir. Canlı bir görevi durdurmak için **Esc tuşuna art arda iki kez** basın.
+
+### Masaüstü paneli
+
+Yeni bir derlemede `skynet-desktop.exe` dosyasını açın veya `.\skynet.exe desktop` komutunu çalıştırın. **Ayarlar** bölümünde dil ve model seçin. İsterseniz basit görevlerde aynı sağlayıcının ekonomik modelini kullanabilirsiniz. Fiyatlar canlı olarak sorgulanmaz.
+
+1. **Görev** sekmesinde isteğinizi yazın. Önce **Deneme** modunu seçin. Bulut modeli kullanıyorsanız bu modda da ekran verisi sağlayıcıya gidebilir.
+2. Görevi inceleyip ekran erişimini onaylayın. Üç saniye içinde hedef pencereye geçin.
+3. **Rutinler** bölümünde adımları düzenleyin. **Zamanlama** bölümünde tek seferlik veya tekrarlanan görev oluşturun. Zamanı gelen görev inceleme bekler. Uygulama kapalıyken kaçan görevler sonraki açılışta görünür.
+4. Pencereyi kapatınca uygulama sistem tepsisinde kalır. Görevi durdurmak, modu değiştirmek veya çıkmak için tepsi simgesine sağ tıklayın.
+
+Excel, Word ve tarayıcı kısayolları için `.\skynet.exe office --help` komutunu kullanın. Canlı konuşmada karşı tarafı sesinizle bölmek ve yankıyı azaltmak için `live --barge-in` seçeneğini kullanın. [Kurulum ve güncelleme belgeleri](docs/RELEASE.md) MSIX dağıtımını açıklar. Taşınabilir ZIP kendini güncellemez.
 
 ## Kurulum
 

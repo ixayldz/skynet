@@ -3,27 +3,58 @@
 The coding agent updates this file after **every** task. Legend: `[ ]` todo · `[~]` in progress ·
 `[x]` done · `[m]` needs manual check (steps written below) · `[!]` blocked (reason below).
 
-**Current phase:** 5 · **Next:** native desktop integration, local models and real-world acceptance.
+**Current phase:** 6 · **Next:** Windows acceptance, trusted release and device verification.
 
-- [m] T6.4 Live duplex uses a rolling playback reference and an adaptive echo filter. Hardware checks remain open.
+## Windows desktop · 2026-12-20
 
-- [x] T6.8 Native editor supports ordering navigation steps and optional postconditions. New routines start disabled and edits reset replay counters.
+The published alpha.1 archive is unchanged. The source now builds the CLI and a native desktop application.
+No dependency or model downloads are required on this development machine for these changes.
 
-- [x] T6.9 Persisted schedules support local time, delay, repeats, edit, disable, deletion and overdue review. No unattended input or cloud submission.
+Offline checks passed in order with `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`
+and `cargo test --workspace --no-fail-fast`. Libtest reported 627 passed, 0 failed and 16 ignored.
+Six ignored Windows checks passed separately. They covered two-window background search and privacy,
+hide/restore through the tray, Notepad fixture text, a local page button in an isolated browser profile,
+a Word document control and a named Excel sheet. Word Find and Excel Go To also passed CLI dry runs.
+No live Office or browser keystrokes were sent. These are individual checks, not a general success rate.
 
-- [x] T6.10 Saved language, safe mode, economy selection, image policy, voice output and task limits. Keys use Credential Manager.
-
-- [x] T6.5 Optional short-command routing selects compatible catalog models on the saved deployment. No current price data or guaranteed saving.
-
-- [m] T6.6 Added seven foreground-checked, policy-gated shortcuts for Word, Excel and browsers. This covers navigation, not document automation via Office APIs.
+Compared all three executables in the local alpha.2 ZIP and both in the MSIX against the release binaries
+by SHA-256. MakeAppx accepted version 0.1.0.1 and SignTool signed it using a throwaway certificate.
+Verification reported the expected untrusted root. No timestamp, certificate installation, deployment,
+hosted feed or GitHub release was performed.
 
 - [m] T6.1 Native TR/EN panel, review, shared guarded runner, activity, history, stop, tray and restore. ADR-15 covers the host choice.
-
-- [x] T6.3 Passed the six isolated Windows checks above. Broader app workflow coverage remains open.
-
 - [m] T6.2 MSIX contains a Start entry and CLI alias. Public distribution still needs a trusted signing identity and a clean installation test.
+- [x] T6.3 Passed the six isolated Windows checks above. Broader app workflow coverage remains open.
+- [m] T6.4 Live duplex uses a rolling playback reference and an adaptive echo filter. Hardware checks remain open.
+- [x] T6.5 Optional short-command routing selects compatible catalog models on the saved deployment. No current price data or guaranteed saving.
+- [m] T6.6 Added seven foreground-checked, policy-gated shortcuts for Word, Excel and browsers. This covers navigation, not document automation via Office APIs.
+- [m] T6.7 Trusted production builds can generate an HTTPS App Installer feed. Offline XML identity, trigger and rejection tests passed. Hosted upgrade pending.
+- [x] T6.8 Native editor supports ordering navigation steps and optional postconditions. New routines start disabled and edits reset replay counters.
+- [x] T6.9 Persisted schedules support local time, delay, repeats, edit, disable, deletion and overdue review. No unattended input or cloud submission.
+- [x] T6.10 Saved language, safe mode, economy selection, image policy, voice output and task limits. Keys use Credential Manager.
 
-## Offline handoff · 2026-12-19
+### Phase 6 acceptance
+
+1. From a build with a disposable profile run `skynet-desktop.exe`. Select TR, save Guide and restart via tray Quit.
+   Check the language, Guide and privacy choices. Change to Drive, quit and verify Drive is never restored.
+   Cancel review, then approve a Dry run on the fixture. Check progress and History. Stop a second run using Esc twice.
+2. Create a disabled routine for `skynet-fixture.exe`. Add a focus step and a verification selector,
+   reorder, save, reopen and enable it. Set a repeating task for one minute, hide the panel, then review the
+   draft. Check that there is no screen access before approval. Quit, wait past the next occurrence and reopen.
+3. Run `cargo test --workspace --test panel_acceptance -- --ignored` and
+   `cargo test --workspace --test real_apps -- --ignored --test-threads=1` on an isolated Windows desktop.
+   For Office close existing sessions first. Run `.\scripts\test-office.ps1 -App Word` and then
+   `.\scripts\test-office.ps1 -App Excel`. Keep each test document in front until its dry run finishes.
+   The scripts create local fixtures in unique `target/office-*` directories. For read-only checks with
+   an operator-supplied document follow `apps/skynet-cli/tests/office_acceptance.rs`.
+   Try `skynet office word-find`, `excel-goto` and `browser-find` with the correct and wrong foreground
+   apps. On disposable fixtures only, repeat with Drive enabled and `--drive`. Verify focus changes abort.
+4. With an authorized Live account run `skynet live --barge-in` on an empty fixture. Test quiet playback,
+   speaker echo and an interruption mid-sentence. Verify playback clears and Esc twice stops capture.
+5. Follow `RELEASE.md` on a clean test machine with a trusted package and two increasing versions.
+   Verify Start, CLI alias, launch-time update and background update. Portable users update manually.
+
+## Historical offline handoff · 2026-12-19
 
 - **Verification:** `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace --no-fail-fast` passed with Cargo offline. Libtest reported 612 passed, 0 failed and 11 ignored. Four ignored checks passed separately (two-window acceptance, release latency, GPU scaling and silent audio cancellation). The other seven involve actual microphone or screen access, or a billed provider. The subprocess MCP harness also exited successfully.
 - **Windows artifacts:** release CLI 0.1.0 and fixture built with the lockfile. The CLI hash matches the payload in `target\skynet-msix-verified\Skynet_0.1.0.0_x64.msix` (identity `Skynet.Agent`). The separate UIAccess manifest check passed. The MSIX was signed with a disposable test certificate, without a timestamp. SignTool reported an untrusted root. It is not a trusted distribution package.
@@ -92,10 +123,10 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - [m] T3.2 Confirm flow via overlay + voice
 - [m] T3.3 Guide mode end to end
 - [!] T3.4 Tauri app scaffold (deferred: large downloads)
-- [!] T3.5 Settings + keys + model test. Rust commands and panel implemented, native integration pending.
+- [m] T3.5 Native planner and key settings implemented. Provider probes remain in the CLI and preview.
 - [!] T3.6 Six onboarding screens and local microphone probe implemented, native walkthrough pending.
-- [!] T3.7 History reader and six-clock view implemented, native integration pending.
-- [x] T3.8 TR/EN panel, setup, settings and history translations. The native shell still depends on T3.4.
+- [m] T3.7 Native history reader and run details implemented. The six-clock view remains in the preview.
+- [x] T3.8 TR/EN panel, setup, settings and history translations. Native tray follows language changes.
 
 ## Phase 4 — Speed
 - [m] T4.1 Reflex grammar
@@ -336,6 +367,11 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 - T4.7 Local ONNX decider (DirectML): needs a decider model download (and the DirectML runtime). Deferred 2026-12-16 by the user's choice.
 
 ## Open questions
+
+- T6.1 The planned Tauri build needs uncached packages. Use the existing native Rust renderer for the offline
+  host (ADR-15). Keep T3.4 open for the separate Tauri design and onboarding work.
+- T6.9 No unattended-execution policy is specified. Queue scheduled tasks locally until the user reviews
+  one, chooses its target and approves screen access. Repetitions measure elapsed minutes across DST.
 - T5.3 asks for a UIAccess build for elevated windows. The mandatory denial in `06-SAFETY.md` §2 still applies even to that build. Keep the denial unless the policy is explicitly revised.
 <!-- Problems found in the specs, with the default you chose. -->
 - T4.4: GPU downscale handles only `DXGI_FORMAT_B8G8R8A8_UNORM` (WGC's BGRA8 pool format); any other format or GPU failure sets `gpu_failed` for the session and uses the CPU path, which also assumes 4-byte BGRA. The two-strip JPEG split mirrors `jpeg-encoder` 0.7.1's default quality threshold (4:2:0 below 90, 4:4:4 at 90+); if that default changes, `split_plan` must follow (`stitch` falls back to single encode when the headers disagree or the restart interval exceeds u16). A fresh worker thread is spawned per split encode; measured overhead is negligible here, so a pool waits until a slower CPU shows it. Default: GPU path is best-effort (pre-warmed at session start, debug-log fallback to CPU).

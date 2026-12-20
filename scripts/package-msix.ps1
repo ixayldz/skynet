@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Packages the release desktop and CLI.
+  Packages the release desktop and CLI, optionally with an HTTPS App Installer update feed.
 
 .DESCRIPTION
   Signing, in order of preference:
@@ -20,6 +20,7 @@ param(
     [string]$PublisherDisplayName = "Skynet contributors",
     [string]$Version = "",
     [string]$OutDir = "target\msix",
+    [string]$DeploymentUri,
     [string]$PfxPath = $env:SKYNET_SIGN_PFX,
     [string]$TimestampUrl = "http://timestamp.digicert.com",
     [switch]$TestCert,
@@ -92,6 +93,38 @@ function New-TestCertificate([string]$Subject, [string]$Dir) {
     return @{ Path = $pfx; Password = $password; Thumbprint = $cert.Thumbprint }
 }
 
+function Write-AppInstaller([xml]$Manifest, [uri]$BaseUri, [string]$PackagePath) {
+    $identity = $Manifest.Package.Identity
+    $file = "Skynet.appinstaller"
+    $doc = [xml]@'
+<AppInstaller xmlns="http://schemas.microsoft.com/appx/appinstaller/2018">
+  <MainPackage />
+  <UpdateSettings>
+    <OnLaunch HoursBetweenUpdateChecks="0" />
+    <AutomaticBackgroundTask />
+  </UpdateSettings>
+</AppInstaller>
+'@
+    $doc.DocumentElement.SetAttribute("Uri", [uri]::new($BaseUri, $file).AbsoluteUri)
+    $doc.DocumentElement.SetAttribute("Version", $identity.Version)
+    # PowerShell unwraps empty XML elements to strings. Select the node explicitly.
+    $main = $doc.DocumentElement.FirstChild
+    foreach ($key in "Name", "Publisher", "Version", "ProcessorArchitecture") {
+        $main.SetAttribute($key, $identity.GetAttribute($key))
+    }
+    $main.SetAttribute("Uri", [uri]::new($BaseUri, [IO.Path]::GetFileName($PackagePath)).AbsoluteUri)
+    $path = Join-Path (Split-Path -Parent $PackagePath) $file
+    $doc.Save($path)
+    Write-Host "installer: $path"
+}
+
+if ($PSBoundParameters.ContainsKey("DeploymentUri")) {
+    if (-not [uri]::IsWellFormedUriString($DeploymentUri, [UriKind]::Absolute) -or
+        $DeploymentUri -notmatch '^https://[^?#@]+/$') {
+        throw "DeploymentUri must be an HTTPS directory ending in / without credentials, query or fragment"
+    }
+    if ($TestCert -or -not $PfxPath) { throw "DeploymentUri requires a trusted release PFX" }
+}
 if (-not $Version) { $Version = Get-PackageVersion }
 if ($Version -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "Version must have four numeric parts (got $Version)" }
 $makeappx = Find-SdkTool "makeappx.exe"
@@ -152,6 +185,12 @@ if ($sign) {
     }
     $sig = Get-AuthenticodeSignature $package
     Write-Host "signed by $($sig.SignerCertificate.Subject) ($($sig.Status))"
+    if ($DeploymentUri) {
+        if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -eq $sig.SignerCertificate.Issuer) {
+            throw "App Installer requires a trusted, CA-issued package signature"
+        }
+        Write-AppInstaller $manifest $DeploymentUri $package
+    }
 } else {
     Write-Warning "the package is UNSIGNED; Windows installs only signed MSIX packages"
 }

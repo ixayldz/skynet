@@ -16,8 +16,17 @@ A fast, open, model-agnostic voice + screen agent for Windows, written in Rust.
 - **Turkish and English** for voice, typing and replies.
 
 > **Status: alpha.** The CLI works end to end (text and push-to-talk tasks, overlay, guide mode, reflexes, recipes,
-> MCP server, live voice sessions, MSIX packaging). A bilingual desktop preview and Rust settings library are available.
-> The native Tauri host, local Whisper transcription and local ONNX decision model are pending.
+> MCP server, live voice sessions, MSIX packaging). The published alpha.1 ZIP contains the CLI.
+> Current source builds also include a native Windows panel. Local Whisper and the ONNX decision model are pending.
+
+Launch `skynet-desktop.exe` or `skynet.exe desktop`. Choose a planner and language in Settings, review a task in
+Dry run, then switch to its window within three seconds. Even simulations can send screen data to a cloud provider.
+Closing the window keeps the tray icon active. Right-click it to stop a task or quit. Routines supports editing
+UI Automation steps. Scheduled tasks queue for review, including missed occurrences at startup.
+
+Optional economy routing stays with the same provider and uses catalog hints or a chosen model, without live prices.
+See `skynet office --help` for app shortcuts and `skynet live --barge-in` for duplex audio with echo reduction.
+Only the [App Installer distribution](docs/RELEASE.md) supports automatic updates.
 > See [implementation status](docs/STATUS.md) and [performance measurements](docs/BENCHMARKS.md).
 
 ## Upgrading from Jarvis

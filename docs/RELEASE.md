@@ -5,17 +5,20 @@ and signed distribution. Both use the CLI with embedded Silero VAD and ONNX Runt
 
 ## Portable prerelease
 
-From a Windows x64 checkout, build and package both executables.
+From a Windows x64 checkout, build and package the panel, CLI and fixture.
 
 ```powershell
 cargo build --release --locked -p skynet-cli -p fixture-app
-.\scripts\package-portable.ps1 -Version 0.1.0-alpha.1
+.\scripts\package-portable.ps1 -Version 0.1.0-alpha.2
 ```
 
 Publish the ZIP and the adjacent `.zip.sha256` file from `target\portable` together. Use a matching
-`v0.1.0-alpha.1` tag. The archive contains both executables, a Turkish quick start, two README files and the
+`v0.1.0-alpha.2` tag. The archive contains three executables, a Turkish quick start, two README files and the
 project and Silero VAD license notices. It excludes profiles, models outside the executable and signing material.
 The portable build is unsigned. Some machines require the Visual C++ x64 runtime.
+This builds a local candidate. The published alpha.1 archive predates the native panel.
+Check for all three binaries (`skynet-desktop.exe`, `skynet.exe`, `skynet-fixture.exe`) and both licenses.
+Portable installs update manually. App Installer applies only to users who installed from the signed feed.
 
 ## Build a package
 
@@ -24,7 +27,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package-msix.ps1 -TestCert
 ```
 
 Needs the Windows 10/11 SDK (`makeappx.exe`, `signtool.exe`; the script picks the newest x64 copy). It builds
-`target\release\skynet.exe` (`-NoBuild` skips that), stages `target\msix\stage`, fills
+`target\release\skynet.exe` and `target\release\skynet-desktop.exe` (`-NoBuild` requires both), stages `target\msix\stage`, fills
 `packaging\msix\AppxManifest.xml.in` (version = `[workspace.package] version` + `.0`), packs
 `target\msix\Skynet_<version>_x64.msix` and signs it:
 
@@ -47,8 +50,35 @@ variable `MSIX_PUBLISHER` sets the subject. Without the secrets the build is tes
 - Test-signed: a tester first trusts the certificate on purpose, in an elevated PowerShell:
   `Import-Certificate -FilePath skynet-test-cert.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`, then
   installs. Remove it afterwards from `Cert:\LocalMachine\TrustedPeople`.
-- Afterwards `skynet` works in any terminal (execution alias). There is no Start menu tile until the desktop app
-  (T3.4) exists.
+- Launch **Skynet** from Start or run `skynet` in a terminal. Both share the package identity.
+
+## HTTPS installation and automatic updates
+
+Run `.\scripts\test-appinstaller.ps1` offline to check package identity, URL generation, update triggers
+and rejection of test-signed or invalid deployment URLs. This exercise uses a synthetic manifest.
+
+For distribution, set the PFX environment variables above on a release host. Use the certificate's exact
+subject, a fresh output directory per build and a stable HTTPS directory ending in a slash.
+
+```powershell
+.\scripts\package-msix.ps1 -Publisher 'CN=Example Publisher' -Version 1.0.0.0 -OutDir target\release-1.0.0.0 -DeploymentUri https://example.org/windows/
+```
+
+The script generates `Skynet.appinstaller` only after Windows validates the CA-issued package signature.
+It rejects unsigned and test builds. The signing certificate must also be trusted on client machines.
+Publish only the versioned MSIX first and then the installer file at the specified location.
+Serve them as `application/msix` and `application/appinstaller` respectively. Keep the installer URL
+stable and allow revalidation so clients see new releases. The script does not upload files.
+
+Users open the downloaded **Skynet.appinstaller** with Windows App Installer and confirm Install.
+Opening the MSIX directly skips feed registration. Windows checks for updates on launch and periodically
+in the background, subject to device policy. Keep the package name, publisher and architecture unchanged
+and increase the four-part version for every release.
+
+For acceptance, install the first release on a clean Windows x64 test machine, open Skynet from Start
+and run `skynet doctor`. Close both, publish a higher signed version and relaunch. Check
+`(Get-AppxPackage Skynet.Agent).Version` after the update and verify the profile remains available.
+Repeat with another release while Skynet stays closed to check background delivery.
 
 ## Packaged behaviour
 - Full trust (`runFullTrust`): UI Automation, input injection, low-level hooks and capture work as unpackaged.
