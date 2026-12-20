@@ -183,8 +183,11 @@ async fn session(
 
     let mut batch_start = Instant::now();
     let mut position = mic.position();
+    let mut echo = args.barge_in.then(|| player.enable_echo_cancellation());
     if args.barge_in {
-        eprintln!("live: microphone stays open during playback. Use headphones to prevent echo.");
+        eprintln!(
+            "live: full duplex with adaptive echo reduction. Use headphones if echo persists."
+        );
     } else {
         eprintln!(
             "live: half duplex. Microphone audio is muted during playback and its echo tail."
@@ -216,7 +219,9 @@ async fn session(
                 let next_start = Instant::now();
                 let (mut samples, lost) = mic.read_since(position);
                 position += lost + samples.len() as u64;
-                if !args.barge_in && player.overlaps_capture(batch_start, ECHO_TAIL) {
+                if let Some(filter) = &mut echo {
+                    filter.process(&player, &mut samples);
+                } else if player.overlaps_capture(batch_start, ECHO_TAIL) {
                     // Keep speaker audio out of the resampler's filter history too.
                     samples.fill(0.0);
                 }

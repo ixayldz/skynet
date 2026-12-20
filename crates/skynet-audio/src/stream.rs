@@ -35,6 +35,7 @@ pub fn f32_to_pcm16(samples: &[f32]) -> Vec<i16> {
 struct Playback {
     samples: VecDeque<f32>,
     last_end: Option<Instant>,
+    reference: Option<crate::echo::Reference>,
 }
 
 impl Playback {
@@ -47,7 +48,11 @@ impl Playback {
             self.last_end = self.last_end.max(Some(end));
         }
         for frame in out.chunks_mut(channels) {
-            frame.fill(self.samples.pop_front().unwrap_or(0.0));
+            let sample = self.samples.pop_front().unwrap_or(0.0);
+            frame.fill(sample);
+            if let Some(reference) = &mut self.reference {
+                reference.record(sample, rate);
+            }
         }
     }
 
@@ -66,6 +71,25 @@ pub struct StreamPlayer {
 }
 
 impl StreamPlayer {
+    /// Starts tracking rendered samples, including silence after an interruption.
+    #[must_use]
+    pub fn enable_echo_cancellation(&self) -> crate::EchoCanceller {
+        let reference = crate::echo::Reference::new();
+        self.queue
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reference = Some(reference);
+        crate::EchoCanceller::new()
+    }
+
+    pub(crate) fn snapshot(&self, output: &mut Vec<f32>) {
+        output.clear();
+        let queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(reference) = &queue.reference {
+            reference.copy_into(output);
+        }
+    }
+
     /// Opens the default output device for chunks at `in_rate` Hz.
     ///
     /// # Errors

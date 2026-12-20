@@ -10,6 +10,7 @@
 #![warn(clippy::pedantic)]
 
 mod cloud_tts;
+mod echo;
 mod mic;
 mod ptt;
 mod resample;
@@ -21,6 +22,7 @@ mod vad;
 mod wav;
 
 pub use cloud_tts::OpenAiCompatibleTts;
+pub use echo::EchoCanceller;
 pub use mic::{Mic, MicError, RING_SECONDS, SAMPLE_RATE, input_devices};
 pub use ptt::{AudioSource, MicSource, PttSignal, PushToTalk, Recording, TAP_MS, VoiceEvent};
 pub use resample::{Resampler, to_mono};

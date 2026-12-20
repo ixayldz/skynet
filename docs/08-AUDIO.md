@@ -72,8 +72,11 @@ If the hold is shorter than 250 ms, treat it as a tap: toggle the panel instead 
   as PCM16. Half duplex by default: while the model's audio plays (+400 ms) silence is sent instead, so speakers do
   not make the model interrupt itself. Any microphone batch overlapping queued playback or the 400 ms
   tail after the last estimated output frame is muted before resampling, including short bursts between
-  polls. This can mute up to one extra batch. `--barge-in` keeps the mic live for headphones. The cpal
-  backend does not verify acoustic echo cancellation. An output device error ends the session.
+  polls. This can mute up to one extra batch. `--barge-in` keeps the mic live. A 400 ms rolling reference
+  of the samples rendered by this session is aligned with each 40–200 ms capture batch. A 96-tap normalized
+  LMS filter suppresses correlated echo if it reduces energy. Weak correlation, unexpected batch sizes
+  and missing reference data pass through unchanged. The filter cannot remove unrelated system sounds.
+  Test with headphones first. An output device error ends the session.
 - Playback: `StreamPlayer` queues 24 kHz chunks on one cpal stream; `Interrupted` clears the queue.
 - Screen: the target window (`--hwnd`, else the foreground window at each step) as UI elements, marked as data, at
   the start and after every tool call; `--images` adds a JPEG.
