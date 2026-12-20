@@ -15,6 +15,8 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 
 - [x] T6.5 Optional short-command routing selects compatible catalog models on the saved deployment. No current price data or guaranteed saving.
 
+- [m] T6.6 Added seven foreground-checked, policy-gated shortcuts for Word, Excel and browsers. This covers navigation, not document automation via Office APIs.
+
 ## Offline handoff · 2026-12-19
 
 - **Verification:** `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace --no-fail-fast` passed with Cargo offline. Libtest reported 612 passed, 0 failed and 11 ignored. Four ignored checks passed separately (two-window acceptance, release latency, GPU scaling and silent audio cancellation). The other seven involve actual microphone or screen access, or a billed provider. The subprocess MCP harness also exited successfully.

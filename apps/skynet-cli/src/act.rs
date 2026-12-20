@@ -40,7 +40,11 @@ pub fn parse_act_line(line: &str) -> anyhow::Result<Action> {
 }
 
 pub fn act(args: &ActArgs<'_>) -> anyhow::Result<()> {
-    execute(args, parse_act_line(args.line)?)
+    scoped_act(args, Arc::new(|| false))
+}
+
+pub(crate) fn scoped_act(args: &ActArgs<'_>, stop: KillCheck) -> anyhow::Result<()> {
+    execute(args, parse_act_line(args.line)?, stop)
 }
 
 pub fn input(action: Action) -> anyhow::Result<()> {
@@ -53,6 +57,7 @@ pub fn input(action: Action) -> anyhow::Result<()> {
             yes: false,
         },
         action,
+        Arc::new(|| false),
     )
 }
 
@@ -65,7 +70,7 @@ fn click_window(at: skynet_core::ir::Point) -> anyhow::Result<isize> {
     Ok(root.0 as isize)
 }
 
-fn execute(args: &ActArgs<'_>, action: Action) -> anyhow::Result<()> {
+fn execute(args: &ActArgs<'_>, action: Action, stop: KillCheck) -> anyhow::Result<()> {
     let live = matches!(args.mode, Mode::Background | Mode::Drive);
     let paths = Paths::discover()?;
     let config = Config::load(&paths).map_err(|err| UsageError(err.to_string()))?;
@@ -101,6 +106,7 @@ fn execute(args: &ActArgs<'_>, action: Action) -> anyhow::Result<()> {
         None => Arc::new(|| false),
     };
 
+    let killed: KillCheck = Arc::new(move || killed() || stop());
     if !args.no_wait {
         countdown(3);
     }
@@ -130,6 +136,7 @@ fn execute(args: &ActArgs<'_>, action: Action) -> anyhow::Result<()> {
         .private_mode
         .then_some(config.perception.private_app.as_str());
     let snapshot = |target| -> anyhow::Result<_> {
+        anyhow::ensure!(!killed(), "stopped or target changed");
         let target = skynet_uia::private_target(target, private)
             .ok_or_else(|| anyhow::anyhow!("private mode blocks this window"))?;
         let (tree, note) = skynet_runtime::private_filter(
