@@ -13,13 +13,14 @@ use skynet_brain::{
     UserResponder, first_observe_request,
 };
 use skynet_core::config::{ImagePolicy, SafetyConfig, SettleConfig};
-use skynet_core::fakes::{FakeActuator, FakePerceiver};
+use skynet_core::fakes::{FakeActuator, FakeFileJournal, FakePerceiver};
 use skynet_core::ir::{Action, ActionOutcome, ElRef, ObsId, Rect};
 use skynet_core::mode::Mode;
 use skynet_core::model::{
     Block, Capabilities, ChatRequest, EventStream, ModelAdapter, ModelError, ModelId, Vision,
 };
 use skynet_core::obs::{Frame, Observation, Pattern, UiNode, UiTree};
+use skynet_core::traits::{FileChange, FileEvent};
 use skynet_models::FakeAdapter;
 use skynet_safety::{GatedAction, Policy, SafetyGate};
 use tokio_util::sync::CancellationToken;
@@ -1035,7 +1036,7 @@ async fn the_confirm_pill_is_shown_at_the_target_and_dismissed_after_the_answer(
     assert_eq!(
         pills,
         vec![
-            (send, "Press Send".to_owned(), 10),
+            (send, "Press Send?".to_owned(), 10),
             (send, String::new(), 0),
         ]
     );
@@ -1905,6 +1906,130 @@ async fn a_recipe_replay_fills_the_recorded_effect_with_the_new_parameters() {
         .await;
     assert!(
         matches!(outcome, TaskOutcome::Done { verified: true, .. }),
+        "{outcome:?}"
+    );
+}
+
+fn notepad_observation() -> Observation {
+    let mut tree = tree();
+    tree.window_title = "note.txt - Notepad".to_owned();
+    tree.process_name = "notepad.exe".to_owned();
+    Observation::new(ObsId(1), Mode::Background, tree)
+}
+
+fn saved(path: &str) -> FileChange {
+    FileChange {
+        path: path.to_owned(),
+        event: FileEvent::Modified,
+        folder: false,
+    }
+}
+
+/// A person who saves the open document before answering.
+struct SavesThenAnswers(Arc<FakeFileJournal>);
+
+#[async_trait]
+impl UserResponder for SavesThenAnswers {
+    async fn answer(&self, _question: &str) -> Option<String> {
+        self.0.push(saved(r"D:\work\note.txt"));
+        Some("look again".to_owned())
+    }
+}
+
+#[tokio::test]
+async fn done_is_refused_while_the_file_is_in_the_wrong_place() {
+    let journal = Arc::new(FakeFileJournal::new([r"D:\work\note.txt"]));
+    journal.push(saved(r"D:\elsewhere\note.txt"));
+    let h = harness_with(
+        "type \"hello\"\ninvoke e2\ndone \"saved\"\n---\nask \"Where is it?\"\n---\ndone \"saved\"",
+        vec![notepad_observation(); 12],
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h
+        .planner
+        .with_files(journal.clone())
+        .with_responder(Arc::new(SavesThenAnswers(journal)));
+    let outcome = planner.run("write hello and save", Mode::Background).await;
+    assert!(
+        matches!(outcome, TaskOutcome::Done { verified: true, .. }),
+        "{outcome:?}"
+    );
+    let second = request_text(&h.adapter.requests()[1]);
+    assert!(second.contains("the open document"), "{second}");
+    assert!(second.contains(r"D:\elsewhere\note.txt"), "{second}");
+    assert_eq!(planner.saved_files().len(), 2);
+}
+
+#[tokio::test]
+async fn a_dry_run_is_not_judged_by_files() {
+    let h = harness_with(
+        "invoke e2\ndone \"saved\"",
+        vec![notepad_observation(); 8],
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let journal = Arc::new(FakeFileJournal::new([r"D:\work\note.txt"]));
+    let mut planner = h.planner.with_files(journal);
+    let outcome = planner.run("write hello and save", Mode::DryRun).await;
+    assert!(
+        matches!(outcome, TaskOutcome::Done { verified: true, .. }),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_answered_task_is_not_saved_as_a_routine() {
+    for (script, saved) in [
+        ("invoke e2\n---\ndone \"pressed\"", true),
+        (
+            "ask \"Which one?\"\n---\ninvoke e2\n---\ndone \"pressed\"",
+            false,
+        ),
+    ] {
+        let h = harness(
+            script,
+            10,
+            TaskLimits::default(),
+            ScriptedConfirmer::default(),
+            ScriptedResponder::with_answers([Some("the first".to_owned())]),
+        );
+        let mut planner = h.planner;
+        let outcome = planner.run("press save", Mode::Background).await;
+        assert!(
+            matches!(outcome, TaskOutcome::Done { verified: true, .. }),
+            "{outcome:?}"
+        );
+        assert_eq!(planner.recipe_for(&outcome, "t").is_some(), saved);
+    }
+}
+
+#[tokio::test]
+async fn a_silent_model_is_asked_once_more_and_then_the_task_fails() {
+    let h = harness(
+        "!error timeout\n---\ninvoke e2\ndone \"pressed\"",
+        8,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner;
+    let outcome = planner.run("press save", Mode::Background).await;
+    assert!(matches!(outcome, TaskOutcome::Done { .. }), "{outcome:?}");
+    assert_eq!(h.actuator.executed().len(), 1);
+    let h = harness(
+        "!error timeout\n---\n!error timeout\n---\ndone \"never\"",
+        8,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner;
+    let outcome = planner.run("press save", Mode::Background).await;
+    assert!(
+        matches!(&outcome, TaskOutcome::Failed { reason } if reason.contains("in time")),
         "{outcome:?}"
     );
 }

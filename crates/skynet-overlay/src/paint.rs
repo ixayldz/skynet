@@ -645,7 +645,21 @@ fn pill_text(confirm: &Confirm, now: Instant) -> String {
         .saturating_duration_since(now)
         .as_secs_f32()
         .ceil();
-    format!("{} in {left:.0} s", confirm.text)
+    // No answer means no: say so, instead of counting down to the action.
+    if confirm.turkish {
+        format!("{}  {left:.0} sn sonra iptal", confirm.text)
+    } else {
+        format!("{}  Cancels in {left:.0} s", confirm.text)
+    }
+}
+
+/// Texts of the Cancel and Now buttons.
+fn pill_buttons(confirm: &Confirm) -> (&'static str, &'static str) {
+    if confirm.turkish {
+        ("İptal", "Onayla")
+    } else {
+        ("Cancel", "Now")
+    }
 }
 
 /// Places the pill under the target (above it when there is no room), inside `monitor`.
@@ -659,8 +673,9 @@ pub fn pill_layout(
 ) -> PillLayout {
     let text = pill_text(confirm, now);
     let (tw, th) = label_size(font, &text, scale);
-    let (cw, _) = label_size(font, "Cancel", scale);
-    let (nw, _) = label_size(font, "Now", scale);
+    let (cancel_text, now_text) = pill_buttons(confirm);
+    let (cw, _) = label_size(font, cancel_text, scale);
+    let (nw, _) = label_size(font, now_text, scale);
     #[allow(clippy::cast_possible_truncation)]
     let gap = (8.0 * scale) as i32;
     let h = th + 2 * gap;
@@ -703,6 +718,7 @@ pub fn paint_pill(
         0.95,
     );
     if let Some(font) = font {
+        let (cancel_text, now_text) = pill_buttons(confirm);
         let mask = font.render(&pill_text(confirm, now), FONT_PX * scale);
         #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
         let y = (layout.window.h - mask.height as i32) / 2;
@@ -719,13 +735,22 @@ pub fn paint_pill(
             &mut pixmap,
             id,
             font,
-            "Cancel",
+            cancel_text,
             layout.cancel,
             RED,
             1.0,
             scale,
         );
-        text_box(&mut pixmap, id, font, "Now", layout.now, ACCENT, 1.0, scale);
+        text_box(
+            &mut pixmap,
+            id,
+            font,
+            now_text,
+            layout.now,
+            ACCENT,
+            1.0,
+            scale,
+        );
     }
     Some(pixmap)
 }
@@ -876,8 +901,9 @@ mod tests {
         let now = Instant::now();
         let confirm = Confirm {
             rect: Rect::new(1800, 1000, 100, 40),
-            text: "Press Send".to_owned(),
+            text: "Press Send?".to_owned(),
             deadline: now + Duration::from_secs(10),
+            turkish: false,
         };
         let font = crate::text::TextFont::system();
         let monitor = Rect::new(0, 0, 1920, 1080);
@@ -902,8 +928,40 @@ mod tests {
         assert_eq!(pixmap.width(), u32::try_from(layout.window.w).unwrap());
         assert_eq!(
             pill_text(&confirm, now + Duration::from_millis(2_500)),
-            "Press Send in 8 s"
+            "Press Send?  Cancels in 8 s"
         );
+    }
+
+    #[test]
+    fn the_turkish_pill_is_turkish_and_its_buttons_do_not_touch() {
+        let now = Instant::now();
+        let confirm = Confirm {
+            rect: Rect::new(800, 500, 100, 40),
+            text: "Gönder: basılsın mı?".to_owned(),
+            deadline: now + Duration::from_secs(10),
+            turkish: true,
+        };
+        assert_eq!(
+            pill_text(&confirm, now),
+            "Gönder: basılsın mı?  10 sn sonra iptal"
+        );
+        let font = crate::text::TextFont::system();
+        let layout = pill_layout(
+            &confirm,
+            font.as_ref(),
+            1.5,
+            now,
+            Rect::new(0, 0, 1920, 1080),
+        );
+        assert!(layout.cancel.x + layout.cancel.w < layout.now.x);
+        assert!(layout.now.x + layout.now.w < layout.window.w);
+        let painted = paint_pill(&confirm, &layout, font.as_ref(), 1.5, now).unwrap();
+        if let Ok(path) = std::env::var("SKYNET_TEST_PILL") {
+            let mut raw = painted.width().to_le_bytes().to_vec();
+            raw.extend(painted.height().to_le_bytes());
+            raw.extend(painted.data());
+            std::fs::write(path, raw).unwrap();
+        }
     }
 
     #[test]

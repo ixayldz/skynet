@@ -36,7 +36,8 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
   another window comes to the front. `skynet mcp` act and `skynet live` keep one gate per session, never treat a
   line as the user's words and map x y to the last image. See `06-SAFETY.md` §§2–3c.
 - [m] T7.5 Panel: push-to-talk session, Drive mode switch with an explanation, failure advice with the original reason.
-  Checked by hand up to the missing-key message. A spoken task with a real microphone and speech key is still open.
+  The spoken path now runs end to end with the real microphone (T7.8). Speech recognition itself is still unchecked:
+  no OpenAI key and no local model were available, see the T7.8 test steps.
 - [x] T7.6 New `apps` suite with 26 tasks in Chrome, Edge, Calculator, Notepad, WordPad, Word, Excel and File Explorer.
   [46 of 52 attempts passed](BENCHMARKS.md#real-applications-apps-suite). The runs exposed and led to fixes for: Excel
   cells and Word's Find box that accept a value without storing it, scrolling by a few pixels and with the wrong sign,
@@ -46,11 +47,33 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
   Building the tests offline with `target/ort-offline` also needs `LINK="DirectML.lib dxcore.lib"`.
   Final checks on Windows: formatting, workspace Clippy with denied warnings, 679 tests passed, 0 failed, 16 ignored.
   The latency check and the two-window background test passed separately.
-- [ ] T7.3 Run matched Windows trials with comparable setups and publish coverage, failures and costs.
+- [x] T7.7 Evidence for "done": a file journal watches the local drives during live tasks (names only) and the planner
+  refuses `done` when the files contradict it: nothing saved, a copy elsewhere while the open document stayed
+  unchanged, another folder than "the same folder", `x.txt.txt`, or only blank text typed for a "write" task. The model
+  gets `on disk:` notes, the user the path of each written file. Background mode can now place the caret in classic
+  text fields (`keys ctrl+end|ctrl+home|ctrl+a`), so text can be added to a long note without replacing it.
+  Silent models are asked once more; Background keys are judged in the observed window. Two rounds of the 27-task
+  `apps` suite: [47 of 52 counted attempts passed and none reported done while its check failed](BENCHMARKS.md#after-the-evidence-checks-t77-t78)
+  (before: 5 of 6 failures said done). The eval runner now waits for closed windows before the next attempt.
+  Final checks on Windows: formatting, workspace Clippy with denied warnings, 704 tests passed (703 + 1 doc), 0 failed,
+  17 ignored. Committed together with T7.8 because both change the planner and the voice session.
+- [m] T7.8 Spoken task end to end. Questions of the planner are shown, spoken and answered by the next sentence; a task
+  with an answer is never saved as a routine. The confirmation pill and its buttons follow the language. File
+  Explorer's rename box no longer counts as a password field. The talk key works from software keyboards while Skynet
+  acts. Tried with the real microphone and loudspeaker: a local test server replaced only speech recognition and
+  answered with the sentence that was played. Silence with the key held: "no speech heard". "Aşağı kaydır": reflex
+  scroll in 3–4 ms. "Notun sonuna adımı yaz ve kaydet" → question → "Deniz": written at the end of a 120-line note and
+  saved, from the CLI and from the panel. "Gönder düğmesine bas" → pill → "Evet": sent. One of four very short
+  answers played quietly was not taken for speech, and the model once invented a name (prompt rule added).
+ with comparable setups and publish coverage, failures and costs.
 
 ### Phase 7 acceptance
 
-0. T7.5: store an OpenAI key in Settings, press Start voice in the panel, click Notepad, hold Ctrl+Space and say
+0. T7.8: with an OpenAI key in Settings (or `[models] stt` pointing to a local Whisper server), start voice in the
+   panel in Background, click a long Notepad note, hold Ctrl+Space and say "Notun sonuna adımı yaz ve kaydet". Answer
+   the question by voice and check the end of the file and the "Diskteki dosya" line. Say "Gönder düğmesine bas" in the
+   fixture app and answer "evet". This checks speech recognition, the only part tried with a stand-in.
+   T7.5: store an OpenAI key in Settings, press Start voice in the panel, click Notepad, hold Ctrl+Space and say
    "Merhaba yaz" in Dry run. Check the transcript, the simulated step and that Esc twice ends the session. Repeat in
    Drive on an empty document and answer one confirmation by voice.
 

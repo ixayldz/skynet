@@ -101,7 +101,7 @@ These do not depend on `policy.toml`, which may be old or shortened. `confirmati
 | `builtin:delete` | the same for delete, remove, sil, kaldır, "Don't save", Kaydetme… |
 | `builtin:pay` | the same for pay, buy, satın al, havale, siparişi onayla… |
 | `builtin:send-keys` | Ctrl+Enter, or Alt+S in Outlook. Not in document apps such as Word or Excel |
-| `builtin:enter` | Enter, or typed text with a line break, in a field that may send or submit, or when the focus is unknown. Not in search, address and file name fields, File Explorer or document apps |
+| `builtin:enter` | Enter, or typed text with a line break, in a field that may send or submit, or when the focus is unknown. Not in search, address and file name fields, File Explorer or document apps. Background mode judges the observed window, where its keys go; Drive judges the window in front |
 | `builtin:open-program` | `open` on a path to a program or an installer |
 
 Letters are folded first, so capitals and Turkish letters do not matter. Lists, text and other elements only count
@@ -127,7 +127,7 @@ refused without one or after the window moved.
 
 ## 4. Confirmation flow
 1. Gate returns `Confirm` → executor pauses the action queue (later lines keep being parsed and gated but not run).
-2. Overlay shows a pill at the target: "Press **Send** in 10 s — Cancel / Now" (+ reason). Voice: "Gönderiyorum, onaylıyor
+2. Overlay shows a pill at the target: "Press **Send**? Cancels in 10 s — Cancel / Now". Voice: "Gönderiyorum, onaylıyor
    musun?" if TTS on. User answers by click, Enter/Esc, or voice "evet/hayır/yes/no".
 3. Timeout → **cancel** (safe default). Cancel → the planner gets `notes: user cancelled "<line>"` and must replan or ask.
 4. Every decision is written to the audit log.

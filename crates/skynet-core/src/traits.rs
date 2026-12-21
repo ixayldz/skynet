@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use crate::error::CoreError;
 use crate::ir::{Action, ActionOutcome, ObsId, Point, Rect, Target};
@@ -106,6 +106,54 @@ pub trait Perceiver: Send + Sync {
     async fn live_focus(&self) -> Option<LiveFocus> {
         None
     }
+}
+
+/// What happened to a file or folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileEvent {
+    /// It is new.
+    Created,
+    /// Its content was written.
+    Modified,
+    /// It was renamed or moved within a folder.
+    Renamed {
+        /// Full path before.
+        from: String,
+    },
+    /// It is gone.
+    Removed,
+}
+
+/// One changed file or folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileChange {
+    /// Full path.
+    pub path: String,
+    /// The latest event, except that a new file stays `Created` while it is written.
+    pub event: FileEvent,
+    /// It is a folder.
+    pub folder: bool,
+}
+
+/// Which files changed on this computer while a task ran: evidence for "saved", taken from
+/// the file system instead of the model's word. Contents are never read.
+///
+/// Implemented by `skynet-runtime`; faked for tests.
+pub trait FileJournal: Send + Sync {
+    /// Forgets earlier changes (a new task starts).
+    fn reset(&self);
+
+    /// Changes since the last reset, oldest first, one entry per path.
+    fn changes(&self) -> Vec<FileChange>;
+
+    /// False when changes may be missing, so "nothing was saved" cannot be concluded.
+    fn complete(&self) -> bool;
+
+    /// A counter that grows with every change.
+    fn subscribe(&self) -> watch::Receiver<u64>;
+
+    /// Existing files on the command line of process `pid`: the documents it was opened with.
+    fn documents(&self, pid: u32) -> Vec<String>;
 }
 
 /// Context for one actuator call.

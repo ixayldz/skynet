@@ -259,6 +259,13 @@ impl Actuator for WindowsActuator {
                 let (from, to) = (to_screen(from, frame), to_screen(to, frame));
                 self.inject(move |inj| inj.drag(from, to, button)).await
             }
+            Action::Keys { chord } if !drive => match ctx.hwnd {
+                Some(hwnd) => match skynet_input::post_caret(hwnd, &chord) {
+                    Ok(()) => ActionOutcome::Ok,
+                    Err(reason) => ActionOutcome::Refused(reason),
+                },
+                None => ActionOutcome::Refused("no target window for background keys".to_owned()),
+            },
             // Windows shortcuts work from anywhere; other keys go to the window in front.
             Action::Keys { chord }
                 if !switches_window(&chord)

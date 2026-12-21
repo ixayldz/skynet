@@ -62,19 +62,19 @@ pub struct WindowsOverlay {
 }
 
 impl WindowsOverlay {
-    /// Starts the overlay thread and creates its windows.
+    /// Starts the overlay thread and creates its windows; the pill is Turkish or English.
     ///
     /// # Errors
     /// Fails when the windows cannot be created or cannot be excluded from capture
     /// (Windows 10 before 2004): an overlay the model could see is worse than none.
-    pub fn start() -> std::io::Result<Arc<Self>> {
+    pub fn start(turkish: bool) -> std::io::Result<Arc<Self>> {
         let (tx, rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let on_confirm: ConfirmHandler = Arc::new(Mutex::new(None));
         let handler = Arc::clone(&on_confirm);
         let join = std::thread::Builder::new()
             .name("skynet-overlay".to_owned())
-            .spawn(move || run(&rx, &ready_tx, handler))?;
+            .spawn(move || run(&rx, &ready_tx, handler, turkish))?;
         match ready_rx.recv() {
             Ok(Ok(thread_id)) => Ok(Arc::new(Self {
                 tx: Mutex::new(tx),
@@ -162,6 +162,7 @@ fn run(
     rx: &mpsc::Receiver<OverlayCmd>,
     ready: &mpsc::SyncSender<Result<u32, String>>,
     on_confirm: ConfirmHandler,
+    turkish: bool,
 ) {
     // SAFETY: plain queries.
     let (thread_id, dpi) = unsafe { (GetCurrentThreadId(), GetDpiForSystem()) };
@@ -189,7 +190,10 @@ fn run(
     let scale = dpi.max(96) as f32 / 96.0;
     STATE.with_borrow_mut(|state| {
         *state = Some(State {
-            scene: Scene::new(scale),
+            scene: Scene {
+                turkish,
+                ..Scene::new(scale)
+            },
             font: TextFont::system(),
             layers,
             pill,

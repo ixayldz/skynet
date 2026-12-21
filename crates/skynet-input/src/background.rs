@@ -7,7 +7,7 @@
 
 use std::ffi::c_void;
 
-use skynet_core::ir::{MouseButton, Point};
+use skynet_core::ir::{Key, MouseButton, Point};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -20,6 +20,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const MK_LBUTTON: usize = 0x0001;
 const MK_RBUTTON: usize = 0x0002;
 const MK_MBUTTON: usize = 0x0010;
+
+/// Edit control messages (WinUser.h): select a range, scroll to the caret.
+const EM_SETSEL: u32 = 0x00B1;
+const EM_SCROLLCARET: u32 = 0x00B7;
 
 /// Window class prefixes of UI stacks that ignore posted mouse/keyboard messages.
 const MODERN_CLASS_PREFIXES: [&str; 11] = [
@@ -103,6 +107,46 @@ pub fn post_click(
 /// # Errors
 /// Returns a plain-language refusal when no classic control has the keyboard focus.
 pub fn post_text(top: isize, text: &str) -> Result<(), String> {
+    let focus = focused_control(top)?;
+    for unit in text_units(text) {
+        post(focus, WM_CHAR, WPARAM(usize::from(unit)), LPARAM(1))?;
+    }
+    Ok(())
+}
+
+/// The selection a caret shortcut makes in an edit control, as the arguments of `EM_SETSEL`:
+/// `ctrl+end`, `ctrl+home` and `ctrl+a`. Positions after the text mean its end.
+fn caret_range(chord: &[Key]) -> Option<(usize, isize)> {
+    const AFTER_ALL: i32 = i32::MAX;
+    match chord {
+        [Key::Ctrl, Key::End] => Some((AFTER_ALL.unsigned_abs() as usize, AFTER_ALL as isize)),
+        [Key::Ctrl, Key::Home] => Some((0, 0)),
+        [Key::Ctrl, Key::Char('a' | 'A')] => Some((0, -1)),
+        _ => None,
+    }
+}
+
+/// Moves the caret of the focused edit control of `top`'s thread like the shortcut would.
+///
+/// # Errors
+/// Returns a plain-language refusal for other shortcuts and other controls.
+pub fn post_caret(top: isize, chord: &[Key]) -> Result<(), String> {
+    let (from, to) =
+        caret_range(chord).ok_or_else(|| "this shortcut needs Drive mode".to_owned())?;
+    let focus = focused_control(top)?;
+    let class = class_name(focus);
+    let name = class.to_ascii_lowercase();
+    if name != "edit" && !name.starts_with("richedit") {
+        return Err(format!(
+            "needs Drive mode: the focused `{class}` is not a plain text field"
+        ));
+    }
+    post(focus, EM_SETSEL, WPARAM(from), LPARAM(to))?;
+    post(focus, EM_SCROLLCARET, WPARAM(0), LPARAM(0))
+}
+
+/// The classic control that has the keyboard focus in the window `top`.
+fn focused_control(top: isize) -> Result<HWND, String> {
     let top_hwnd = HWND(top as *mut c_void);
     // SAFETY: reads the thread id of a window handle; a stale handle yields 0.
     let thread = unsafe { GetWindowThreadProcessId(top_hwnd, None) };
@@ -121,10 +165,7 @@ pub fn post_text(top: isize, text: &str) -> Result<(), String> {
         return Err("no control in the target window has the keyboard focus".to_owned());
     }
     check_target(focus, Some(top))?;
-    for unit in text_units(text) {
-        post(focus, WM_CHAR, WPARAM(usize::from(unit)), LPARAM(1))?;
-    }
-    Ok(())
+    Ok(focus)
 }
 
 /// UTF-16 units to post as `WM_CHAR`; `\n` becomes `\r` (what Enter produces).
@@ -207,6 +248,21 @@ mod tests {
         assert_eq!(make_lparam(10, 20), (20 << 16) | 10);
         assert_eq!(make_lparam(-1, 0), 0xFFFF);
         assert_eq!(make_lparam(0, -1), 0xFFFF_0000_u32 as isize);
+    }
+
+    #[test]
+    fn only_caret_shortcuts_are_translated() {
+        assert_eq!(caret_range(&[Key::Ctrl, Key::Home]), Some((0, 0)));
+        assert_eq!(caret_range(&[Key::Ctrl, Key::Char('a')]), Some((0, -1)));
+        let (from, to) = caret_range(&[Key::Ctrl, Key::End]).unwrap();
+        assert!(from > 1_000_000 && to > 1_000_000);
+        for chord in [
+            &[Key::Ctrl, Key::Char('s')][..],
+            &[Key::End],
+            &[Key::Ctrl, Key::Shift, Key::End],
+        ] {
+            assert_eq!(caret_range(chord), None, "{chord:?}");
+        }
     }
 
     #[test]

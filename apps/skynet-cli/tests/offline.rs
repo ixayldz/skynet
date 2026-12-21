@@ -8,7 +8,7 @@ fn validates_bundled_suites_without_a_profile_or_setup() {
         ("bilingual", 14),
         ("basic", 10),
         ("office", 2),
-        ("apps", 26),
+        ("apps", 27),
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_skynet"))
             .env("SKYNET_HOME", home.path())

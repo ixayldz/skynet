@@ -64,6 +64,9 @@ PttUp → close mic → STT Final → brain.on_final(text)
 ```
 If the hold is shorter than 250 ms, treat it as a tap: toggle the panel instead of recording.
 
+Where a transcript goes, in this order: a yes/no answer while a confirmation waits, a stop command, the answer to an
+open question of the planner, and only then a new task.
+
 ## 6. Live session (`skynet live`, Phase 5, T5.5)
 - `skynet live [--provider openai[:model]|gemini[:model]] [--mode M] [--hwnd H] [--voice V] [--barge-in] [--images]`.
   Asks before starting (`--yes` skips), needs the Esc×2 guard in every mode (it listens and may act), shows the mic

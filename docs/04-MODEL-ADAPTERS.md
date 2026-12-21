@@ -210,6 +210,8 @@ detected capabilities.
 - Connect timeout 5 s; first-token timeout 20 s (configurable); total per turn 120 s.
 - Retry **once** on `Network`, `Overloaded`, `RateLimited` (wait `retry_after` or 1 s, max 10 s) **only if no action of
   this turn has been dispatched**.
+- The planner asks **once more** when the model stays silent (`Timeout` before any text of the turn arrived): nothing of
+  that turn was parsed or run. A second silence fails the task.
 - `CancellationToken` cancels the HTTP stream immediately (kill switch, user barge-in, new task).
 - One shared `reqwest::Client` per base URL (connection pooling, HTTP/2). `warm()` sends a cheap request
   (e.g. `HEAD` or models list) to open TLS early when the user starts speaking.

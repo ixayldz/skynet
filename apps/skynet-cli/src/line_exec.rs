@@ -277,7 +277,7 @@ pub(crate) async fn act_line(
                 Arc::clone(&ctx.confirm),
                 Arc::clone(&ctx.terminal),
                 ctx.speaker.clone(),
-                ctx.config.language,
+                crate::desktop::text_language(ctx.config.language),
                 ctx.voice_answers,
                 Duration::from_secs(ctx.config.safety.confirm_timeout_s),
             );

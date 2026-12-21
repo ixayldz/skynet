@@ -172,8 +172,9 @@ fn is_document_app(process: &str) -> bool {
 fn enter_may_submit(focus: Option<&UiNode>, process: &str) -> Option<Verdict> {
     let ask = |reason: &str| Some(Verdict::confirm(reason, "builtin:enter"));
     let Some(node) = focus else {
-        // The Start menu runs its best match; what may be typed there is a hard rule.
-        return if is_launcher(process) {
+        // The Start menu runs its best match; what may be typed there is a hard rule. A
+        // document program has no field that sends.
+        return if is_launcher(process) || is_document_app(process) {
             None
         } else {
             ask("Enter goes to an unknown element and may send or submit")
@@ -455,6 +456,7 @@ mod tests {
         assert!(asks("edit", "Email", "chrome.exe"));
         assert!(asks("edit", "Terminal 1, powershell", "Code.exe"));
         assert!(enter_may_submit(None, "chrome.exe").is_some());
+        assert!(enter_may_submit(None, "notepad.exe").is_none());
         assert!(!asks("edit", "Address and search bar", "chrome.exe"));
         assert!(!asks("combobox", "Ara", "chrome.exe"));
         assert!(!asks("document", "Metin Düzenleyici", "notepad.exe"));

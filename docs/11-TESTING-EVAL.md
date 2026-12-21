@@ -101,9 +101,10 @@ Suites:
 - `office` (Phase 4): Excel/Word basics if installed; skipped otherwise.
   Run with `--desktop` to edit a temporary CSV in Excel and plain text in Word. Detection covers
   Microsoft Office/root/Office16 in standard Program Files directories. Close Office first in a test account.
-- `apps` (26 tasks, 14 TR and 12 EN): Chrome, Edge, Calculator, Notepad, WordPad, Excel, Word and File Explorer with
+- `apps` (27 tasks, 15 TR and 12 EN): Chrome, Edge, Calculator, Notepad, WordPad, Excel, Word and File Explorer with
   `--desktop`. Results are read from the page title, the element tree or the saved file, never from the agent's own
-  report. 12 tasks run in Background. 14 need Drive (`allow_drive_mode = true`) and take the mouse and keyboard.
+  report. 13 tasks run in Background. 14 need Drive (`allow_drive_mode = true`) and take the mouse and keyboard.
+  The runner waits until the windows of one attempt are gone before the next starts.
 - `skynet eval --suite waa --dir <bundle>` imports local WindowsAgentArena evaluator output offline.
   Put the selected benchmark manifest at `<bundle>/test_all.json` (e.g. `{"notepad":["task-id"]}`)
   and arrange the model folders from one evaluation setting as

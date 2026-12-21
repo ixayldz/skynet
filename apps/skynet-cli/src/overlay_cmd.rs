@@ -11,7 +11,7 @@ use skynet_runtime::WindowsOverlay;
 use crate::EnvironmentError;
 
 pub fn demo() -> anyhow::Result<()> {
-    let overlay = WindowsOverlay::start().map_err(|e| EnvironmentError(e.to_string()))?;
+    let overlay = WindowsOverlay::start(false).map_err(|e| EnvironmentError(e.to_string()))?;
     overlay.on_confirm(|choice| eprintln!("pill clicked: {choice:?}"));
     let step = |label: &str, cmds: Vec<OverlayCmd>, ms: u64| {
         eprintln!("{label}");

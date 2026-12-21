@@ -65,6 +65,13 @@ pub trait Actuator: Send + Sync {             // impl: skynet-input + skynet-uia
     async fn execute(&self, action: &Action, ctx: &ExecContext) -> Result<ActionOutcome>;
     async fn release_all(&self);              // release held keys/buttons (kill switch, panic)
 }
+pub trait FileJournal: Send + Sync {          // impl: skynet-runtime; evidence for "saved" (07-BRAIN.md §7)
+    fn reset(&self);
+    fn changes(&self) -> Vec<FileChange>;     // names only, never contents
+    fn complete(&self) -> bool;               // false: changes may be missing
+    fn subscribe(&self) -> watch::Receiver<u64>;
+    fn documents(&self, pid: u32) -> Vec<String>;                     // files the program was opened with
+}
 pub trait ModelAdapter: Send + Sync { /* see 04-MODEL-ADAPTERS.md */ }
 pub trait Speech: Send + Sync { /* STT/TTS, see 08-AUDIO.md */ }
 pub trait Overlay: Send + Sync {              // impl: skynet-overlay; fake for tests
@@ -82,6 +89,7 @@ Fakes for every trait live in `skynet-core::fakes` (behind feature `fakes`) so b
 | **Hook thread** (message loop, high priority) | skynet-guard | `WH_KEYBOARD_LL`/`WH_MOUSE_LL` need a message loop; callbacks must return in < 1 ms | `watch` kill flag + `broadcast` user-input events |
 | **Capture thread** | skynet-capture | WGC frame-arrived callbacks + D3D11 device | `watch` latest frame (always newest, drops old) |
 | **Overlay thread** (message loop) | skynet-overlay | window + rendering | `mpsc` OverlayCmd |
+| **File threads** (one per local drive, only during a task) | skynet-runtime | waiting for change records blocks | shared list + `watch` counter |
 | **Audio thread** | skynet-audio | real-time mic callback | ring buffer → `mpsc` chunks |
 
 Rules:

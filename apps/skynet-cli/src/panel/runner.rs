@@ -1,14 +1,14 @@
 use crate::run_cmd::{RunArgs, run_panel};
-use skynet_core::Mode;
+use skynet_core::{Mode, config::Language};
 use std::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
 
 pub(super) fn start(
     task: String,
     mode: Mode,
-    hwnd: Option<isize>,
     expected: Option<String>,
     no_model: bool,
+    tr: bool,
     stop: CancellationToken,
     updates: Sender<String>,
 ) -> anyhow::Result<()> {
@@ -22,12 +22,13 @@ pub(super) fn start(
             mode,
             planner: None,
             decider: None,
-            hwnd,
+            hwnd: None,
             yes: false,
-            no_wait: hwnd.is_some(),
+            no_wait: false,
             no_overlay: false,
             no_reflex: false,
             no_recipe: false,
+            language: Some(if tr { Language::Tr } else { Language::En }),
         },
         stop,
         updates,

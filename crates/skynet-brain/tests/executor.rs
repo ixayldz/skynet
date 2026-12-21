@@ -204,6 +204,10 @@ fn drive_only_set() {
     assert!(drive_only(&Action::Keys {
         chord: vec![Key::Enter]
     }));
+    // Placing the caret in a text field has a message of its own.
+    assert!(!drive_only(&Action::Keys {
+        chord: vec![Key::Ctrl, Key::End]
+    }));
     assert!(!drive_only(&Action::Invoke { el: el(1) }));
     assert!(!drive_only(&Action::Type {
         text: "x".to_owned()

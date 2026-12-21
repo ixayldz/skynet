@@ -193,6 +193,7 @@ impl Panel {
         let task = self.task.trim().to_owned();
         let mode = self.mode;
         let no_model = self.no_model;
+        let tr = self.tr;
         let expected = (matches!(mode, Mode::Background | Mode::Drive)
             && !self.expected.trim().is_empty())
         .then(|| std::mem::take(&mut self.expected));
@@ -202,7 +203,7 @@ impl Panel {
         let repaint = ctx.clone();
         ctx.send_viewport_cmd(Window::Minimized(true));
         let worker = thread::spawn(move || {
-            let result = runner::start(task, mode, None, expected, no_model, token, sender);
+            let result = runner::start(task, mode, expected, no_model, tr, token, sender);
             repaint.request_repaint();
             result
         });

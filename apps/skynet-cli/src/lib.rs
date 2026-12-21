@@ -18,6 +18,7 @@ use tokio::sync::broadcast;
 
 mod act;
 mod artifact;
+mod asking;
 mod compare;
 mod confirm;
 mod desktop;
@@ -628,6 +629,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             no_overlay,
             no_reflex,
             no_recipe,
+            language: None,
         }),
         Some(Command::Live {
             provider,

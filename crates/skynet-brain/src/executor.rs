@@ -19,18 +19,29 @@ pub type KillCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 ///
 /// Background mode can do element actions through UI Automation, pixel clicks/scrolls and
 /// typing through posted messages, and `open`; holding keys, dragging, moving the pointer
-/// and key chords need `SendInput`.
+/// and key chords need `SendInput`. Only the shortcuts that place the caret in a text field
+/// have a message of their own.
 #[must_use]
 pub fn drive_only(action: &Action) -> bool {
+    if let Action::Keys { chord } = action {
+        return !places_caret(chord);
+    }
     matches!(
         action,
         Action::Move { .. }
             | Action::Drag { .. }
-            | Action::Keys { .. }
             | Action::Hold { .. }
             | Action::Release { .. }
             | Action::HoldMouse { .. }
             | Action::ReleaseMouse { .. }
+    )
+}
+
+/// `ctrl+end`, `ctrl+home` and `ctrl+a`.
+fn places_caret(chord: &[Key]) -> bool {
+    matches!(
+        chord,
+        [Key::Ctrl, Key::End | Key::Home | Key::Char('a' | 'A')]
     )
 }
 
@@ -84,6 +95,13 @@ impl Executor {
         }
         match ctx.mode {
             Mode::Guide => return ActionOutcome::Refused("guide mode never acts".to_owned()),
+            Mode::Background if drive_only(action) && matches!(action, Action::Keys { .. }) => {
+                return ActionOutcome::Refused(
+                    "this shortcut needs Drive mode (real keyboard input); here only ctrl+end, \
+                     ctrl+home and ctrl+a work, in text fields. Use a menu item or button instead"
+                        .to_owned(),
+                );
+            }
             Mode::Background if drive_only(action) => {
                 return ActionOutcome::Refused(format!(
                     "`{}` needs Drive mode (real keyboard/mouse input)",

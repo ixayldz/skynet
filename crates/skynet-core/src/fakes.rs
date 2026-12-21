@@ -6,13 +6,14 @@ use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use crate::error::CoreError;
 use crate::ir::{Action, ActionOutcome};
 use crate::obs::Observation;
 use crate::traits::{
-    Actuator, ExecContext, LiveFocus, ObserveRequest, Overlay, OverlayCmd, Perceiver, UiChange,
+    Actuator, ExecContext, FileChange, FileJournal, LiveFocus, ObserveRequest, Overlay, OverlayCmd,
+    Perceiver, UiChange,
 };
 
 /// Locks a mutex, recovering the data if a test panicked while holding it.
@@ -184,6 +185,62 @@ impl FakeOverlay {
 impl Overlay for FakeOverlay {
     fn show(&self, cmd: OverlayCmd) {
         lock(&self.commands).push(cmd);
+    }
+}
+
+/// Fake file journal: reports the changes a test pushed.
+#[derive(Debug)]
+pub struct FakeFileJournal {
+    changes: Mutex<Vec<FileChange>>,
+    documents: Vec<String>,
+    complete: bool,
+    version: watch::Sender<u64>,
+}
+
+impl FakeFileJournal {
+    /// A journal in which every process has `documents` on its command line.
+    #[must_use]
+    pub fn new<const N: usize>(documents: [&str; N]) -> Self {
+        Self {
+            changes: Mutex::default(),
+            documents: documents.map(str::to_owned).to_vec(),
+            complete: true,
+            version: watch::channel(0).0,
+        }
+    }
+
+    /// The same journal, but with changes missing.
+    #[must_use]
+    pub fn with_gaps(mut self) -> Self {
+        self.complete = false;
+        self
+    }
+
+    /// Reports one more change.
+    pub fn push(&self, change: FileChange) {
+        lock(&self.changes).push(change);
+        self.version.send_modify(|version| *version += 1);
+    }
+}
+
+impl FileJournal for FakeFileJournal {
+    /// Keeps the changes: tests push them before the task starts.
+    fn reset(&self) {}
+
+    fn changes(&self) -> Vec<FileChange> {
+        lock(&self.changes).clone()
+    }
+
+    fn complete(&self) -> bool {
+        self.complete
+    }
+
+    fn subscribe(&self) -> watch::Receiver<u64> {
+        self.version.subscribe()
+    }
+
+    fn documents(&self, _pid: u32) -> Vec<String> {
+        self.documents.clone()
     }
 }
 

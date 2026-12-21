@@ -81,6 +81,8 @@ pub struct Confirm {
     pub text: String,
     /// When the countdown ends.
     pub deadline: Instant,
+    /// Turkish buttons and countdown instead of English ones.
+    pub turkish: bool,
 }
 
 /// Everything on screen.
@@ -88,6 +90,8 @@ pub struct Confirm {
 pub struct Scene {
     /// Pixels per 96-DPI pixel.
     pub scale: f32,
+    /// Turkish pill instead of an English one.
+    pub turkish: bool,
     /// Pointer position (for the idle/listening companion).
     pub pointer: Point,
     /// The companion, if shown.
@@ -112,6 +116,7 @@ impl Scene {
     pub fn new(scale: f32) -> Self {
         Self {
             scale: scale.max(0.5),
+            turkish: false,
             pointer: Point::new(0, 0),
             companion: None,
             target: None,
@@ -140,6 +145,7 @@ impl Scene {
                     rect,
                     text,
                     deadline: now + Duration::from_secs(u64::from(seconds.max(1))),
+                    turkish: self.turkish,
                 });
             }
             OverlayCmd::Ink(ink) => {

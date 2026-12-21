@@ -18,6 +18,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_IsValuePatternAvailablePropertyId, UIA_PROPERTY_ID, UIA_RuntimeIdPropertyId,
     UIA_ValueValuePropertyId,
 };
+use windows::Win32::UI::WindowsAndMessaging::{ES_PASSWORD, GWL_STYLE, GetWindowLongPtrW};
 use windows::core::{BOOL, BSTR};
 
 use crate::SnapshotOptions;
@@ -236,9 +237,11 @@ fn extract_node(element: &IUIAutomationElement, depth: u16) -> UiNode {
 
     node.patterns = patterns;
     // SAFETY: IsPassword is cached for every node on this UIA thread.
-    node.is_password = protected(unsafe {
+    let answer = unsafe {
         element.GetCachedPropertyValueEx(UIA_IsPasswordPropertyId, requires_password_flag(&node))
-    });
+    };
+    node.is_password = password_flag(answer)
+        .unwrap_or_else(|| node.control_type != "edit" || !is_plain_edit(element));
     node.bounds = bounds;
     node.enabled = enabled;
     node.focusable = focusable;
@@ -298,17 +301,42 @@ pub(crate) fn requires_password_flag(node: &UiNode) -> bool {
 
 pub(crate) fn currently_protected(element: &IUIAutomationElement, strict: bool) -> bool {
     // SAFETY: The live element belongs to the calling UIA thread.
-    protected(unsafe { element.GetCurrentPropertyValueEx(UIA_IsPasswordPropertyId, strict) })
+    let answer = unsafe { element.GetCurrentPropertyValueEx(UIA_IsPasswordPropertyId, strict) };
+    password_flag(answer).unwrap_or_else(|| !is_plain_edit(element))
 }
 
-fn protected(result: windows::core::Result<windows::Win32::System::Variant::VARIANT>) -> bool {
-    let Ok(value) = result.map(OwnedVariant) else {
-        return true;
-    };
+/// The reported password flag, or `None` when the program does not report one.
+fn password_flag(
+    result: windows::core::Result<windows::Win32::System::Variant::VARIANT>,
+) -> Option<bool> {
+    let value = result.map(OwnedVariant).ok()?;
     // SAFETY: only access the boolean union member after checking the variant tag.
     unsafe {
         let data = &value.0.Anonymous.Anonymous;
-        data.vt != windows::Win32::System::Variant::VT_BOOL || data.Anonymous.boolVal.0 != 0
+        (data.vt == windows::Win32::System::Variant::VT_BOOL).then(|| data.Anonymous.boolVal.0 != 0)
+    }
+}
+
+/// Whether a window class and style belong to a classic edit box that shows its text.
+fn shows_its_text(class: &str, style: isize) -> bool {
+    let class = class.to_ascii_lowercase();
+    let password = isize::try_from(ES_PASSWORD).unwrap_or(isize::MAX);
+    (class == "edit" || class.starts_with("richedit")) && style != 0 && style & password == 0
+}
+
+/// A classic edit box that shows its text, such as the name box when renaming a file. Only
+/// consulted when UI Automation reports no password flag.
+fn is_plain_edit(element: &IUIAutomationElement) -> bool {
+    // SAFETY: reads the element's window handle, then only the class and style of that window.
+    unsafe {
+        let Ok(hwnd) = element.CurrentNativeWindowHandle() else {
+            return false;
+        };
+        !hwnd.0.is_null()
+            && shows_its_text(
+                &WindowInfo::from_hwnd(hwnd).class_name,
+                GetWindowLongPtrW(hwnd, GWL_STYLE),
+            )
     }
 }
 
@@ -359,9 +387,9 @@ mod password_tests {
     }
 
     #[test]
-    fn only_explicit_boolean_false_permits_access() {
-        assert!(protected(Err(windows::core::Error::empty())));
-        assert!(protected(Ok(VARIANT::default())));
+    fn only_an_explicit_boolean_counts_as_an_answer() {
+        assert_eq!(password_flag(Err(windows::core::Error::empty())), None);
+        assert_eq!(password_flag(Ok(VARIANT::default())), None);
         for flag in [true, false] {
             let mut value = VARIANT::default();
             // SAFETY: initialize a fresh VARIANT with the matching boolean tag and payload.
@@ -370,7 +398,19 @@ mod password_tests {
                 data.vt = VT_BOOL;
                 data.Anonymous.boolVal = flag.into();
             }
-            assert_eq!(protected(Ok(value)), flag);
+            assert_eq!(password_flag(Ok(value)), Some(flag));
         }
+    }
+
+    #[test]
+    fn only_edit_windows_that_show_their_text_are_plain() {
+        let visible = 0x5000_0080;
+        let password = visible | isize::try_from(ES_PASSWORD).unwrap();
+        assert!(shows_its_text("Edit", visible));
+        assert!(shows_its_text("RichEdit20W", visible));
+        assert!(!shows_its_text("Edit", password));
+        // An unreadable style or an unknown window class proves nothing.
+        assert!(!shows_its_text("Edit", 0));
+        assert!(!shows_its_text("Chrome_WidgetWin_1", visible));
     }
 }

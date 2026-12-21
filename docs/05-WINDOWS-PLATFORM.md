@@ -89,7 +89,7 @@ Enable only the features you need in each crate's `Cargo.toml`. Typical features
 - Root: `ElementFromHandleBuildCache(hwnd, cacheRequest)` for the foreground window (`GetForegroundWindow`).
 - Walk cached children with `GetCachedChildren()` — **no live calls during the walk**.
 - Stop at max depth/max nodes (`03-ACTION-IR.md` §5). Skip offscreen subtrees.
-- **Password rule:** Omit `ValueValue` from the bulk cache. After pruning, read a value only for a retained value-pattern node with explicit cached and current `IsPassword=false`. Treat missing or failed metadata on input fields as protected. Recheck before an element action. In private mode, pin the allowed window before requesting its tree and check the returned process again.
+- **Password rule:** Omit `ValueValue` from the bulk cache. After pruning, read a value only for a retained value-pattern node with explicit cached and current `IsPassword=false`. Treat missing or failed metadata on input fields as protected, except a classic `Edit`/`RichEdit` window whose style lacks `ES_PASSWORD` (File Explorer's rename box reports nothing). Recheck before an element action. In private mode, pin the allowed window before requesting its tree and check the returned process again.
 - Output: `UiTree { nodes: Vec<UiNode>, focus: Option<usize>, window_title, process_name, pid, hwnd }`.
   Keep the `IUIAutomationElement` pointers in a thread-local map keyed by `ElementKey` for later actions
   (cleared on next snapshot except elements still referenced).
@@ -146,6 +146,8 @@ enabled, and its bbox moved less than 30 px; else return `ActionOutcome::Stale` 
   child via `ChildWindowFromPointEx`): `WM_LBUTTONDOWN/UP` with client coords. Works for classic Win32 apps; many
   modern apps ignore it. If the target is not a classic Win32 control, return `Refused("needs Drive mode")` and let the
   planner use an element action instead.
+- `type` posts `WM_CHAR` to the focused classic control. `keys ctrl+end`, `ctrl+home` and `ctrl+a` become `EM_SETSEL` in a
+  focused `Edit`/`RichEdit` control, so text can be added to a document without replacing it. Other shortcuts are refused.
 
 ### Open
 - `ShellExecuteExW` with `SEE_MASK_NOASYNC`; for apps by name use the Start menu index: resolve via
@@ -155,6 +157,16 @@ enabled, and its bbox moved less than 30 px; else return `ActionOutcome::Stale` 
 - A normal-integrity process cannot inject into elevated windows. Detect target integrity
   (`OpenProcessToken` + `GetTokenInformation(TokenIntegrityLevel)`); if higher, return
   `Refused("target runs as administrator")`. `uiAccess=true` signing is Phase 5 (T5.3).
+
+## 3a. File journal (`skynet-runtime/src/files.rs`)
+- One thread per local drive with overlapped `ReadDirectoryChangesW` on the root and everything below it. It starts with
+  the task (about 13 ms) and ends with it (`CancelIoEx`). Changes made after the start are not missed.
+- Records file names only. Skips Windows and installer folders, the recycle bin, AppData except Temp, lock and temporary
+  files. A rename from a temporary file counts as "saved", which is how Office writes.
+- A full buffer, an unreadable drive or a mapped network drive marks the journal incomplete, so nobody concludes
+  "nothing was saved". Empty card readers are ignored without a Windows message box.
+- `documents(pid)`: existing files on the command line of the target process (`NtQueryInformationProcess`,
+  `CommandLineToArgvW`), so the folder of the open document is known although the title only shows its name.
 
 ## 4. Guard: hooks, kill switch, user input (`skynet-guard`)
 
@@ -171,6 +183,8 @@ enabled, and its bbox moved less than 30 px; else return `ActionOutcome::Stale` 
   "assistive" profile 40 px) → `UserInput` event → current command stops.
 - **Push-to-talk:** hotkey hold detection (default Ctrl+Space): on down → `PttDown`, on release → `PttUp`. Swallow the
   Space while Ctrl is held so apps do not see it.
+  The hotkey also works from a software keyboard or remote desktop while UI Automation acts for Skynet, when other
+  unsigned injected keys are attributed to that call.
 - If either hook fails to install: `GuardStatus::Degraded`; live modes (Background/Drive) must refuse to start.
 - Watchdog: a timer checks the hook thread heartbeat every 2 s; if stale, re-install hooks; if that fails → kill.
 - Hook liveness: Windows silently unhooks a slow low-level hook while the thread keeps running, so the heartbeat

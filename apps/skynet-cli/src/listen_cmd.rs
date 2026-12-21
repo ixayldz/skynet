@@ -15,6 +15,7 @@ use skynet_uia::Uia;
 use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
+use crate::asking::AskHub;
 use crate::confirm::{ConfirmHub, parse_yes_no};
 use crate::prefetch::{Partials, Prefetcher};
 use crate::run_cmd::{
@@ -227,7 +228,7 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
     let no_model = panel.is_some_and(|panel| panel.no_model);
     let Prepared {
         paths,
-        config,
+        mut config,
         provider,
         adapter,
         decider,
@@ -237,6 +238,9 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
     } else {
         prepare(args.planner, args.decider)?
     };
+    if let Some(panel) = panel {
+        config.language = if panel.tr { Language::Tr } else { Language::En };
+    }
     check_drive_allowed(&config, args.mode)?;
     let catalog = crate::run_cmd::catalog(&paths)?;
     let stt_provider = args.stt.unwrap_or(&config.models.stt);
@@ -310,7 +314,8 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
     } else {
         (None, Vec::new())
     };
-    let screen = TaskContext::screen_overlay(args.no_overlay, &confirm);
+    let screen = TaskContext::screen_overlay(args.no_overlay, &confirm, config.language);
+    let ask = AskHub::new();
     anyhow::ensure!(
         panel.is_none() || !live || screen.is_some(),
         "confirmation overlay unavailable"
@@ -335,6 +340,7 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
         use_recipes: true,
         no_model,
         model_notes,
+        ask: Some(Arc::clone(&ask)),
         direct: Default::default(),
     };
     let overlay = context.overlay();
@@ -461,6 +467,10 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                         continue;
                     }
                     let reflex = grammar.match_text(&text, std::time::Instant::now());
+                    if reflex != Some(Reflex::Kill) && ask.is_waiting() {
+                        ask.answer(&text);
+                        continue;
+                    }
                     if reflex == Some(Reflex::Kill) {
                         eprintln!("stop");
                         kill_switch.trigger();

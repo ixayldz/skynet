@@ -269,4 +269,6 @@ The [Turkish competition plan](REKABET-PLANI.md) defines the benchmark, release 
 | T7.4 Safety gaps | 06-SAFETY §§1–3c | Ask for longer and capitalized Turkish names, keyboard sends, terminals and launchers, judge keys by the live focus, and keep one gate per MCP or live session |
 | T7.5 Panel voice, Drive setting and errors | 09-UI, 08-AUDIO | Speak tasks from the panel, turn Drive mode on with an explanation, and show the actual reason of a failure |
 | T7.6 Real application suite | 11-TESTING-EVAL §3 | Run 20–30 TR/EN tasks in installed programs with independent checks and publish the results |
+| T7.7 Evidence for "done" | 05-WINDOWS-PLATFORM §3a, 07-BRAIN §7 | Refuse `done` when the files on disk contradict it, tell the user where a file went, and re-measure the application suite |
+| T7.8 Spoken task end to end | 07-BRAIN §7, 08-AUDIO §5, 09-UI §1 | Answer questions and confirmations of a running task by voice, show the confirmation in the user's language, and try it with a real microphone |
 | T7.3 Matched Windows trials | 08-AUDIO, 11-TESTING-EVAL, RELEASE | Report voice interruption, safety, time and costs with comparable coverage and repeat trials on Windows 10 and 11 |

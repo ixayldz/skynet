@@ -73,6 +73,31 @@ unsafe extern "system" fn collect_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
     BOOL(1)
 }
 
+/// Whether texts should be Turkish: the setting, or the language of Windows for `auto`.
+pub fn is_turkish(language: skynet_core::config::Language) -> bool {
+    use skynet_core::config::Language;
+    const PRIMARY_LANGUAGE: u16 = 0x3ff;
+    const TURKISH: u16 = 0x1f;
+    match language {
+        Language::Tr => true,
+        Language::En => false,
+        // SAFETY: takes no arguments and returns the user's display language.
+        Language::Auto => unsafe {
+            windows::Win32::Globalization::GetUserDefaultUILanguage() & PRIMARY_LANGUAGE == TURKISH
+        },
+    }
+}
+
+/// The language of texts shown or spoken by Skynet itself; never `Auto`.
+pub fn text_language(language: skynet_core::config::Language) -> skynet_core::config::Language {
+    use skynet_core::config::Language;
+    if is_turkish(language) {
+        Language::Tr
+    } else {
+        Language::En
+    }
+}
+
 /// The pointer position in physical screen pixels.
 pub fn cursor_pos() -> Option<skynet_core::ir::Point> {
     let mut point = windows::Win32::Foundation::POINT::default();

@@ -132,8 +132,10 @@ impl Teardown {
         })
     }
 
-    fn close_new_windows(&self) {
+    /// Asks the task's windows to close; returns those it asked.
+    fn close_new_windows(&self) -> Vec<isize> {
         let pids: Vec<u32> = self.children.iter().map(Child::id).collect();
+        let mut closed = Vec::new();
         for window in top_windows() {
             let named = self
                 .close_title
@@ -141,8 +143,10 @@ impl Teardown {
                 .is_some_and(|title| title_matches(&window.title, title));
             if !self.before.contains(&window.hwnd) && (named || pids.contains(&window.pid)) {
                 close_window(window.hwnd);
+                closed.push(window.hwnd);
             }
         }
+        closed
     }
 
     /// Answers "save changes?" questions about test documents with "don't save". Ending the
@@ -170,15 +174,21 @@ impl Teardown {
         }
     }
 
-    fn running(&mut self) -> bool {
+    /// A started program still runs, or a closed window is still there. Store apps such as
+    /// Calculator close their window a moment later, and the next attempt would take it for
+    /// the user's window.
+    fn running(&mut self, closed: &[isize]) -> bool {
         self.children
             .iter_mut()
             .any(|child| matches!(child.try_wait(), Ok(None)))
+            || top_windows()
+                .iter()
+                .any(|window| closed.contains(&window.hwnd))
     }
 
-    fn wait_for_exit(&mut self, limit: Duration) -> bool {
+    fn wait_for_exit(&mut self, closed: &[isize], limit: Duration) -> bool {
         let deadline = Instant::now() + limit;
-        while self.running() {
+        while self.running(closed) {
             if Instant::now() >= deadline {
                 return false;
             }
@@ -190,11 +200,11 @@ impl Teardown {
 
 impl Drop for Teardown {
     fn drop(&mut self) {
-        self.close_new_windows();
+        let closed = self.close_new_windows();
         // A browser needs a moment to let go of its profile; apps with unsaved test text ask.
-        if !self.wait_for_exit(CLOSE_WAIT / 2) {
+        if !self.wait_for_exit(&closed, CLOSE_WAIT / 2) {
             self.discard_changes();
-            self.wait_for_exit(CLOSE_WAIT);
+            self.wait_for_exit(&closed, CLOSE_WAIT);
         }
         for child in &mut self.children {
             let _ = child.kill();

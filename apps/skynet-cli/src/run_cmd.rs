@@ -48,6 +48,8 @@ pub struct RunArgs<'a> {
     pub no_recipe: bool,
     pub expect_file: Option<&'a Path>,
     pub no_model: bool,
+    /// Language of the panel, instead of the saved setting.
+    pub language: Option<skynet_core::config::Language>,
 }
 
 #[derive(Debug)]
@@ -381,6 +383,8 @@ pub(crate) struct TaskContext {
     pub user_input: Option<Arc<AtomicU64>>,
     /// Optional planner notes for the vendor (`prompts/models/<vendor>.md`).
     pub model_notes: Option<String>,
+    /// Lets the next spoken sentence answer the planner's questions (voice sessions).
+    pub ask: Option<Arc<crate::asking::AskHub>>,
     /// Gate and picture shared by all direct action lines (`skynet mcp`, `skynet live`).
     pub direct: crate::line_exec::DirectSession,
 }
@@ -391,11 +395,12 @@ impl TaskContext {
     pub(crate) fn screen_overlay(
         no_overlay: bool,
         confirm: &Arc<ConfirmHub>,
+        language: skynet_core::config::Language,
     ) -> Option<Arc<dyn Overlay>> {
         if no_overlay {
             return None;
         }
-        match WindowsOverlay::start() {
+        match WindowsOverlay::start(crate::desktop::is_turkish(language)) {
             Ok(overlay) => {
                 let hub = Arc::clone(confirm);
                 overlay.on_confirm(move |choice| {
@@ -462,14 +467,19 @@ impl TaskContext {
             let rect = Rect::new(pointer.x, pointer.y, 1, 1);
             overlay.show(OverlayCmd::Confirm {
                 rect,
-                text: "Run saved routine".to_owned(),
+                text: if crate::desktop::is_turkish(self.config.language) {
+                    "Kayıtlı rutin çalıştırılsın mı?"
+                } else {
+                    "Run the saved routine?"
+                }
+                .to_owned(),
                 seconds: u32::try_from(timeout.as_secs()).unwrap_or(u32::MAX),
             });
             let approved = crate::confirm::ask_with_hub(
                 &self.confirm,
                 &self.terminal,
                 self.speaker.as_ref(),
-                self.config.language,
+                crate::desktop::text_language(self.config.language),
                 self.voice_answers,
                 Some(timeout),
                 Some(cancel),
@@ -543,6 +553,7 @@ impl TaskContext {
             image_policy: self.config.perception.image_policy,
             model_notes: self.model_notes.clone(),
             review_done: self.decider.is_none(),
+            language: crate::desktop::text_language(self.config.language),
             ..PlannerConfig::default()
         };
         // Reflexes skip the highlight lead: they aim at < 15 ms to the OS event (NFR-1).
@@ -565,11 +576,21 @@ impl TaskContext {
             Arc::clone(&self.confirm),
             Arc::clone(&self.terminal),
             self.speaker.clone(),
-            self.config.language,
+            crate::desktop::text_language(self.config.language),
             self.voice_answers,
             confirm_timeout,
         )))
-        .with_responder(if self.terminal_answers {
+        .with_responder(if let Some(hub) = &self.ask {
+            Arc::new(crate::asking::SpokenResponder {
+                hub: Arc::clone(hub),
+                terminal: self.terminal_answers.then(|| Arc::clone(&self.terminal)),
+                overlay: self.overlay(),
+                speaker: self.speaker.clone(),
+                updates: self.updates.clone(),
+                turkish: crate::desktop::is_turkish(self.config.language),
+                wait: crate::asking::ANSWER_WAIT,
+            }) as Arc<dyn skynet_runtime::UserResponder>
+        } else if self.terminal_answers {
             Arc::new(TerminalResponder::new(
                 Arc::clone(&self.terminal),
                 Duration::ZERO,
@@ -598,6 +619,10 @@ impl TaskContext {
         if let Some(counter) = &self.user_input {
             planner = planner.with_user_input(Arc::clone(counter));
         }
+        let live = matches!(mode, Mode::Background | Mode::Drive);
+        if live && reflex.is_none() && !self.config.perception.private_mode {
+            planner = planner.with_files(Arc::new(skynet_runtime::FileWatch::start()));
+        }
         // A chosen window may be behind others; real input only reaches the one in front.
         if mode == Mode::Drive
             && let Some(hwnd) = hwnd
@@ -625,7 +650,6 @@ impl TaskContext {
                         );
                         let outcome = planner.run_recipe(task, &recipe, &params, mode).await;
                         let ok = matches!(outcome, TaskOutcome::Done { verified: true, .. });
-                        let live = matches!(mode, Mode::Background | Mode::Drive);
                         if live {
                             crate::recipes_cmd::count_run(
                                 &self.paths.recipes_dir(),
@@ -661,6 +685,17 @@ impl TaskContext {
                     }
                     Err(err) => eprintln!("warning: could not save the recipe: {err}"),
                 }
+            }
+        }
+        for path in planner.saved_files() {
+            eprintln!("file on disk: {path}");
+            if let Some(updates) = &self.updates {
+                let label = if crate::desktop::is_turkish(self.config.language) {
+                    "Diskteki dosya:"
+                } else {
+                    "File on disk:"
+                };
+                let _ = updates.send(format!("{label} {path}"));
             }
         }
         if let Err(err) = recorder.finish() {
@@ -794,7 +829,7 @@ fn run_controlled(
     };
     let Prepared {
         paths,
-        config,
+        mut config,
         provider,
         adapter,
         decider,
@@ -808,6 +843,9 @@ fn run_controlled(
             reflex.is_some(),
         )?
     };
+    if let Some(language) = args.language {
+        config.language = language;
+    }
     if args.no_model && reflex.is_none() {
         anyhow::ensure!(
             !args.no_recipe
@@ -867,7 +905,7 @@ fn run_controlled(
     } else {
         runtime.block_on(crate::mcp_tools::start(&config.mcp))
     };
-    let screen = TaskContext::screen_overlay(args.no_overlay, &confirm);
+    let screen = TaskContext::screen_overlay(args.no_overlay, &confirm, config.language);
     anyhow::ensure!(
         !panel || !live || screen.is_some(),
         "confirmation overlay unavailable"
@@ -894,6 +932,7 @@ fn run_controlled(
             .as_ref()
             .map(|guard| user_input_counter(guard, &runtime)),
         model_notes,
+        ask: None,
         direct: Default::default(),
     };
     if panel && !args.no_wait {

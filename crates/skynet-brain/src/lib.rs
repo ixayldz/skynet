@@ -6,6 +6,7 @@
 
 mod actions;
 mod decider;
+mod evidence;
 mod executor;
 mod highlight;
 mod loop_guard;

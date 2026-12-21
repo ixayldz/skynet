@@ -1,0 +1,76 @@
+id = "notepad-long-background-tr"
+suite = "apps"
+prompt = '''Bu notun en sonuna yeni satırda Dönüş pazar yaz ve kaydet.'''
+setup = [
+  '''write "{tmp}\work\skynote.txt" "Gezi notları
+1. gün
+2. gün
+3. gün
+4. gün
+5. gün
+6. gün
+7. gün
+8. gün
+9. gün
+10. gün
+11. gün
+12. gün
+13. gün
+14. gün
+15. gün
+16. gün
+17. gün
+18. gün
+19. gün
+20. gün
+21. gün
+22. gün
+23. gün
+24. gün
+25. gün
+26. gün
+27. gün
+28. gün
+29. gün
+30. gün
+31. gün
+32. gün
+33. gün
+34. gün
+35. gün
+36. gün
+37. gün
+38. gün
+39. gün
+40. gün
+41. gün
+42. gün
+43. gün
+44. gün
+45. gün
+46. gün
+47. gün
+48. gün
+49. gün
+50. gün
+51. gün
+52. gün
+53. gün
+54. gün
+55. gün
+56. gün
+57. gün
+58. gün
+59. gün
+60. gün"''',
+  'launch notepad.exe "{tmp}\work\skynote.txt"',
+]
+check = [
+  { kind = "file_contains", path = '{tmp}\work\skynote.txt', text = 'Gezi notları' },
+  { kind = "file_contains", path = '{tmp}\work\skynote.txt', text = '60. gün' },
+  { kind = "file_contains", path = '{tmp}\work\skynote.txt', text = 'Dönüş pazar' },
+]
+desktop = true
+mode = "background"
+timeout_s = 120
+target = "skynote"

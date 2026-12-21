@@ -6,10 +6,12 @@
 
 mod actuator;
 mod console;
+mod files;
 mod perceiver;
 
 pub use actuator::WindowsActuator;
 pub use console::read_password;
+pub use files::FileWatch;
 pub use perceiver::{WindowsPerceiver, private_filter};
 pub use skynet_brain::{
     Confirmer, Executor, KillCheck, OPEN_MAX_MS, Planner, PlannerConfig, RunEvent, RunRecorder,

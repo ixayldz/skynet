@@ -117,7 +117,7 @@ pub fn live(args: &LiveArgs<'_>) -> anyhow::Result<()> {
     let (tools, mcp_allow) = runtime.block_on(crate::mcp_tools::start(&config.mcp));
     let context = TaskContext {
         updates: None,
-        screen: TaskContext::screen_overlay(args.no_overlay, &confirm),
+        screen: TaskContext::screen_overlay(args.no_overlay, &confirm, config.language),
         adapter: Arc::new(skynet_models::FakeAdapter::from_script(
             "live:none",
             "fail \"live sessions do not use the planner\"",
@@ -140,6 +140,7 @@ pub fn live(args: &LiveArgs<'_>) -> anyhow::Result<()> {
         mcp_allow,
         user_input: Some(crate::run_cmd::user_input_counter(&guard, &runtime)),
         model_notes: None,
+        ask: None,
         direct: Default::default(),
     };
     let result = runtime.block_on(session(&context, vendor, &model, &key, args, &cancel));

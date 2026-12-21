@@ -68,7 +68,8 @@ pub struct TaskMachine {
 /// Most times one task is asked to look again before `done` counts.
 const MAX_REVIEWS: u32 = 2;
 const REVIEW_NOTE: &str = "you wrote done before seeing the result of your last actions. Look at this screen: if \
-                           the task is really complete (nothing left unsaved, no open question), write done again; \
+                           the task is really complete (nothing left unsaved, no open question, files where and named \
+                           as asked), write done again; \
                            otherwise continue without repeating what already worked";
 
 impl TaskMachine {

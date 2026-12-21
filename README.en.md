@@ -22,7 +22,8 @@ A fast, open, model-agnostic voice + screen agent for Windows, written in Rust.
 Launch `skynet-desktop.exe` or `skynet.exe desktop`. Choose a planner and language in Settings, review a task in
 Dry run, then switch to its window within three seconds. Even simulations can send screen data to a cloud provider.
 The panel can also take spoken tasks: start **Speak a task**, click the target window, hold Ctrl+Space and
-talk (needs an OpenAI key for speech recognition). Drive mode explains itself and can be turned on when first chosen.
+talk (needs an OpenAI key for speech recognition). Answer its questions and confirmations the same way. Skynet lists
+the files it wrote and does not count a task as done while the file is missing or in another place. Drive mode explains itself and can be turned on when first chosen.
 Closing the window keeps the tray icon active. Right-click it to stop a task or quit. Routines supports editing
 UI Automation steps. Scheduled tasks queue for review, including missed occurrences at startup.
 

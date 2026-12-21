@@ -90,7 +90,7 @@ pub fn mcp(args: &McpArgs<'_>) -> anyhow::Result<()> {
     let context = TaskContext {
         updates: None,
         speaker: TaskContext::speaker(&config, &runtime, &stop_all),
-        screen: TaskContext::screen_overlay(args.no_overlay, &confirm),
+        screen: TaskContext::screen_overlay(args.no_overlay, &confirm, config.language),
         paths,
         config,
         adapter,
@@ -110,6 +110,7 @@ pub fn mcp(args: &McpArgs<'_>) -> anyhow::Result<()> {
             .as_ref()
             .map(|guard| crate::run_cmd::user_input_counter(guard, &runtime)),
         model_notes,
+        ask: None,
         direct: Default::default(),
     };
     if context.adapter.id().to_string().starts_with("reflex:") {

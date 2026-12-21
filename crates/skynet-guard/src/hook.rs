@@ -179,7 +179,7 @@ impl HookContext {
         self.last_hook_event_ms.store(kb.time, Ordering::Relaxed);
         // Esc always counts, so the kill switch works during automation calls too.
         let assisted = kb.vkCode != u32::from(VK_ESCAPE.0) && skynet_core::assist::active();
-        if classify_keyboard(kb.flags.0, kb.dwExtraInfo, assisted) == InputSource::Ours {
+        if classify_keyboard(kb.flags.0, kb.dwExtraInfo, false) == InputSource::Ours {
             // Skynet is acting; movement before this point no longer counts as user input.
             self.reset_move();
             return false;
@@ -191,6 +191,12 @@ impl HookContext {
             return false;
         }
         let vk = u16::try_from(kb.vkCode).unwrap_or(0);
+        if classify_keyboard(kb.flags.0, kb.dwExtraInfo, assisted) == InputSource::Ours {
+            self.reset_move();
+            // UI Automation never presses the talk hotkey. An on-screen keyboard or a remote
+            // desktop does, also while Skynet works and waits for a spoken yes.
+            return self.on_hotkey(vk, down);
+        }
         let mut kills = false;
         let is_escape = vk == VK_ESCAPE.0;
         // Holding Esc auto-repeats key-downs; only a fresh press counts toward the kill pair.
@@ -209,14 +215,7 @@ impl HookContext {
         } else if is_escape {
             false
         } else {
-            let bits = self.ptt_bits.load(Ordering::Relaxed);
-            let mut ptt = PttState::from_bits(bits);
-            let outcome = ptt.on_key_for(&self.hotkey, vk, down);
-            self.ptt_bits.store(ptt.bits(), Ordering::Relaxed);
-            if let Some(event) = outcome.event {
-                self.publish(event);
-            }
-            outcome.swallow
+            self.on_hotkey(vk, down)
         };
         if down {
             self.publish(GuardEvent::KeyDown { vk });
@@ -227,6 +226,17 @@ impl HookContext {
             self.trigger_kill();
         }
         swallow
+    }
+
+    /// Follows the talk hotkey; returns `true` when the key belongs to it.
+    fn on_hotkey(&self, vk: u16, down: bool) -> bool {
+        let mut ptt = PttState::from_bits(self.ptt_bits.load(Ordering::Relaxed));
+        let outcome = ptt.on_key_for(&self.hotkey, vk, down);
+        self.ptt_bits.store(ptt.bits(), Ordering::Relaxed);
+        if let Some(event) = outcome.event {
+            self.publish(event);
+        }
+        outcome.swallow
     }
 
     /// Processes one mouse hook event. Mouse events are never swallowed.
@@ -569,5 +579,44 @@ fn watchdog_loop(ctx: Arc<HookContext>, thread_id: u32, stop_rx: mpsc::Receiver<
             ctx.trigger_kill();
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LCONTROL, VK_MENU, VK_SPACE};
+    use windows::Win32::UI::WindowsAndMessaging::{KBDLLHOOKSTRUCT_FLAGS, LLKHF_INJECTED};
+
+    use super::*;
+
+    #[test]
+    fn the_talk_key_of_a_software_keyboard_works_while_skynet_acts() {
+        let (events, mut seen) = broadcast::channel(16);
+        let context = HookContext::new(
+            events,
+            Arc::new(KillSwitch::default()),
+            8,
+            PttHotkey::DEFAULT,
+        );
+        let press = |vk: u16, down: bool| {
+            let key = KBDLLHOOKSTRUCT {
+                vkCode: u32::from(vk),
+                flags: KBDLLHOOKSTRUCT_FLAGS(LLKHF_INJECTED.0),
+                ..KBDLLHOOKSTRUCT::default()
+            };
+            let message = if down { WM_KEYDOWN } else { WM_KEYUP };
+            context.on_keyboard(WPARAM(message as usize), &key)
+        };
+        let _call = skynet_core::assist::begin();
+        // What UI Automation injects for a menu is still not the person's input.
+        assert!(!press(VK_MENU.0, true) && !press(VK_MENU.0, false));
+        assert!(seen.try_recv().is_err());
+        assert!(!press(VK_LCONTROL.0, true));
+        assert!(press(VK_SPACE.0, true), "the app must not get the space");
+        assert_eq!(seen.try_recv().unwrap(), GuardEvent::PttDown);
+        assert!(press(VK_SPACE.0, false));
+        assert!(!press(VK_LCONTROL.0, false));
+        assert_eq!(seen.try_recv().unwrap(), GuardEvent::PttUp);
+        assert!(seen.try_recv().is_err());
     }
 }

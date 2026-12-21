@@ -11,20 +11,21 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures::StreamExt;
-use skynet_core::config::{ImagePolicy, SettleConfig};
+use skynet_core::config::{ImagePolicy, Language, SettleConfig};
 use skynet_core::ir::{Action, ActionEnvelope, ActionOutcome, ActionSource, ObsId, WaitCond};
 use skynet_core::mode::Mode;
 use skynet_core::model::{ModelAdapter, ModelError, StreamEvent};
 use skynet_core::obs::{Frame, Observation};
 use skynet_core::traits::{
-    Actuator, CompanionState, ExecContext, LiveFocus, ObserveRequest, Overlay, OverlayCmd,
-    Perceiver, ToastKind,
+    Actuator, CompanionState, ExecContext, FileJournal, LiveFocus, ObserveRequest, Overlay,
+    OverlayCmd, Perceiver, ToastKind,
 };
 use skynet_safety::{GateContext, GatedAction, SafetyGate, VerdictKind};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::decider::{Decider, Decision, DecisionContext, DecisionQuestion, HeuristicDecider};
+use crate::evidence::Evidence;
 use crate::executor::{Executor, KillCheck};
 use crate::highlight::{action_screen_rect, screen_ink, window_center};
 use crate::prompt::PromptBuilder;
@@ -95,6 +96,9 @@ pub trait UserResponder: Send + Sync {
 /// Longest wait for the live keyboard focus before it counts as unknown.
 const LIVE_FOCUS_TIMEOUT: Duration = Duration::from_millis(1500);
 
+/// Longest wait for a file to appear on disk after the model says it saved it.
+const SAVE_WAIT: Duration = Duration::from_millis(1500);
+
 /// Oldest prefetched observation the first turn may use (a push-to-talk hold is ≤ 30 s).
 const PREFETCH_MAX_AGE: Duration = Duration::from_secs(30);
 
@@ -140,6 +144,8 @@ pub struct PlannerConfig {
     /// In live modes, a `done` written in the same turn as an action only counts after the
     /// model saw the result. Meant for runs without a model-based decider.
     pub review_done: bool,
+    /// Language of the confirmation pill.
+    pub language: Language,
 }
 
 impl Default for PlannerConfig {
@@ -152,6 +158,7 @@ impl Default for PlannerConfig {
             confirm_seconds: 10,
             image_policy: ImagePolicy::Auto,
             review_done: false,
+            language: Language::En,
         }
     }
 }
@@ -181,6 +188,10 @@ pub struct Planner {
     /// The last actions switched windows on purpose (Windows key, Alt+Tab).
     switched: bool,
     companion_at: Option<skynet_core::ir::Point>,
+    /// The person answered a question of the current task.
+    answered: bool,
+    /// File changes of the current task, in live modes.
+    evidence: Option<Evidence>,
     /// Steps that ran `ok` in the current task, for recording a recipe.
     executed: Vec<ExecutedStep>,
     /// The newest executed step still waits for the next observation to record its effect.
@@ -242,6 +253,8 @@ impl Planner {
             front: None,
             switched: false,
             companion_at: None,
+            answered: false,
+            evidence: None,
             executed: Vec::new(),
             expect_open: false,
             executed_app: None,
@@ -420,6 +433,44 @@ impl Planner {
     pub fn with_cancel(mut self, cancel: CancellationToken) -> Self {
         self.cancel = cancel;
         self
+    }
+
+    /// Checks `done` against the files that changed on disk during the task, and tells the
+    /// model about them. Not for private mode: it looks beyond the chosen app.
+    #[must_use]
+    pub fn with_files(mut self, journal: Arc<dyn FileJournal>) -> Self {
+        self.evidence = Some(Evidence::new(journal));
+        self
+    }
+
+    /// Files the last task wrote, with full paths, as far as they carry a name it used.
+    #[must_use]
+    pub fn saved_files(&self) -> Vec<String> {
+        self.live_evidence()
+            .map(Evidence::saved)
+            .unwrap_or_default()
+    }
+
+    /// Simulated and guiding tasks write nothing, so nothing is checked.
+    fn live_evidence(&self) -> Option<&Evidence> {
+        self.evidence
+            .as_ref()
+            .filter(|_| matches!(self.machine.mode(), Mode::Background | Mode::Drive))
+    }
+
+    /// Feeds an observed window to the evidence and passes its news on to the model.
+    fn note_files(&mut self, tree: &skynet_core::obs::UiTree) {
+        if self.live_evidence().is_none() {
+            return;
+        }
+        let Some(evidence) = &mut self.evidence else {
+            return;
+        };
+        let mut notes: Vec<String> = evidence.see_window(tree).into_iter().collect();
+        notes.extend(evidence.notes());
+        for note in notes {
+            self.machine.add_note(note);
+        }
     }
 
     /// Runs a Tier 0 reflex command (`docs/07-BRAIN.md` §2) without a model call: every
@@ -630,7 +681,8 @@ impl Planner {
     pub fn recipe_for(&self, outcome: &TaskOutcome, created: &str) -> Option<Recipe> {
         let verified = matches!(outcome, TaskOutcome::Done { verified: true, .. });
         let acting = matches!(self.machine.mode(), Mode::Background | Mode::Drive);
-        if !verified || !acting {
+        // An answer belongs to this one time. A routine would repeat it without asking.
+        if !verified || !acting || self.answered {
             return None;
         }
         record(
@@ -664,6 +716,9 @@ impl Planner {
         );
         self.target_hwnd = self.initial_hwnd;
         self.gate.start_task(text);
+        if let Some(evidence) = &mut self.evidence {
+            evidence.start(text);
+        }
         self.mark_user_input();
         self.record(RunEvent::RunStarted {
             task: text.to_owned(),
@@ -755,6 +810,7 @@ impl Planner {
                 None => None,
             };
             let obs_id = observation.obs_id;
+            self.note_files(&observation.tree);
             self.record(RunEvent::Observation {
                 turn: 0,
                 obs: obs_id,
@@ -854,6 +910,9 @@ impl Planner {
                 settled: settled.settled,
             });
             if outcome == ActionOutcome::Ok {
+                if let Some(evidence) = &mut self.evidence {
+                    evidence.see_action(&action);
+                }
                 pending_expect = fill_expect(step, params).map(|expect| (line, expect));
             }
         }
@@ -915,6 +974,9 @@ impl Planner {
         .with_review(self.config.review_done && matches!(mode, Mode::Background | Mode::Drive));
         self.target_hwnd = self.initial_hwnd;
         self.gate.start_task(task);
+        if let Some(evidence) = &mut self.evidence {
+            evidence.start(task);
+        }
         self.record(RunEvent::RunStarted {
             task: task.to_owned(),
             mode,
@@ -924,6 +986,7 @@ impl Planner {
         self.front = None;
         self.switched = false;
         self.executed.clear();
+        self.answered = false;
         self.expect_open = false;
         self.executed_app = None;
         let outcome = self.drive().await;
@@ -1019,6 +1082,7 @@ impl Planner {
                             } else {
                                 RunEvent::Observation { turn, obs }
                             });
+                            self.note_files(&observation.tree);
                             if self.expect_open {
                                 self.expect_open = false;
                                 let effect = self
@@ -1078,6 +1142,7 @@ impl Planner {
                         }
                     };
                     self.mark_user_input();
+                    self.answered |= answer.is_some();
                     queue.extend(self.machine.on_event(TaskEvent::Answer(answer)));
                 }
                 Effect::Verify => {
@@ -1113,96 +1178,117 @@ impl Planner {
         task_end: tokio::time::Instant,
     ) -> Vec<Effect> {
         let turn = self.machine.turn();
-        let request = self.machine.chat_request();
-        let cancel = run_cancel.child_token();
         let turn_end = task_end.min(tokio::time::Instant::now() + self.config.limits.turn_timeout);
         let deadline = tokio::time::sleep_until(turn_end);
         tokio::pin!(deadline);
-        self.record(RunEvent::RequestSent { turn });
-        let stream = tokio::select! {
-            biased;
-            () = cancel.cancelled() => return self.machine.on_event(TaskEvent::Killed),
-            () = &mut deadline => {
-                cancel.cancel();
-                return self.machine.on_event(TaskEvent::TimedOut);
-            }
-            result = self.adapter.stream(request, cancel.clone()) => result,
-        };
-        let mut stream = match stream {
-            Ok(stream) => stream,
-            Err(error) => return self.machine.on_event(TaskEvent::ModelError(error)),
-        };
-        let mut line_no = 0u32;
-        let mut first_token = false;
-        loop {
-            if (self.killed)() {
-                cancel.cancel();
-                return self.machine.on_event(TaskEvent::Killed);
-            }
-            tokio::select! {
+        // A model that stays silent produced nothing that ran, so it is asked once more.
+        let mut asked_again = false;
+        'request: loop {
+            let request = self.machine.chat_request();
+            let cancel = run_cancel.child_token();
+            self.record(RunEvent::RequestSent { turn });
+            let stream = tokio::select! {
                 biased;
-                () = cancel.cancelled() => {
-                    let event = if (self.killed)() {
-                        TaskEvent::Killed
-                    } else {
-                        TaskEvent::ModelError(ModelError::Cancelled)
-                    };
-                    return self.machine.on_event(event);
-                }
+                () = cancel.cancelled() => return self.machine.on_event(TaskEvent::Killed),
                 () = &mut deadline => {
                     cancel.cancel();
                     return self.machine.on_event(TaskEvent::TimedOut);
                 }
-                event = stream.next() => {
-                    let Some(event) = event else {
-                        return self.machine.on_event(TaskEvent::TurnEnded);
-                    };
-                    if !first_token {
-                        first_token = true;
-                        self.record(RunEvent::FirstToken { turn });
+                result = self.adapter.stream(request, cancel.clone()) => result,
+            };
+            let mut stream = match stream {
+                Ok(stream) => stream,
+                Err(ModelError::Timeout) if !asked_again => {
+                    asked_again = true;
+                    tracing::warn!(turn, "the model did not answer; asking once more");
+                    continue 'request;
+                }
+                Err(error) => return self.machine.on_event(TaskEvent::ModelError(error)),
+            };
+            let mut line_no = 0u32;
+            let mut first_token = false;
+            let mut content = false;
+            loop {
+                if (self.killed)() {
+                    cancel.cancel();
+                    return self.machine.on_event(TaskEvent::Killed);
+                }
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => {
+                        let event = if (self.killed)() {
+                            TaskEvent::Killed
+                        } else {
+                            TaskEvent::ModelError(ModelError::Cancelled)
+                        };
+                        return self.machine.on_event(event);
                     }
-                    match event {
-                        StreamEvent::ActLine(text) => {
-                            line_no += 1;
-                            self.record(RunEvent::LineParsed {
-                                turn,
-                                line: line_no,
-                                text: text.clone(),
-                            });
-                            let effects = self.machine.on_event(TaskEvent::Line { text, line_no });
-                            match self
-                                .handle_effects(effects, Some(LineCtx { turn, line: line_no }), turn_end)
-                                .await
-                            {
-                                TurnControl::Continue => {}
-                                TurnControl::Stop(effects) => {
-                                    cancel.cancel();
-                                    return effects;
+                    () = &mut deadline => {
+                        cancel.cancel();
+                        return self.machine.on_event(TaskEvent::TimedOut);
+                    }
+                    event = stream.next() => {
+                        let Some(event) = event else {
+                            return self.machine.on_event(TaskEvent::TurnEnded);
+                        };
+                        if !first_token {
+                            first_token = true;
+                            self.record(RunEvent::FirstToken { turn });
+                        }
+                        if !matches!(event, StreamEvent::Usage { .. } | StreamEvent::Error(_)) {
+                            content = true;
+                        }
+                        match event {
+                            StreamEvent::ActLine(text) => {
+                                line_no += 1;
+                                self.record(RunEvent::LineParsed {
+                                    turn,
+                                    line: line_no,
+                                    text: text.clone(),
+                                });
+                                let effects = self.machine.on_event(TaskEvent::Line { text, line_no });
+                                match self
+                                    .handle_effects(effects, Some(LineCtx { turn, line: line_no }), turn_end)
+                                    .await
+                                {
+                                    TurnControl::Continue => {}
+                                    TurnControl::Stop(effects) => {
+                                        cancel.cancel();
+                                        return effects;
+                                    }
                                 }
                             }
+                            StreamEvent::Error(ModelError::Timeout)
+                                if !content && !asked_again && !(self.killed)() =>
+                            {
+                                cancel.cancel();
+                                asked_again = true;
+                                tracing::warn!(turn, "the model stayed silent; asking once more");
+                                continue 'request;
+                            }
+                            StreamEvent::Error(error) => {
+                                let event = if (self.killed)() {
+                                    TaskEvent::Killed
+                                } else {
+                                    TaskEvent::ModelError(error)
+                                };
+                                return self.machine.on_event(event);
+                            }
+                            StreamEvent::Done { .. } => {
+                                return self.machine.on_event(TaskEvent::TurnEnded);
+                            }
+                            StreamEvent::Usage {
+                                input,
+                                output,
+                                cached_input,
+                            } => self.record(RunEvent::Usage {
+                                turn,
+                                input,
+                                output,
+                                cached_input,
+                            }),
+                            _ => {}
                         }
-                        StreamEvent::Error(error) => {
-                            let event = if (self.killed)() {
-                                TaskEvent::Killed
-                            } else {
-                                TaskEvent::ModelError(error)
-                            };
-                            return self.machine.on_event(event);
-                        }
-                        StreamEvent::Done { .. } => {
-                            return self.machine.on_event(TaskEvent::TurnEnded);
-                        }
-                        StreamEvent::Usage {
-                            input,
-                            output,
-                            cached_input,
-                        } => self.record(RunEvent::Usage {
-                            turn,
-                            input,
-                            output,
-                            cached_input,
-                        }),
-                        _ => {}
                     }
                 }
             }
@@ -1265,6 +1351,11 @@ impl Planner {
                     } else {
                         self.executor.execute(&gated, &context).await
                     };
+                    if outcome == ActionOutcome::Ok
+                        && let Some(evidence) = &mut self.evidence
+                    {
+                        evidence.see_action(&action);
+                    }
                     if outcome == ActionOutcome::Ok && !matches!(action, Action::Mcp { .. }) {
                         if self.executed_app.is_none() {
                             self.executed_app = step_app;
@@ -1516,7 +1607,7 @@ impl Planner {
             .or_else(|| observation.tree.nodes.first().and_then(|node| node.bounds))?;
         overlay.show(OverlayCmd::Confirm {
             rect,
-            text: confirm_text(action, &observation.tree),
+            text: confirm_text(action, &observation.tree, self.config.language),
             seconds: self.config.confirm_seconds.max(1),
         });
         Some(rect)
@@ -1558,7 +1649,7 @@ impl Planner {
         }
     }
 
-    async fn verify(&self) -> (bool, String) {
+    async fn verify(&mut self) -> (bool, String) {
         // A positive model answer cannot override a known execution failure.
         if matches!(
             self.machine.last_outcome(),
@@ -1568,6 +1659,21 @@ impl Planner {
                 false,
                 "the last action did not complete successfully".into(),
             );
+        }
+        // Nor can it override what is on disk.
+        if self.live_evidence().is_some()
+            && let Some(evidence) = &mut self.evidence
+        {
+            if let Some(mut changes) = evidence.pending_save() {
+                // Programs write the file shortly after the Save command returns.
+                let _ = tokio::time::timeout(SAVE_WAIT, async {
+                    while evidence.pending_save().is_some() && changes.changed().await.is_ok() {}
+                })
+                .await;
+            }
+            if let Some(problem) = evidence.problem() {
+                return (false, problem);
+            }
         }
         let task = self.machine.task().to_owned();
         let mode = self.machine.mode();
@@ -1751,26 +1857,33 @@ fn screen_to_frame(
     skynet_core::ir::Point::new(x.round() as i32, y.round() as i32)
 }
 
-/// Pill text such as `Press Delete` or `Type into Search`: a verb and the element's name
-/// (never typed text).
-fn confirm_text(action: &Action, tree: &skynet_core::obs::UiTree) -> String {
-    let verb = match action {
-        Action::Invoke { .. } | Action::Keys { .. } => "Press",
-        Action::Set { .. } | Action::Type { .. } => "Type into",
-        Action::Toggle { .. } => "Toggle",
-        Action::Select { .. } => "Select",
-        Action::Click { .. } => "Click",
-        Action::Open { .. } => "Open",
-        _ => "Do",
+/// Pill question such as `Press Delete?`: what would happen and to which element (never the
+/// typed text).
+fn confirm_text(action: &Action, tree: &skynet_core::obs::UiTree, language: Language) -> String {
+    let turkish = language == Language::Tr;
+    let (verb, soru) = match action {
+        Action::Invoke { .. } | Action::Keys { .. } => ("Press", "basılsın mı?"),
+        Action::Set { .. } | Action::Type { .. } => ("Type into", "yazılsın mı?"),
+        Action::Toggle { .. } => ("Toggle", "değiştirilsin mi?"),
+        Action::Select { .. } => ("Select", "seçilsin mi?"),
+        Action::Click { .. } => ("Click", "tıklansın mı?"),
+        Action::Open { .. } => ("Open", "açılsın mı?"),
+        _ => ("Do", "yapılsın mı?"),
     };
     let element = crate::actions::element_of(action)
         .and_then(|el| tree.nodes.iter().find(|node| node.el == el))
-        .map(|node| node.name.trim())
+        .map(|node| node.name.trim().to_owned())
         .filter(|name| !name.is_empty());
-    match (element, action) {
-        (Some(name), _) => format!("{verb} {name}"),
-        (None, Action::Open { target }) => format!("Open {target}"),
-        _ => target_label(action),
+    let object = match (element, action) {
+        (Some(name), _) => Some(name),
+        (None, Action::Open { target }) => Some(target.clone()),
+        _ => None,
+    };
+    match object {
+        Some(name) if turkish => format!("{name}: {soru}"),
+        Some(name) => format!("{verb} {name}?"),
+        None if turkish => format!("{}: yapılsın mı?", target_label(action)),
+        None => format!("{}?", target_label(action)),
     }
 }
 

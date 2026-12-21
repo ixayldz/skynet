@@ -32,6 +32,35 @@ The paired comparison command uses whole-attempt duration, a separate metric.
 
 ## Real applications (`apps` suite)
 
+### After the evidence checks (T7.7, T7.8)
+
+2026-12-22, same laptop, release build, planner `deepseek:deepseek-flash`, no model-based decider. Two consecutive
+attempts of all 27 tasks (26 as below plus `notepad-long-background-tr`). Same independent checks.
+
+| Group | Passed | Notes |
+|---|---:|---|
+| Chrome and Edge, Background | 20/20 | |
+| Calculator, Background | 4/4 | |
+| Notepad, Background (new) | 2/2 | A line added after 60 lines without replacing them |
+| Notepad and WordPad, Drive | 8/10 | One WordPad attempt lost its connection to the model, one "save as in the same folder" ran out of turns |
+| Word, Drive | 4/4 | |
+| Excel, Drive | 5/8 | Two connection failures to the model, one attempt stopped and asked for help |
+| File Explorer, Drive | 4/4 | Two more attempts were not counted: the mouse or keyboard was used meanwhile |
+| **Counted** | **47/52 (90 %)** | Turkish 29/29, English 18/23; Background 26/26 |
+
+- **No attempt reported `done` while its check failed.** In the earlier run below, 5 of 6 failures did. Each failure
+  now ends with the reason: three connection errors to the model, one question to the user, one turn limit.
+- A first run of the same build revealed two more problems, fixed before this run: Background typing with a line
+  break asked for an Enter confirmation because the gate looked at the window in front, and a model that stayed
+  silent failed the task at once (six attempts that night; it is now asked once more). Connections to the model
+  service also failed now and then outside Skynet (one of eight plain requests from `curl`).
+- Median time of a passed attempt 3.8 s, longest 27 s. Request to first token p50 0.67 s, p95 1.8 s.
+- 1.31 M input tokens (83 % from the prompt cache) and 6 k output tokens.
+- One round on one computer with one model. These numbers show the effect of the changes on this suite, not a general
+  success rate.
+
+### First run (T7.6)
+
 2026-12-21, development laptop, Windows 10 19045 (Turkish), release build, planner `deepseek:deepseek-flash` without
 images, no model-based decider, safety policy at its defaults. Two consecutive rounds of all 26 tasks. A separate check
 reads the page title, the element tree or the saved file. The agent's own report does not count.

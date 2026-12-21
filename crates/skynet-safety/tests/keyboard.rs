@@ -62,6 +62,40 @@ fn deny(rule: &str) -> Outcome {
     (VerdictKind::Deny, Some(rule.to_owned()))
 }
 
+#[test]
+fn background_keys_are_judged_in_the_observed_window_not_the_one_in_front() {
+    // Background posts the text to Notepad although a chat window is in front.
+    let notepad = tree(
+        "notepad.exe",
+        "note.txt - Not Defteri",
+        &[("document", "Metin Düzenleyici", false)],
+        None,
+    );
+    let chat = live(
+        "WhatsApp.exe",
+        "WhatsApp",
+        Some(("edit", "Bir mesaj yazın")),
+    );
+    let line = "type \"\\nDönüş pazar\"";
+    let action = skynet_ir::parse_line(1, line).unwrap().unwrap();
+    let ctx = GateContext {
+        tree: Some(&notepad),
+        obs_id: Some(ObsId(1)),
+        live: Some(&chat),
+        ..GateContext::new(Mode::Background, "test")
+    };
+    let envelope = ActionEnvelope::new(action, ObsId(1), ActionSource::User, 1);
+    assert_eq!(
+        gate().check_sync(envelope, &ctx).verdict().kind,
+        VerdictKind::Allow
+    );
+    // In Drive the same keys would reach the chat.
+    assert_eq!(
+        run(&mut gate(), &notepad, Some(&chat), line),
+        confirm("builtin:enter")
+    );
+}
+
 fn live(process: &str, title: &str, node: Option<(&str, &str)>) -> LiveFocus {
     LiveFocus {
         hwnd: 9,

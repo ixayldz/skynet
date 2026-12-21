@@ -314,6 +314,7 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
                     .unwrap_or_else(|| Arc::new(HeuristicDecider)),
             )
             .with_target_elevated(Arc::new(skynet_input::window_is_elevated))
+            .with_files(Arc::new(skynet_runtime::FileWatch::start()))
             .with_cancel(cancel.clone());
             // The person at the computer can take over at any time, as in `skynet run`.
             let planner = match &user_input {
@@ -361,7 +362,7 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
                     (None, false) => "FAIL",
                 },
                 result.outcome,
-                result.detail
+                result.skipped.as_deref().unwrap_or(&result.detail)
             );
             report.results.push(result);
         }

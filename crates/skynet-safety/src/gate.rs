@@ -65,8 +65,10 @@ fn surface<'a>(action: &Action, ctx: &GateContext<'a>) -> Surface<'a> {
         action,
         Action::Type { .. } | Action::Keys { .. } | Action::Hold { .. }
     );
+    // Only Drive sends real keys, to the window in front. Background posts them to the
+    // observed window, whatever is in front.
     match ctx.live {
-        Some(live) if keyboard => Surface {
+        Some(live) if keyboard && ctx.mode == Mode::Drive => Surface {
             process: &live.process_name,
             title: &live.window_title,
             focus: live.node.as_ref(),
