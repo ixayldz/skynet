@@ -23,9 +23,13 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
   recipe review, four UIA focus checks and offline validation and comparison of evaluation reports.
   Live failure no longer starts a second attempt through the planner. A declined routine stops the
   request and simulations do not earn trust. The CLI, panel and MCP distinguish unverified results.
-- [m] T7.2 The [comparison plan](REKABET-PLANI.md) includes a disposable browser, CSV and memo
-  exercise. The independent PowerShell scorer passed synthetic no-op, swapped rows, wrong sum, wrong
-  memo and changed-source tests. Real application execution is pending.
+- [x] T7.2 Reference workflow verification passed on Windows. Three consecutive isolated Chrome trials
+  supplied two rows through Skynet UIA. The test harness used installed Excel and Word via COM to produce
+  the reference files. Each missing-summary checkpoint failed as intended. All final files passed independent
+  verification. The [results](BENCHMARKS.md#reference-workflow-on-windows) cover observation and file
+  scoring only. Autonomous browser-to-Office execution remains unmeasured.
+  The separate synthetic scorer rejected no-op, swapped rows, wrong sum, wrong memo and changed source.
+  Repeated offline workspace verification passed formatting, Clippy and 643 tests with 16 ignored.
 - [ ] T7.3 Run matched Windows trials with comparable setups and publish coverage, failures and costs.
 
 ### Phase 7 acceptance
@@ -39,7 +43,8 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 3. On empty Office fixtures and an empty tab, run `skynet office <op> --drive` separately for
    `excel-home`, `word-find`, `browser-address`, `browser-find`. Switch to the matching window during
    the countdown. Verify A1 or the intended edit gains focus. Unknown UIA labels must fail closed.
-4. Follow section 3 of the plan on a disposable desktop. Verify the resulting files and inspect the
+4. Run `scripts/test-workflow-apps.ps1` with Office closed to reproduce the reference files. For a full
+   agent trial follow section 3 of the plan on a disposable desktop. Verify the resulting files and inspect the
    action trace for application use. The offline scorer alone cannot establish end-to-end success.
 
 ## Security maintenance · 2026-12-20

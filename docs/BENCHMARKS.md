@@ -30,6 +30,27 @@ The paired comparison command uses whole-attempt duration, a separate metric.
 | Recipe replay (fixture search, no model) | ~0.7 s end to end incl. one snapshot per step | T4.6 |
 | Reflex grammar match | < 1 ms per match (debug) | T4.1 |
 
+## Reference workflow on Windows
+
+On 2026-12-21 the release CLI read a local page in an isolated Chrome app window using UI Automation.
+Excel and Word were driven by the reference test via COM. Excel calculated the total and exported a
+CSV. Word saved a plain text memo with a unique order code and total. The scorer checked that the source
+was unchanged and independently checked both input rows, the total and the memo after closing Office.
+
+| Trial | A (TRY) | B (TRY) | Total (TRY) | Before Word | Final check |
+|---|---:|---:|---:|---|---|
+| 1 | 180 | 2669 | 2849 | Rejected | Passed |
+| 2 | 726 | 2651 | 3377 | Rejected | Passed |
+| 3 | 286 | 2406 | 2692 | Rejected | Passed |
+
+Reproduce with `scripts/test-workflow-apps.ps1` on a disposable session with activated Office closed.
+Earlier trials exposed incomplete browser accessibility trees and slow Office shutdown. The final test
+uses a dedicated browser app window, retries incomplete observations at most twice and waits for Office
+to exit between trials. The second trial needed one observation retry. No retry sends input.
+
+These are three consecutive **reference checks** after the test fixes. They do not measure an agent's
+ability to plan and execute the entire task, success rates of other products, or live voice performance.
+
 ## Regression check (CI, T4.9)
 `cargo test --release -p skynet-brain --test latency -- --ignored` times Skynet's own hot paths with fakes (no model,
 no OS input, no sleeps): a 3-turn dry-run planner task, a reflex, rendering and diffing a 400-element tree, and

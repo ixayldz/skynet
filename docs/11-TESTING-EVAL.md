@@ -62,6 +62,15 @@ Use `scripts/test-workflow.ps1 -Action SelfTest` to test the independent browser
 printed ID to `-Action Verify -RunId <id>`. The evaluator checks the original page, both indexed amounts,
 total and order-specific memo. The scorer runs outside the agent. It cannot establish which apps were used.
 
+For a reference run with installed applications, use `scripts/test-workflow-apps.ps1` from a disposable
+Windows session with Word and Excel closed. It opens a fresh Chrome or Edge profile on a local HTML page,
+disables background networking, sync and component updates, and requests a private UIA snapshot through
+the release CLI. The test checks the window identity, document name, row labels and numeric cell shape.
+Only the two numeric amounts are passed to a test workbook. Excel calculates a sum and saves the CSV.
+The scorer must reject the initial and CSV-only states. Word saves a text summary before the final check.
+The Office COM calls exist only in the reference test. They do not exercise the agent planner or prove
+autonomous Office control. Empty test profiles, fixture documents and run evidence stay under `target`.
+
 Task file `eval/tasks/<suite>/<id>.toml`:
 ```toml
 id = "fixture-search"
