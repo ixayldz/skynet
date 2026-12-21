@@ -1,0 +1,5 @@
+id = "tr-kisi"
+suite = "bilingual"
+prompt = "Skynet Fixture — Kişilerden Pınar’ı seç ve Remember me kutusunu işaretle."
+setup = ["launch fixture-app --state-file \"{tmp}/s.json\""]
+check = { kind = "state_json", path = "{tmp}/s.json", equals = { selected_contact = "Pınar", remember_me = true, status = "Ready", password_set = false } }

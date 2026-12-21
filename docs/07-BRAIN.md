@@ -118,6 +118,11 @@ After `done`: decider `IsGoalMet { task }` with the new observation. If not met 
 `notes: verification failed: <reason>`. Max 2 verification retries. Heuristic decider: if the planner said done and
 the last action outcome was Ok → accept.
 
+A known stale, refused or failed final action blocks even an affirmative decider result. A score
+is insufficient for this yes/no question. A cancelled action cannot be issued again with identical
+arguments in the same task. After a failed verification, the same previously approved action is blocked.
+This guards exact repeats. Changed element IDs or semantically equivalent operations need separate review.
+
 ## 8. Speculative start while the user speaks (Phase 2/4)
 - On `PttDown`/VAD speech start: take a UIA snapshot (and frame if needed) in the background; call `adapter.warm()`.
 - On each partial transcript (every ~300 ms): `Decider::IsRequestComplete`. If yes with confidence ≥ 0.8 → start the
@@ -145,12 +150,15 @@ A mismatch, timeout or changed context falls back to ordinary planning.
   `utterance_examples`: simple template matching first; when word order or wording differs (fixed-word
   overlap ≥ 0.5) the configured planner model fills the placeholders as JSON, and every value must appear
   in the request (otherwise the recipe is not used). The model call honours the run's cancel token.
-- **Replay:** for each step: snapshot → resolve selector → if not found or ambiguous → abort replay and fall back to the
-  planner with the recipe as a hint. Every step passes the safety gate. `expect` is resolved after settle on the
+- **Replay:** for each step: snapshot → resolve selector → if not found or ambiguous → abort replay. A failed live
+  replay stops for review, since repeating its earlier steps could duplicate a side effect. Simulation may
+  fall back to the planner when models are enabled. Every step passes the safety gate. `expect` is resolved after settle on the
   next observation (after a real `ok` action only; dry-run simulations skip it); a missing expected element aborts
   the replay.
 - **Match:** embedding-free in v1: normalized token overlap + same target app + param count fits. Threshold 0.85.
   Ask the user "Run the saved 'mail to X' routine?" the first 3 times; after 3 successes run without asking.
+  Only actual Background and Drive attempts update the trust counters. Declining ends the request.
+  In model-free mode, template matching is the only recipe lookup and there is no planner fallback.
 
 ## 10. Session memory
 Per task: transcript, turns (action lines + outcomes), notes. Across tasks within 10 minutes: the last task summary is

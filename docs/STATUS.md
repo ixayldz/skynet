@@ -3,7 +3,44 @@
 The coding agent updates this file after **every** task. Legend: `[ ]` todo · `[~]` in progress ·
 `[x]` done · `[m]` needs manual check (steps written below) · `[!]` blocked (reason below).
 
-**Current phase:** 6 · **Next:** Windows acceptance, trusted release and device verification.
+**Current phase:** 7 · **Next:** matched Windows trials, device verification and trusted distribution.
+
+## Verifiable Windows tasks
+
+- Offline verification on Windows passed formatting, workspace Clippy with all targets and denied
+  warnings, and the locked workspace suite (643 passed, 0 failed, 16 ignored). The isolated background
+  search/privacy and tray tests passed separately, as did TR/EN model-free dry runs on an owned fixture.
+  Dry runs now report simulation and are excluded from successful live dispatch timing. The two settle
+  tests use Tokio virtual time so scheduler delays do not masquerade as missing UI events.
+- The local unsigned `0.1.0-alpha.3` ZIP passed checksum, three binary comparisons, 26 task comparisons,
+  three validation runs and a synthetic report regression check. No remote release was published.
+  The previous ONNX cache was unavailable. Reused native objects from the existing release
+  `ort-sys` archive in `target/ort-offline` with `ORT_LIB_LOCATION` pointing there, Cargo offline and
+  `ORT_SKIP_DOWNLOAD=1`. No dependencies, models or runtime binaries were fetched. The local system
+  speech tests required the ordinary Windows session.
+
+- [m] T7.1 Added model-free CLI and panel execution, new output file checks, repeat guards, stricter
+  recipe review, four UIA focus checks and offline validation and comparison of evaluation reports.
+  Live failure no longer starts a second attempt through the planner. A declined routine stops the
+  request and simulations do not earn trust. The CLI, panel and MCP distinguish unverified results.
+- [m] T7.2 The [comparison plan](REKABET-PLANI.md) includes a disposable browser, CSV and memo
+  exercise. The independent PowerShell scorer passed synthetic no-op, swapped rows, wrong sum, wrong
+  memo and changed-source tests. Real application execution is pending.
+- [ ] T7.3 Run matched Windows trials with comparable setups and publish coverage, failures and costs.
+
+### Phase 7 acceptance
+
+1. In a disposable Windows profile launch the panel, select No model and Dry run, enter “scroll down”
+   and target the fixture. Confirm a simulation and no external clients. Try an unrelated request
+   and check the local refusal. Cancel an untrusted routine and verify no planner request.
+2. On a disposable local document task, select Drive, set a new absolute output path and save to it.
+   Repeat with the existing path and verify refusal before any action. Repeat with an incorrect path
+   and verify a missing-output warning. Never retry an uncertain operation without checking its effects.
+3. On empty Office fixtures and an empty tab, run `skynet office <op> --drive` separately for
+   `excel-home`, `word-find`, `browser-address`, `browser-find`. Switch to the matching window during
+   the countdown. Verify A1 or the intended edit gains focus. Unknown UIA labels must fail closed.
+4. Follow section 3 of the plan on a disposable desktop. Verify the resulting files and inspect the
+   action trace for application use. The offline scorer alone cannot establish end-to-end success.
 
 ## Security maintenance · 2026-12-20
 
@@ -389,6 +426,12 @@ hosted feed or GitHub release was performed.
 - T4.7 Local ONNX decider (DirectML): needs a decider model download (and the DirectML runtime). Deferred 2026-12-16 by the user's choice.
 
 ## Open questions
+
+- T7.1 No cross-product evaluation contract was specified. Use matched attempt IDs and independent
+  task checks, and report unavailable costs as unknown. The optional output check tests new file
+  existence and size only. It cannot attribute the write to a process or validate document contents.
+- T7.2 Scope for direct browser, Office and terminal controllers needs a per-tool consent policy.
+  Retain gated UIA navigation and independent file checks until execution boundaries are specified.
 
 - T6.1 The planned Tauri build needs uncached packages. Use the existing native Rust renderer for the offline
   host (ADR-15). Keep T3.4 open for the separate Tauri design and onboarding work.

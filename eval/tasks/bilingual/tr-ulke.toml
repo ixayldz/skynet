@@ -1,0 +1,5 @@
+id = "tr-ulke"
+suite = "bilingual"
+prompt = "Skynet Fixture — Ülkeyi Almanya yap ve Deniz’i seç."
+setup = ["launch fixture-app --state-file \"{tmp}/s.json\""]
+check = { kind = "state_json", path = "{tmp}/s.json", equals = { country = "Germany", selected_contact = "Deniz", status = "Ready", password_set = false } }

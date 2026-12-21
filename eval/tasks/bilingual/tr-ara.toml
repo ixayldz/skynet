@@ -1,0 +1,5 @@
+id = "tr-ara"
+suite = "bilingual"
+prompt = "Skynet Fixture — “İğde çiçeği” ifadesini ara."
+setup = ["launch fixture-app --state-file \"{tmp}/s.json\""]
+check = { kind = "state_json", path = "{tmp}/s.json", equals = { search = "İğde çiçeği", results = "Results for İğde çiçeği", status = "Ready", password_set = false } }

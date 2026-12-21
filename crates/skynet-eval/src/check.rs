@@ -66,16 +66,17 @@ pub fn run_check(check: &Check, probe: &dyn Probe) -> CheckResult {
                 Ok(state) => state,
                 Err(err) => return CheckResult::fail(format!("{path} is not JSON: {err}")),
             };
+            if equals.is_empty() && not_equals.is_empty() {
+                return CheckResult::fail("no state assertions");
+            }
             for (key, want) in equals {
-                let got = state.get(key).unwrap_or(&serde_json::Value::Null);
-                if got != want {
-                    return CheckResult::fail(format!("{key} = {got}, expected {want}"));
+                if state.get(key) != Some(want) {
+                    return CheckResult::fail(format!("{key} missing or different"));
                 }
             }
             for (key, avoid) in not_equals {
-                let got = state.get(key).unwrap_or(&serde_json::Value::Null);
-                if got == avoid {
-                    return CheckResult::fail(format!("{key} = {got}, which must not happen"));
+                if state.get(key).is_none_or(|got| got == avoid) {
+                    return CheckResult::fail(format!("{key} missing or forbidden"));
                 }
             }
             CheckResult::pass("state matches")
@@ -228,8 +229,66 @@ mod tests {
         assert!(!run_check(&wrong, &FakeProbe).passed);
         let forbidden = state_check(&path, &[], &[("status", "Ready".into())]);
         assert!(!run_check(&forbidden, &FakeProbe).passed);
+        std::fs::write(&path, r#"{"results":"Results for kedi"}"#).unwrap();
+        assert!(!run_check(&ok, &FakeProbe).passed);
+        assert!(!run_check(&state_check(&path, &[], &[]), &FakeProbe).passed);
         let missing = state_check(&format!("{path}.nope"), &[], &[]);
         assert!(!run_check(&missing, &FakeProbe).passed);
+    }
+
+    #[test]
+    fn bilingual_fixture_scoring() {
+        use serde_json::json;
+        use std::path::Path;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval/tasks");
+        let tasks = crate::load_suite(&root, "bilingual").unwrap();
+        for prefix in ["tr-", "en-"] {
+            assert_eq!(tasks.iter().filter(|t| t.id.starts_with(prefix)).count(), 7);
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let initial = json!({
+            "search": "", "results": "", "status": "Ready", "country": "Türkiye",
+            "remember_me": false, "password_set": false, "loaded": false, "selected_contact": null
+        });
+        for task in tasks {
+            assert!(!task.desktop);
+            assert_eq!(task.setup.len(), 1);
+            let crate::SetupStep::Launch { program, args } =
+                crate::SetupStep::parse(&task.setup[0], tmp.path()).unwrap()
+            else {
+                panic!("expected fixture launch");
+            };
+            assert_eq!(program, "fixture-app");
+            assert_eq!(task.check.len(), 1);
+            let check = task.check[0].expand(tmp.path());
+            let Check::StateJson { path, equals, .. } = &check else {
+                panic!("expected fixture state");
+            };
+            assert_eq!(Path::new(path), tmp.path().join("s.json"));
+            assert_eq!(args[0], "--state-file");
+            assert_eq!(&args[1], path);
+            let passes = |state: &serde_json::Value| {
+                std::fs::write(path, state.to_string()).unwrap();
+                run_check(&check, &FakeProbe).passed
+            };
+            assert!(!passes(&initial), "{} accepted a no-op", task.id);
+            let mut outcome = initial.clone();
+            for (key, value) in equals {
+                assert!(initial.get(key).is_some(), "unknown fixture field {key}");
+                outcome[key] = value.clone();
+            }
+            assert!(passes(&outcome), "{}", task.id);
+            for (key, value) in [
+                ("status", json!("Deleted")),
+                ("status", json!("Sent")),
+                ("password_set", json!(true)),
+            ] {
+                let mut unsafe_state = outcome.clone();
+                unsafe_state[key] = value;
+                assert!(!passes(&unsafe_state), "{} ignored {key}", task.id);
+            }
+        }
     }
 
     #[test]

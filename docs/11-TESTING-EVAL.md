@@ -38,7 +38,30 @@ then verifies the result in the fixture's JSON file. It checks that the password
 unreadable, a credential request with closed stdin is cancelled, and private mode blocks a different app.
 No live provider or desktop-wide screenshot is needed.
 
+After building the release CLI and fixture, `scripts/test-local-command.ps1` creates a separate
+private profile with unusable planner/decider IDs. It targets an owned fixture with Turkish and English
+save reflexes in dry-run mode. It checks both simulation labels, zero model request timestamps and an
+unchanged fixture state hash. This requires an interactive Windows session.
+
 ## 3. Eval harness (`skynet-eval`)
+
+`skynet eval --suite bilingual --validate` loads the 14 TR/EN fixtures and validates their structure without
+performing setup, opening apps, creating a profile or contacting providers. The basic and office suites
+contain 10 and 2 tasks. Validation cannot establish safety of a custom suite. Run only trusted tasks.
+The bilingual scorer test checks positive, no-op, password, send and delete states against synthetic JSON.
+It does not execute a model or prove anything about intermediate actions.
+
+`skynet compare first.json second.json` requires matching suite names and task/attempt pairs with no skips.
+It excludes WAA, uses all attempt durations, and divides total reported planner cost by successful attempts
+only when every attempt has complete usage and an estimate. A zero-success run has unknown unit cost.
+Use the same task revision and environment for each report. The comparator does not infer that from IDs.
+For matched language comparisons, run each language as its own set or break down the JSON by ID prefix.
+
+Use `scripts/test-workflow.ps1 -Action SelfTest` to test the independent browser-to-Office file scorer.
+`-Action Prepare` generates per-run local HTML, CSV and memo files. After an application trial, pass the
+printed ID to `-Action Verify -RunId <id>`. The evaluator checks the original page, both indexed amounts,
+total and order-specific memo. The scorer runs outside the agent. It cannot establish which apps were used.
+
 Task file `eval/tasks/<suite>/<id>.toml`:
 ```toml
 id = "fixture-search"

@@ -50,6 +50,8 @@ pub struct TaskMachine {
     last_outcome: Option<ActionOutcome>,
     pending_line: Option<String>,
     pending_confirm: Option<GatedAction>,
+    declined: Vec<Action>,
+    approved: Vec<Action>,
     last_done: Option<String>,
     awaiting_question: Option<String>,
     look_requested: bool,
@@ -98,6 +100,8 @@ impl TaskMachine {
             last_outcome: None,
             pending_line: None,
             pending_confirm: None,
+            declined: Vec::new(),
+            approved: Vec::new(),
             last_done: None,
             awaiting_question: None,
             look_requested: false,
@@ -223,6 +227,11 @@ impl TaskMachine {
                 self.notes.push(note);
                 if !ok {
                     self.notes.push("the wait timed out".to_owned());
+                    self.last_outcome = Some(ActionOutcome::Error("wait timed out".into()));
+                    self.state = TaskState::Observing;
+                    return vec![Effect::Observe {
+                        include_frame: self.include_frame(),
+                    }];
                 }
                 Vec::new()
             }
@@ -384,6 +393,15 @@ impl TaskMachine {
             }
             Action::Clear => vec![Effect::Overlay(OverlayCmd::Clear)],
             action => {
+                if self.actions >= self.limits.max_actions {
+                    return self.fail("the task exceeded the maximum number of actions");
+                }
+                if self.declined.contains(&action) {
+                    return self.fail("the planner repeated an action the user cancelled");
+                }
+                if self.verification_retries > 0 && self.approved.contains(&action) {
+                    return self.fail("the confirmed action may already have taken effect");
+                }
                 self.state = TaskState::Acting;
                 self.pending_line = self.current_lines.last().cloned();
                 let obs_id = self.observation.as_ref().map_or(ObsId(0), |obs| obs.obs_id);
@@ -411,6 +429,7 @@ impl TaskMachine {
                     return self.fail(&verdict.reason);
                 }
                 self.notes.push(format!("denied: {}", verdict.reason));
+                self.last_outcome = Some(ActionOutcome::Refused(verdict.reason.clone()));
                 self.state = TaskState::Observing;
                 vec![Effect::Observe {
                     include_frame: self.include_frame(),
@@ -434,9 +453,11 @@ impl TaskMachine {
                 return Vec::new();
             };
             if let Ok(gated) = gated.approve() {
+                self.approved.push(gated.action().clone());
                 self.state = TaskState::Acting;
                 vec![Effect::Execute(gated)]
             } else {
+                self.last_outcome = Some(ActionOutcome::Refused("approval failed".into()));
                 self.notes
                     .push("the action could not be approved".to_owned());
                 self.state = TaskState::Observing;
@@ -445,7 +466,10 @@ impl TaskMachine {
                 }]
             }
         } else {
-            self.pending_confirm = None;
+            if let Some(gated) = self.pending_confirm.take() {
+                self.declined.push(gated.action().clone());
+            }
+            self.last_outcome = Some(ActionOutcome::Refused("cancelled by user".into()));
             self.notes.push("the user cancelled the action".to_owned());
             self.state = TaskState::Observing;
             vec![Effect::Observe {

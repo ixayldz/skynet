@@ -257,3 +257,13 @@ live `/models` below) → region (if any) → key field → "Test"; writes `skyn
 | T6.9 Scheduling | 09-UI, 06-SAFETY | Persist one-off and repeating tasks and request review before execution |
 | T6.10 Preferences | 09-UI, 10-CONFIG | Persist language and safe mode choices across restarts |
 | T6.11 Security maintenance | 06-SAFETY §6, RELEASE | Resolve dependency alerts, prevent saved credentials, and verify package contents |
+
+## Phase 7 — Verifiable Windows tasks
+
+The [Turkish competition plan](REKABET-PLANI.md) defines the benchmark, release gates and evidence to publish.
+
+| Task | Read | Acceptance |
+|---|---|---|
+| T7.1 Local execution and independent checks | 06-SAFETY, 07-BRAIN §§7–9, 09-UI, 10-CONFIG, 11-TESTING-EVAL §3, RELEASE | Refuse unsupported model-free requests, verify new files and supported focus changes, reject unverified recovery and validate and compare matched suites offline |
+| T7.2 Cross-app workflow | 05-WINDOWS-PLATFORM, 06-SAFETY, 11-TESTING-EVAL | Verify browser, spreadsheet and document outputs on disposable profiles, including interruption |
+| T7.3 Matched Windows trials | 08-AUDIO, 11-TESTING-EVAL, RELEASE | Report voice interruption, safety, time and costs with comparable coverage and repeat trials on Windows 10 and 11 |

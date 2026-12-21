@@ -2,6 +2,31 @@ use super::*;
 use skynet_core::secrets::MemoryStore;
 
 #[test]
+fn navigation_feedback_identifies_checks_without_echoing_input() {
+    let mut draft = RecipeDraft::default();
+    draft.recipe.id = "Arama".into();
+    draft.recipe.app = "explorer.exe".into();
+    draft.recipe.utterance_examples[0] = "Aramaya odaklan".into();
+    draft.recipe.steps[0].target.as_mut().unwrap().name = "Ara".into();
+    draft.recipe.steps.push(draft.recipe.steps[0].clone());
+    draft.recipe.steps[1].expect = RecipeDraft::step().target;
+    let check = draft.recipe.steps[1].expect.as_mut().unwrap();
+    check.name = "password=private".into();
+    for (tr, prefix) in [
+        (false, "Step 2 · Enter the expected"),
+        (true, "Adım 2 · Beklenen"),
+    ] {
+        let feedback = draft.validation_message(tr).unwrap();
+        assert!(feedback.starts_with(prefix));
+        assert!(!feedback.contains("private"));
+    }
+    draft.recipe.steps[1].expect.as_mut().unwrap().name = "Sonuçlar".into();
+    assert!(draft.valid());
+    draft.recipe.steps[1].action_template = "focus e2".into();
+    assert!(!draft.valid());
+}
+
+#[test]
 fn navigation_drafts_validate_and_detect_stale_edits() {
     let (_temp, mut desktop) = fixture();
     let mut draft = RecipeDraft::default();

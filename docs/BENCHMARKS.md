@@ -19,6 +19,10 @@ fixture app or Notepad as target). Models: DeepSeek `deepseek-flash` (cloud). Up
 
 ## Other measured numbers
 
+For Phase 7 the CLI excludes simulated, refused and unsuccessful actions from the live reflex dispatch
+counter. The dispatch timestamp is taken when the executor receives the action, before OS completion.
+The paired comparison command uses whole-attempt duration, a separate metric.
+
 | What | Number | Source |
 |---|---|---|
 | Silero VAD per 32 ms frame | 0.15 ms release (0.25 ms debug) | T2.2 |

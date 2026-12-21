@@ -9,11 +9,13 @@ From a Windows x64 checkout, build and package the panel, CLI and fixture.
 
 ```powershell
 cargo build --release --locked -p skynet-cli -p fixture-app
-.\scripts\package-portable.ps1 -Version 0.1.0-alpha.2
+.\scripts\package-portable.ps1 -Version 0.1.0-alpha.3
+.\scripts\test-portable.ps1 -Version 0.1.0-alpha.3
 ```
 
 Publish the ZIP and the adjacent `.zip.sha256` file from `target\portable` together. Use a matching
-`v0.1.0-alpha.2` tag. The archive contains three executables, a Turkish quick start, two README files and the
+`v0.1.0-alpha.3` tag. The archive contains three executables, a Turkish quick start, two README files, the Windows
+evaluation plan, 26 allowlisted task definitions under `eval/tasks` and the
 project and Silero VAD license notices. It excludes profiles, models outside the executable and signing material.
 The portable build is unsigned. Some machines require the Visual C++ x64 runtime.
 This builds a local candidate. The published alpha.1 archive predates the native panel.

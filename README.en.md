@@ -26,6 +26,13 @@ UI Automation steps. Scheduled tasks queue for review, including missed occurren
 
 Optional economy routing stays with the same provider and uses catalog hints or a chosen model, without live prices.
 See `skynet office --help` for app shortcuts and `skynet live --barge-in` for duplex audio with echo reduction.
+
+In a current build, enable **No model** or try `skynet run "scroll down" --no-model`. Only quick commands and
+enabled routine templates are eligible. There is no provider, TTS, MCP or planner fallback. Apps retain their
+own network access. Live tasks can require a new nonempty output file via `--expect-file` or the panel.
+This disables recipes and checks file creation and size only. Unverified completion returns a nonzero CLI exit.
+Validate the 14 bilingual task definitions offline with `skynet eval --suite bilingual --validate`.
+Compare complete runs with `skynet compare before.json after.json`.
 Only the [App Installer distribution](docs/RELEASE.md) supports automatic updates.
 > See [implementation status](docs/STATUS.md) and [performance measurements](docs/BENCHMARKS.md).
 

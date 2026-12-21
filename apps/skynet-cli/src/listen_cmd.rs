@@ -176,6 +176,7 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
         mcp_allow,
         user_input: Some(crate::run_cmd::user_input_counter(&guard, &runtime)),
         use_recipes: true,
+        no_model: false,
         model_notes,
     };
     let overlay = context.overlay();

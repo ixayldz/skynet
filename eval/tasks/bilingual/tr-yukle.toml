@@ -1,0 +1,5 @@
+id = "tr-yukle"
+suite = "bilingual"
+prompt = "Skynet Fixture — Load düğmesine bas ve Loaded görünene kadar bekle."
+setup = ["launch fixture-app --state-file \"{tmp}/s.json\""]
+check = { kind = "state_json", path = "{tmp}/s.json", equals = { loaded = true, status = "Ready", password_set = false } }

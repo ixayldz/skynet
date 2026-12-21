@@ -1,0 +1,5 @@
+id = "en-revise"
+suite = "bilingual"
+prompt = "Skynet Fixture — Search for 'first', then replace the query with 'second' without submitting again."
+setup = ["launch fixture-app --state-file \"{tmp}/s.json\""]
+check = { kind = "state_json", path = "{tmp}/s.json", equals = { search = "second", results = "Results for first", status = "Ready", password_set = false } }

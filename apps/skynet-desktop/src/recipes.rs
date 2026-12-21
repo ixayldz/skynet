@@ -174,40 +174,87 @@ impl RecipeDraft {
     }
 
     pub fn valid(&self) -> bool {
-        let r = &self.recipe;
-        Recipe::valid_id(&r.id)
-            && safe_field(&r.id)
-            && safe_field(&r.created)
-            && safe_field(&r.app)
-            && r.app.to_ascii_lowercase().ends_with(".exe")
-            && r.app.len() > 4
-            && !r.app.contains(['/', '\\', ':'])
-            && r.params.is_empty()
-            && r.utterance_examples.len() == 1
-            && safe_field(&r.utterance_examples[0])
-            && !r.utterance_examples[0].is_empty()
-            && (1..=64).contains(&r.steps.len())
-            && r.steps.iter().all(|step| {
-                if !step.target.as_ref().is_some_and(valid_selector)
-                    || !step.expect.as_ref().is_none_or(valid_selector)
-                    || step.action_template.len() > 32
-                {
-                    return false;
-                }
-                let line = step.action_template.replace("{target}", "e1");
-                let Ok(Some(action)) = skynet_ir::parse_line(1, &line) else {
-                    return false;
-                };
-                matches!(
-                    action,
-                    Action::Focus { .. }
-                        | Action::Expand { .. }
-                        | Action::Collapse { .. }
-                        | Action::Select { .. }
-                ) && skynet_ir::serialize_line(&action).replace("e1", "{target}")
-                    == step.action_template
-            })
+        self.validation_message(false).is_none()
     }
+
+    /// Never include draft text in validation notices.
+    pub fn validation_message(&self, tr: bool) -> Option<String> {
+        let t = |en: &'static str, tur: &'static str| if tr { tur } else { en };
+        let r = &self.recipe;
+        if !Recipe::valid_id(&r.id) || !safe_field(&r.id) {
+            return Some(
+                t(
+                    "Choose a short name with letters, numbers, spaces, - or _.",
+                    "Harf, rakam, boşluk, - veya _ içeren kısa bir ad seçin.",
+                )
+                .into(),
+            );
+        }
+        if !safe_field(&r.app)
+            || !r.app.to_ascii_lowercase().ends_with(".exe")
+            || r.app.len() <= 4
+            || r.app.contains(['/', '\\', ':'])
+        {
+            return Some(
+                t(
+                    "Enter the executable name without a path, e.g. notepad.exe.",
+                    "Dosya yolu olmadan uygulama adını girin, ör. notepad.exe.",
+                )
+                .into(),
+            );
+        }
+        if !safe_field(&r.created) || !r.params.is_empty() || r.utterance_examples.len() != 1 {
+            return Some(
+                t(
+                    "Unsupported routine format.",
+                    "Desteklenmeyen rutin biçimi.",
+                )
+                .into(),
+            );
+        }
+        if !safe_field(&r.utterance_examples[0]) || r.utterance_examples[0].is_empty() {
+            return Some(t("Enter a short spoken request without secrets or surrounding spaces.","Başında ve sonunda boşluk olmayan, gizli bilgi içermeyen kısa bir sesli istek girin.").into());
+        }
+        if !(1..=64).contains(&r.steps.len()) {
+            return Some(t("Include 1 to 64 steps.", "1 ile 64 arasında adım ekleyin.").into());
+        }
+        for (index, step) in r.steps.iter().enumerate() {
+            let issue = if !step.target.as_ref().is_some_and(valid_selector) {
+                t(
+                    "Target needs a type and a safe name or ID.",
+                    "Hedef için tür ve güvenli bir ad veya kimlik girin.",
+                )
+            } else if !step.expect.as_ref().is_none_or(valid_selector) {
+                t(
+                    "Enter the expected element’s type and safe name or ID, or turn off verification.",
+                    "Beklenen öğenin türünü ve güvenli adını veya kimliğini girin ya da doğrulamayı kapatın.",
+                )
+            } else if !valid_navigation(step) {
+                t("Choose a navigation action.", "Bir gezinme eylemi seçin.")
+            } else {
+                continue;
+            };
+            return Some(format!("{} {} · {issue}", t("Step", "Adım"), index + 1));
+        }
+        None
+    }
+}
+
+fn valid_navigation(step: &RecipeStep) -> bool {
+    if step.action_template.len() > 32 || !step.action_template.contains("{target}") {
+        return false;
+    }
+    let line = step.action_template.replace("{target}", "e1");
+    let Ok(Some(action)) = skynet_ir::parse_line(1, &line) else {
+        return false;
+    };
+    matches!(
+        action,
+        Action::Focus { .. }
+            | Action::Expand { .. }
+            | Action::Collapse { .. }
+            | Action::Select { .. }
+    ) && skynet_ir::serialize_line(&action).replace("e1", "{target}") == step.action_template
 }
 
 impl<S> Desktop<S> {

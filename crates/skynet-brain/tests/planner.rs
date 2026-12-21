@@ -442,6 +442,63 @@ async fn stale_element_replans_and_drops_the_rest_of_the_turn() {
 }
 
 #[tokio::test]
+async fn cancellation_invalidates_prior_success_and_blocks_a_repeat() {
+    let mut h = harness(
+        "focus e2\ninvoke e3\n---\ndone \"saved\"\n---\ninvoke e3",
+        10,
+        TaskLimits::default(),
+        ScriptedConfirmer::with_answers([false, true]),
+        ScriptedResponder::default(),
+    );
+    let outcome = h.planner.run("press save", Mode::Background).await;
+    assert!(matches!(outcome, TaskOutcome::Failed { .. }), "{outcome:?}");
+    assert_eq!(h.confirmer.asked(), ["invoke"]);
+    assert_eq!(h.actuator.executed().len(), 1);
+    let requests = h.adapter.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(request_text(&requests[2]).contains("verification failed"));
+}
+
+#[tokio::test]
+async fn failed_verification_does_not_repeat_a_confirmed_side_effect() {
+    let h = harness(
+        "invoke e3\ndone \"saved\"\n---\ninvoke e3",
+        10,
+        TaskLimits::default(),
+        ScriptedConfirmer::with_answers([true, true]),
+        ScriptedResponder::default(),
+    );
+    let judge = skynet_brain::ModelDecider::new(Arc::new(RecordingAdapter::new(
+        r#"{"met":false,"reason":"no evidence"}"#,
+    )));
+    let mut planner = h.planner.with_decider(Arc::new(judge));
+    let outcome = planner.run("press save", Mode::Background).await;
+    assert!(
+        matches!(&outcome, TaskOutcome::Failed { reason } if reason.contains("already")),
+        "{outcome:?}"
+    );
+    assert_eq!(h.confirmer.asked(), ["invoke"]);
+    assert_eq!(h.actuator.executed().len(), 1);
+}
+
+#[tokio::test]
+async fn action_budget_is_enforced_before_execution() {
+    let mut h = harness(
+        "focus e2\nfocus e2",
+        4,
+        TaskLimits {
+            max_actions: 1,
+            ..TaskLimits::default()
+        },
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let outcome = h.planner.run("focus", Mode::Background).await;
+    assert!(matches!(outcome, TaskOutcome::Failed { .. }), "{outcome:?}");
+    assert_eq!(h.actuator.executed().len(), 1);
+}
+
+#[tokio::test]
 async fn confirm_cancel_replans_without_executing() {
     let script = "invoke e3\n---\nfocus e2\ndone \"cancelled\"";
     let mut h = harness(

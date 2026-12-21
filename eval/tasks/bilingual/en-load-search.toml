@@ -1,0 +1,5 @@
+id = "en-load-search"
+suite = "bilingual"
+prompt = "Skynet Fixture — Start Load, search for 'blue', and finish with Loaded visible."
+setup = ["launch fixture-app --state-file \"{tmp}/s.json\""]
+check = { kind = "state_json", path = "{tmp}/s.json", equals = { loaded = true, search = "blue", results = "Results for blue", status = "Ready", password_set = false } }

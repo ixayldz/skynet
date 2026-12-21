@@ -46,7 +46,18 @@ pub struct RunArgs<'a> {
     pub no_overlay: bool,
     pub no_reflex: bool,
     pub no_recipe: bool,
+    pub expect_file: Option<&'a Path>,
+    pub no_model: bool,
 }
+
+#[derive(Debug)]
+pub(crate) struct NoLocalCommand;
+impl std::fmt::Display for NoLocalCommand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("no matching local command or saved routine")
+    }
+}
+impl std::error::Error for NoLocalCommand {}
 
 fn build_adapter(
     provider: &ProviderString,
@@ -131,6 +142,27 @@ pub(crate) fn load_model_notes(paths: &Paths, vendor: &str) -> Option<String> {
 /// Loads config and keys and builds the planner (and optional decider) adapters.
 pub(crate) fn prepare(planner: Option<&str>, decider: Option<&str>) -> anyhow::Result<Prepared> {
     prepare_with(planner, decider, false)
+}
+
+/// Never construct a provider client, look up credentials or load fallback models here.
+fn prepare_model_free() -> anyhow::Result<Prepared> {
+    let paths = Paths::discover()?;
+    paths.ensure_dirs()?;
+    let config = Config::load(&paths).map_err(|e| UsageError(e.to_string()))?;
+    Ok(Prepared {
+        paths,
+        config,
+        provider: "local:commands".parse()?,
+        // Planner owns a required adapter even for its deterministic run_reflex/run_recipe paths.
+        adapter: Arc::new(skynet_models::FakeAdapter::from_script(
+            "local:commands",
+            "fail \"model use is disabled\"",
+            Default::default(),
+            0,
+        )),
+        decider: None,
+        model_notes: None,
+    })
 }
 
 /// Like [`prepare`]; with `model_optional` (a reflex command needs no model) a planner
@@ -301,12 +333,13 @@ pub(crate) struct VoiceStart {
 async fn match_recipe(
     recipes: &[skynet_brain::Recipe],
     task: &str,
-    adapter: &dyn ModelAdapter,
+    adapter: Option<&dyn ModelAdapter>,
     cancel: &CancellationToken,
 ) -> Option<(skynet_brain::Recipe, Vec<(String, String)>)> {
     if let Some((recipe, params, _)) = skynet_brain::find_match(recipes, task) {
         return Some((recipe.clone(), params));
     }
+    let adapter = adapter?;
     for (recipe, template) in skynet_brain::near_matches(recipes, task) {
         if let Some(params) =
             skynet_brain::extract_params_with_model(adapter, template, &recipe.params, task, cancel)
@@ -336,6 +369,7 @@ pub(crate) struct TaskContext {
     pub voice_answers: bool,
     /// Match saved recipes before asking the planner (`--no-recipe` turns it off).
     pub use_recipes: bool,
+    pub no_model: bool,
     /// Answer the planner's `ask` lines from the terminal; when off (`skynet mcp`) a question
     /// ends the task with `needs_user` so the caller can ask.
     pub terminal_answers: bool,
@@ -403,9 +437,12 @@ impl TaskContext {
         &self,
         task: &str,
         cancel: &CancellationToken,
-    ) -> Option<(skynet_brain::Recipe, Vec<(String, String)>)> {
+    ) -> anyhow::Result<Option<(skynet_brain::Recipe, Vec<(String, String)>)>> {
         let recipes = crate::recipes_cmd::load_all(&self.paths.recipes_dir());
-        let (recipe, params) = match_recipe(&recipes, task, self.adapter.as_ref(), cancel).await?;
+        let adapter = (!self.no_model).then_some(self.adapter.as_ref());
+        let Some((recipe, params)) = match_recipe(&recipes, task, adapter, cancel).await else {
+            return Ok(None);
+        };
         if recipe.success_count < skynet_brain::TRUSTED_AFTER {
             let example = recipe
                 .utterance_examples
@@ -443,10 +480,10 @@ impl TaskContext {
                 seconds: 0,
             });
             if !approved {
-                return None;
+                return Err(TaskStopped.into());
             }
         }
-        Some((recipe, params))
+        Ok(Some((recipe, params)))
     }
 
     /// Terminal toasts plus the screen overlay.
@@ -565,7 +602,7 @@ impl TaskContext {
             Some((reflex, pointer)) => planner.run_reflex(task, reflex, mode, pointer).await,
             None => {
                 let routine = if self.use_recipes {
-                    self.pick_recipe(task, &cancel).await
+                    self.pick_recipe(task, &cancel).await?
                 } else {
                     None
                 };
@@ -578,9 +615,17 @@ impl TaskContext {
                         );
                         let outcome = planner.run_recipe(task, &recipe, &params, mode).await;
                         let ok = matches!(outcome, TaskOutcome::Done { verified: true, .. });
-                        crate::recipes_cmd::count_run(&self.paths.recipes_dir(), &recipe.id, ok);
+                        let live = matches!(mode, Mode::Background | Mode::Drive);
+                        if live {
+                            crate::recipes_cmd::count_run(
+                                &self.paths.recipes_dir(),
+                                &recipe.id,
+                                ok,
+                            );
+                        }
                         match outcome {
-                            TaskOutcome::Failed { reason } => {
+                            // A live replay may have partially succeeded. Never repeat it automatically.
+                            TaskOutcome::Failed { reason } if !live && !self.no_model => {
                                 eprintln!("recipe failed ({reason}); asking the planner instead");
                                 used_recipe = false;
                                 planner.run(task, mode).await
@@ -588,11 +633,14 @@ impl TaskContext {
                             other => other,
                         }
                     }
+                    None if self.no_model => TaskOutcome::Failed {
+                        reason: "no matching local command or saved routine".into(),
+                    },
                     None => planner.run(task, mode).await,
                 }
             }
         };
-        if !is_reflex && !used_recipe {
+        if self.use_recipes && !self.no_model && !is_reflex && !used_recipe {
             let created = time::OffsetDateTime::now_utc()
                 .format(&time::format_description::well_known::Rfc3339)
                 .unwrap_or_default();
@@ -610,7 +658,7 @@ impl TaskContext {
         }
         if is_reflex && let Some(ms) = first_dispatch_ms(&self.paths.run_file(&session), started_ms)
         {
-            eprintln!("reflex: first OS action {ms} ms after the command (NFR-1 target < 15 ms)");
+            eprintln!("reflex: first successful live dispatch {ms} ms after the command");
         }
         eprintln!("run log: {}", self.paths.run_file(&session).display());
         Ok(outcome)
@@ -627,22 +675,40 @@ impl skynet_runtime::UserResponder for NoAnswers {
     }
 }
 
-/// Milliseconds from `started_ms` to the first dispatched action in a run log.
+/// Only successful live actions count. Dry runs also produce dispatch timestamps.
 fn first_dispatch_ms(path: &Path, started_ms: u64) -> Option<u64> {
     let text = std::fs::read_to_string(path).ok()?;
     text.lines()
         .filter_map(|line| serde_json::from_str::<RunRecord>(line).ok())
+        .filter(|record| {
+            matches!(record.mode, Mode::Background | Mode::Drive)
+                && record.outcome.as_deref() == Some("ok")
+        })
         .filter_map(|record| record.dispatched_at)
         .min()
         .map(|at| at.saturating_sub(started_ms))
 }
 
-/// Prints a task outcome; `Err` for anything but `done`.
+#[derive(Debug)]
+pub(crate) struct Unverified;
+impl std::fmt::Display for Unverified {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("task outcome not verified, check the result before retrying")
+    }
+}
+impl std::error::Error for Unverified {}
+
+/// Only a verified completion may produce a successful exit code.
 pub(crate) fn report_outcome(outcome: TaskOutcome) -> anyhow::Result<()> {
     match outcome {
-        TaskOutcome::Done { summary, verified } => {
-            let note = if verified { "" } else { " (not verified)" };
-            println!("done{note}: {summary}");
+        TaskOutcome::Done {
+            verified: false, ..
+        } => Err(Unverified.into()),
+        TaskOutcome::Done {
+            summary,
+            verified: true,
+        } => {
+            println!("done: {summary}");
             Ok(())
         }
         TaskOutcome::Failed { reason } => anyhow::bail!("failed: {reason}"),
@@ -680,6 +746,10 @@ fn run_controlled(
     updates: Option<std::sync::mpsc::Sender<String>>,
 ) -> anyhow::Result<()> {
     let panel = updates.is_some();
+    let expected = args
+        .expect_file
+        .map(|path| crate::artifact::Expected::new(path, args.mode))
+        .transpose()?;
     if cancel.is_cancelled() {
         return Err(TaskStopped.into());
     }
@@ -691,6 +761,7 @@ fn run_controlled(
         ReflexGrammar::new().match_text(args.task, std::time::Instant::now())
     };
     if reflex == Some(Reflex::Kill) {
+        anyhow::ensure!(expected.is_none(), "stop cannot create an output file");
         println!("nothing is running to stop");
         return Ok(());
     }
@@ -698,7 +769,7 @@ fn run_controlled(
         eprintln!("reflex command: no model call");
     }
     let prefs = crate::panel::preferences::Preferences::load();
-    let economy = if prefs.economy && args.planner.is_none() && reflex.is_none() {
+    let economy = if !args.no_model && prefs.economy && args.planner.is_none() && reflex.is_none() {
         let paths = Paths::discover()?;
         let config = Config::load(&paths).map_err(|e| UsageError(e.to_string()))?;
         let model = prefs.economy_model.trim();
@@ -718,11 +789,27 @@ fn run_controlled(
         adapter,
         decider,
         model_notes,
-    } = prepare_with(
-        args.planner.or(economy.as_deref()),
-        args.decider,
-        reflex.is_some(),
-    )?;
+    } = if args.no_model {
+        prepare_model_free()?
+    } else {
+        prepare_with(
+            args.planner.or(economy.as_deref()),
+            args.decider,
+            reflex.is_some(),
+        )?
+    };
+    if args.no_model && reflex.is_none() {
+        anyhow::ensure!(
+            !args.no_recipe
+                && expected.is_none()
+                && skynet_brain::find_match(
+                    &crate::recipes_cmd::load_all(&paths.recipes_dir()),
+                    args.task
+                )
+                .is_some(),
+            NoLocalCommand
+        );
+    }
 
     let live = matches!(args.mode, Mode::Background | Mode::Drive);
     check_drive_allowed(&config, args.mode)?;
@@ -759,9 +846,13 @@ fn run_controlled(
             format!("{} · {}", provider.vendor, provider.model)
         });
     }
-    let speaker = TaskContext::speaker(&config, &runtime, &cancel);
+    let speaker = if args.no_model {
+        None
+    } else {
+        TaskContext::speaker(&config, &runtime, &cancel)
+    };
     let confirm = ConfirmHub::new();
-    let (tools, mcp_allow) = if reflex.is_some() {
+    let (tools, mcp_allow) = if args.no_model || reflex.is_some() {
         (None, Vec::new())
     } else {
         runtime.block_on(crate::mcp_tools::start(&config.mcp))
@@ -784,7 +875,8 @@ fn run_controlled(
         speaker,
         confirm,
         voice_answers: false,
-        use_recipes: !args.no_recipe,
+        use_recipes: !args.no_recipe && expected.is_none(),
+        no_model: args.no_model,
         terminal_answers: !panel,
         tools,
         mcp_allow,
@@ -816,6 +908,9 @@ fn run_controlled(
     } else {
         args.hwnd
     };
+    if let Some(check) = &expected {
+        check.require_absent()?;
+    }
     let outcome = runtime.block_on(context.run_task(
         args.task,
         args.mode,
@@ -824,16 +919,37 @@ fn run_controlled(
         None,
         reflex.map(|reflex| (reflex, crate::desktop::cursor_pos())),
     ))?;
+    if matches!(&outcome, TaskOutcome::Done { verified: true, .. })
+        && let Some(check) = expected
+    {
+        if (context.killed)() {
+            return Err(TaskStopped.into());
+        }
+        check.verify()?;
+        eprintln!("verified new nonempty output file");
+    }
     drop(guard);
     if let Some(tx) = &updates {
         let note = match &outcome {
-            TaskOutcome::Done { summary, .. } => summary,
+            TaskOutcome::Done {
+                summary,
+                verified: true,
+            } => summary,
             TaskOutcome::NeedsUser { question } => question,
             _ => "",
         };
         if !note.is_empty() {
             let _ = tx.send(skynet_core::redact::redact(note));
         }
+    }
+    if args.mode == Mode::DryRun
+        && let TaskOutcome::Done {
+            verified: true,
+            summary,
+        } = &outcome
+    {
+        println!("simulated (dry run): {summary}");
+        return Ok(());
     }
     report_outcome(outcome)
 }
@@ -1144,6 +1260,24 @@ mod tests {
     }
 
     #[test]
+    fn first_live_dispatch_excludes_simulation_and_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("run.jsonl");
+        let mut row = record(1, [0, 0, 0, 0, 65, 75]);
+        for (mode, result, expected) in [
+            (Mode::DryRun, "simulated", None),
+            (Mode::Guide, "ok", None),
+            (Mode::Drive, "refused", None),
+            (Mode::Background, "ok", Some(15)),
+        ] {
+            row.mode = mode;
+            row.outcome = Some(result.to_owned());
+            std::fs::write(&path, serde_json::to_string(&row).unwrap()).unwrap();
+            assert_eq!(first_dispatch_ms(&path, 50), expected);
+        }
+    }
+
+    #[test]
     fn replay_reports_the_prompt_cache_share_after_the_first_turn() {
         let usage = |turn, input, cached| crate::runs::TurnUsage {
             kind: "usage".to_owned(),
@@ -1198,6 +1332,15 @@ mod tests {
         );
     }
 
+    #[test]
+    fn unverified_result_never_reports_success() {
+        let outcome = TaskOutcome::Done {
+            summary: "submitted".into(),
+            verified: false,
+        };
+        assert!(report_outcome(outcome).unwrap_err().is::<Unverified>());
+    }
+
     fn recipe_with_param() -> skynet_brain::Recipe {
         skynet_brain::Recipe {
             id: "app-search".to_owned(),
@@ -1221,7 +1364,7 @@ mod tests {
             skynet_core::model::Capabilities::default(),
             7,
         );
-        let (recipe, params) = match_recipe(&recipes, "Search for kedi", &never, &cancel)
+        let (recipe, params) = match_recipe(&recipes, "Search for kedi", Some(&never), &cancel)
             .await
             .expect("the template matches without a model call");
         assert_eq!(recipe.id, "app-search");
@@ -1233,14 +1376,28 @@ mod tests {
             skynet_core::model::Capabilities::default(),
             7,
         );
-        let (recipe, params) =
-            match_recipe(&recipes, "Please, search for köpek now", &model, &cancel)
+        assert!(
+            match_recipe(&recipes, "Search for kedi", None, &cancel)
                 .await
-                .expect("a near request asks the model for the parameters");
+                .is_some()
+        );
+        assert!(
+            match_recipe(&recipes, "Please, search for köpek now", None, &cancel)
+                .await
+                .is_none()
+        );
+        let (recipe, params) = match_recipe(
+            &recipes,
+            "Please, search for köpek now",
+            Some(&model),
+            &cancel,
+        )
+        .await
+        .expect("a near request asks the model for the parameters");
         assert_eq!(recipe.id, "app-search");
         assert_eq!(params, [("param_1".to_owned(), "köpek".to_owned())]);
         assert!(
-            match_recipe(&recipes, "hava nasıl", &model, &cancel)
+            match_recipe(&recipes, "hava nasıl", Some(&model), &cancel)
                 .await
                 .is_none(),
             "unrelated requests do not reach the model"

@@ -315,10 +315,10 @@ mod tests {
         assert!(matches!(tracker.poll(start + ms(500)), SettleState::Done(r) if !r.settled));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn wait_settle_returns_after_quiet_with_real_events() {
         let (tx, mut rx) = broadcast::channel(16);
-        let start = Instant::now();
+        let start = tokio::time::Instant::now().into_std();
         let p = SettleParams {
             min: ms(0),
             quiet: ms(40),
@@ -328,7 +328,11 @@ mod tests {
         let sender = tokio::spawn(async move {
             for _ in 0..3 {
                 tokio::time::sleep(ms(10)).await;
-                let _ = tx.send(UiChange::new(UiChangeKind::PropertyChanged));
+                tx.send(UiChange {
+                    kind: UiChangeKind::PropertyChanged,
+                    at: tokio::time::Instant::now().into_std(),
+                })
+                .unwrap();
             }
             tx
         });
@@ -342,7 +346,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn frame_changes_count_as_changes() {
         let (_tx, mut rx) = broadcast::channel::<UiChange>(4);
         let (frame_tx, mut frame_rx) = watch::channel(None);
@@ -352,7 +356,7 @@ mod tests {
             max: ms(2000),
             require_window: false,
         };
-        let start = Instant::now();
+        let start = tokio::time::Instant::now().into_std();
         let sender = tokio::spawn(async move {
             tokio::time::sleep(ms(10)).await;
             frame_tx.send_replace(None);

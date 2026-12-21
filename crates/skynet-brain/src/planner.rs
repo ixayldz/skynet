@@ -861,6 +861,10 @@ impl Planner {
                 }
             }
             let _ = self.machine.on_event(TaskEvent::Observation(observation));
+        } else {
+            return TaskOutcome::Failed {
+                reason: "cannot observe the final state of the saved routine".into(),
+            };
         }
         let (verified, reason) = self.verify().await;
         if !verified {
@@ -1476,6 +1480,16 @@ impl Planner {
     }
 
     async fn verify(&self) -> (bool, String) {
+        // A positive model answer cannot override a known execution failure.
+        if matches!(
+            self.machine.last_outcome(),
+            Some(ActionOutcome::Stale | ActionOutcome::Refused(_) | ActionOutcome::Error(_))
+        ) {
+            return (
+                false,
+                "the last action did not complete successfully".into(),
+            );
+        }
         let task = self.machine.task().to_owned();
         let mode = self.machine.mode();
         let Some(observation) = self.machine.observation().cloned() else {
@@ -1491,11 +1505,7 @@ impl Planner {
         match self.decider.decide(question, context).await {
             Ok(Decision::Yes) => (true, String::new()),
             Ok(Decision::No(reason)) => (false, reason),
-            Ok(Decision::Score(score)) => (
-                score >= 0.5,
-                format!("the decider returned score {score:.2}"),
-            ),
-            Ok(Decision::Unknown | Decision::Element(_)) => {
+            Ok(Decision::Unknown | Decision::Element(_) | Decision::Score(_)) => {
                 (false, "the decider was not sure".to_owned())
             }
             Err(error) => (false, error.to_string()),

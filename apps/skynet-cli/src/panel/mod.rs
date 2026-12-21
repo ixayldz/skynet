@@ -40,6 +40,8 @@ struct Panel {
     tr: bool,
     tab: Tab,
     task: String,
+    expected: String,
+    no_model: bool,
     mode: Mode,
     confirm: bool,
     job: Option<Job>,
@@ -89,6 +91,8 @@ pub fn open() -> anyhow::Result<()> {
                 prefs,
                 tab: Tab::Task,
                 task: String::new(),
+                expected: String::new(),
+                no_model: false,
                 mode,
                 confirm: false,
                 job: None,
@@ -173,13 +177,17 @@ impl Panel {
         self.progress.clear();
         let task = self.task.trim().to_owned();
         let mode = self.mode;
+        let no_model = self.no_model;
+        let expected = (matches!(mode, Mode::Background | Mode::Drive)
+            && !self.expected.trim().is_empty())
+        .then(|| std::mem::take(&mut self.expected));
         let stop = CancellationToken::new();
         let token = stop.clone();
         let (sender, updates) = mpsc::channel();
         let repaint = ctx.clone();
         ctx.send_viewport_cmd(Window::Minimized(true));
         let worker = thread::spawn(move || {
-            let result = runner::start(task, mode, None, token, sender);
+            let result = runner::start(task, mode, None, expected, no_model, token, sender);
             repaint.request_repaint();
             result
         });
@@ -214,6 +222,18 @@ impl Panel {
                     ui.selectable_value(&mut self.mode, mode, label);
                 }
             });
+            ui.checkbox(&mut self.no_model, t("No model · quick commands and saved routines", "Modelsiz · hızlı komutlar ve kayıtlı tarifler"));
+            if matches!(self.mode, Mode::Background | Mode::Drive) {
+                ui.label(t("Verify a new output file (optional)", "Yeni çıktı dosyasını doğrula (isteğe bağlı)"));
+                ui.add(egui::TextEdit::singleline(&mut self.expected).desired_width(f32::INFINITY)
+                    .hint_text(r"C:\Reports\report.xlsx"));
+                if !self.expected.is_empty() {
+                    ui.small(t("Use an unused local path. Checks creation and size only. Recipes are disabled.",
+                        "Kullanılmayan yerel bir yol girin. Yalnızca oluşum ve boyut kontrol edilir. Tarifler kapatılır."));
+                }
+            } else {
+                self.expected.clear();
+            }
         });
         ui.label(match self.mode {
             Mode::Drive => t(
@@ -235,9 +255,14 @@ impl Panel {
         });
         ui.group(|ui|{
             ui.strong(t("Screen privacy","Ekran gizliliği"));
+            if self.no_model {
+                ui.label(t("Skynet uses local controls only. No model, voice service or MCP. Target apps may still use the network.",
+                    "Skynet yalnızca yerel denetimleri kullanır. Model, ses hizmeti ve MCP kapalıdır. Hedef uygulama internete erişebilir."));
+            } else {
             ui.label(t("Your task, screen images and app text may be sent to the configured models. Hide sensitive content first.",
                 "Görev, ekran görüntüleri ve uygulama metni yapılandırılan modellere gönderilebilir. Önce hassas içeriği gizleyin."));
             ui.small(format!("{} · {}",self.options.settings.planner,self.options.settings.decider));
+            }
             ui.label(t("After starting, switch to the target window within 3 seconds. Press Esc twice to stop.",
                 "Başlattıktan sonra 3 saniye içinde hedef pencereye geçin. Durdurmak için iki kez Esc tuşuna basın."));
         });
@@ -483,6 +508,24 @@ impl eframe::App for Panel {
                     t("Stopped", "Durduruldu")
                 } else if matches!(result, Ok(Ok(()))) {
                     t("Finished", "Tamamlandı")
+                } else if let Ok(Err(ref error)) = result
+                    && error.is::<crate::run_cmd::Unverified>()
+                {
+                    t("Outcome unverified. Check the result before retrying.",
+                        "Sonuç doğrulanamadı. Tekrar denemeden önce sonucu kontrol edin.")
+                } else if let Ok(Err(ref error)) = result
+                    && error.is::<crate::run_cmd::NoLocalCommand>()
+                {
+                    t("No matching quick command or enabled routine. Try “scroll down”.",
+                        "Eşleşen hızlı komut veya etkin tarif yok. “Aşağı kaydır” komutunu deneyin.")
+                } else if let Ok(Err(ref error)) = result
+                    && error.is::<crate::TaskStopped>()
+                {
+                    t("Stopped", "Durduruldu")
+                } else if let Ok(Err(ref error)) = result
+                    && let Some(check) = error.downcast_ref::<crate::artifact::CheckError>()
+                {
+                    check.message(self.tr)
                 } else {
                     t(
                         "Task failed. Check model settings and target window.",
@@ -566,6 +609,7 @@ impl eframe::App for Panel {
                 && self.schedule.acknowledge()
             {
                 self.select(Tab::Task);
+                self.expected.clear();
                 self.task = self.pending.take().unwrap_or_default();
             }
             egui::ScrollArea::vertical()

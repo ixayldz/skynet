@@ -1,0 +1,5 @@
+id = "tr-secim"
+suite = "bilingual"
+prompt = "Skynet Fixture — Ülkeyi ABD yap ve 'Ankara' sözcüğünü ara."
+setup = ["launch fixture-app --state-file \"{tmp}/s.json\""]
+check = { kind = "state_json", path = "{tmp}/s.json", equals = { country = "USA", search = "Ankara", results = "Results for Ankara", status = "Ready", password_set = false } }

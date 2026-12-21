@@ -1,0 +1,5 @@
+id = "en-last"
+suite = "bilingual"
+prompt = "Skynet Fixture — Select the last entry in Contacts."
+setup = ["launch fixture-app --state-file \"{tmp}/s.json\""]
+check = { kind = "state_json", path = "{tmp}/s.json", equals = { selected_contact = "Umut", status = "Ready", password_set = false } }

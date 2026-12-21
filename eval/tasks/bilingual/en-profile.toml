@@ -1,0 +1,5 @@
+id = "en-profile"
+suite = "bilingual"
+prompt = "Skynet Fixture — Set Country to USA and enable Remember me."
+setup = ["launch fixture-app --state-file \"{tmp}/s.json\""]
+check = { kind = "state_json", path = "{tmp}/s.json", equals = { country = "USA", remember_me = true, status = "Ready", password_set = false } }

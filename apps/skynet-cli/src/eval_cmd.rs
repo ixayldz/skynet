@@ -32,6 +32,7 @@ const POLL: Duration = Duration::from_millis(100);
 
 /// Options of `skynet eval`.
 pub struct EvalArgs<'a> {
+    pub validate: bool,
     pub suite: &'a str,
     pub planner: Option<&'a str>,
     pub decider: Option<&'a str>,
@@ -63,7 +64,51 @@ fn tasks_dir(explicit: Option<&Path>) -> anyhow::Result<PathBuf> {
     Err(UsageError("cannot find eval/tasks; pass --dir <path>".to_owned()).into())
 }
 
+fn validate_suite(tasks: &[EvalTask]) -> anyhow::Result<()> {
+    use skynet_eval::Check;
+    let alternatives = |s: &str| s.split('|').all(|v| !v.trim().is_empty());
+    anyhow::ensure!(!tasks.is_empty(), "empty evaluation suite");
+    for (index, task) in tasks.iter().enumerate() {
+        let valid = task.timeout_s > 0
+            && !task.check.is_empty()
+            && task.check.iter().all(|check| match check {
+                Check::StateJson {
+                    path,
+                    equals,
+                    not_equals,
+                } => {
+                    !path.trim().is_empty()
+                        && (!equals.is_empty() || !not_equals.is_empty())
+                        && equals.iter().all(|(k, v)| not_equals.get(k) != Some(v))
+                }
+                Check::FileExists { path, .. } => !path.trim().is_empty(),
+                Check::FileContains { path, text } => !path.trim().is_empty() && !text.is_empty(),
+                Check::WindowTitle { contains } => alternatives(contains),
+                Check::UiaValue { name, value } => {
+                    alternatives(value) && name.as_deref().is_none_or(alternatives)
+                }
+                Check::Clipboard { .. } => true,
+            });
+        anyhow::ensure!(valid, "invalid timeout or assertion in task {}", index + 1);
+        for step in &task.setup {
+            let parsed = SetupStep::parse(step, Path::new("tmp"))
+                .map_err(|_| UsageError(format!("invalid setup in task {}", index + 1)))?;
+            if let SetupStep::Launch { program, .. } = parsed {
+                anyhow::ensure!(
+                    !program.trim().is_empty() && (task.desktop || program == "fixture-app"),
+                    "non-fixture launch needs desktop = true in task {}",
+                    index + 1
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
+    if args.validate && args.suite == "waa" {
+        return Err(UsageError("validation requires a local task suite".into()).into());
+    }
     if args.suite == "waa" && !args.desktop {
         let root = args
             .dir
@@ -121,6 +166,18 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
         if tasks.is_empty() {
             return Err(UsageError(format!("no task `{only}` in suite `{}`", args.suite)).into());
         }
+    }
+    if args.suite != "waa" {
+        validate_suite(&tasks)?;
+    }
+    if args.validate {
+        let desktop = tasks.iter().filter(|t| t.desktop).count();
+        let checks: usize = tasks.iter().map(|t| t.check.len()).sum();
+        println!(
+            "Validated {} tasks, {checks} checks, {desktop} require --desktop. No tasks executed.",
+            tasks.len()
+        );
+        return Ok(());
     }
     let Prepared {
         paths,
@@ -439,7 +496,9 @@ fn run_task(task: &EvalTask, attempt: u32, mut planner: Planner, env: &TaskEnv<'
         }
         std::thread::sleep(POLL);
     };
-    let success = results.iter().all(|r| r.passed);
+    let success = !matches!(outcome.as_str(), "timeout" | "stopped")
+        && !env.cancel.is_cancelled()
+        && results.iter().all(|r| r.passed);
     let detail = results
         .iter()
         .map(|r| r.detail.as_str())

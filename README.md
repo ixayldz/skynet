@@ -24,6 +24,19 @@ Yeni bir derlemede `skynet-desktop.exe` dosyasını açın veya `.\skynet.exe de
 
 Excel, Word ve tarayıcı kısayolları için `.\skynet.exe office --help` komutunu kullanın. Canlı konuşmada karşı tarafı sesinizle bölmek ve yankıyı azaltmak için `live --barge-in` seçeneğini kullanın. [Kurulum ve güncelleme belgeleri](docs/RELEASE.md) MSIX dağıtımını açıklar. Taşınabilir ZIP kendini güncellemez.
 
+### Modelsiz çalışma ve sonuç kontrolü
+
+Güncel derlemede **Görev → Modelsiz** seçeneğini açın veya `.\skynet.exe run "aşağı kaydır" --no-model` çalıştırın. Varsayılan deneme modunda uygulamaya girdi gönderilmez. Bu seçenek hızlı komutları ve etkin tarifleri kullanır. Eşleşme yoksa durur. Skynet model, konuşma hizmeti veya MCP bağlantısı açmaz. Hedef uygulamanın kendi ağ erişimi devam edebilir.
+
+Canlı görevlerde **Yeni çıktı dosyasını doğrula** alanına yeni bir dosyanın tam yolunu girin. Aynı özellik komut satırında `--expect-file` ile kullanılabilir. Skynet başlangıçta var olan dosyayı reddeder. Sonuçta yeni, boş olmayan bir dosya arar. İçeriği denetlemez. Bu seçenek tarifleri devre dışı bırakır.
+
+```powershell
+.\skynet.exe eval --suite bilingual --validate
+.\skynet.exe compare once.json sonra.json
+```
+
+İlk komut 14 görev tanımını hiçbir görevi çalıştırmadan kontrol eder. İkincisi elinizdeki aynı kapsamlı iki değerlendirme raporunu karşılaştırır. [Windows rekabet planı](docs/REKABET-PLANI.md) hedefleri ve ölçüm yöntemini açıklar.
+
 ## Kurulum
 
 Windows 10 sürüm 2004 (derleme 19041) veya üzeri ya da Windows 11, **x64** gerekir. Taşınabilir sürümü kullanmak için Rust, Python veya Node.js kurmanız gerekmez.

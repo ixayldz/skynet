@@ -17,6 +17,8 @@ use skynet_uia::{SnapshotOptions, SnapshotTarget, Uia, UiaError};
 use tokio::sync::broadcast;
 
 mod act;
+mod artifact;
+mod compare;
 mod confirm;
 mod desktop;
 mod doctor;
@@ -91,6 +93,17 @@ enum Command {
         /// Do not use or record saved recipes.
         #[arg(long)]
         no_recipe: bool,
+        /// Require a new, nonempty file at this absolute local path (live modes, no recipes).
+        #[arg(long, value_name = "PATH")]
+        expect_file: Option<PathBuf>,
+        /// Use only reflexes and matching saved routines. No model, speech service or MCP.
+        #[arg(long, conflicts_with_all = ["planner", "decider"])]
+        no_model: bool,
+    },
+    /// Compare matched eval JSON reports locally, without running models or opening apps.
+    Compare {
+        #[arg(required = true, num_args = 2.., value_name = "REPORT")]
+        reports: Vec<PathBuf>,
     },
     /// Saved routines replayed without a model (`%LOCALAPPDATA%\Skynet\recipes`).
     Recipes {
@@ -99,6 +112,9 @@ enum Command {
     },
     /// Run an eval suite and write a report (`eval/tasks/<suite>/*.toml`).
     Eval {
+        /// Validate the local suite without credentials, models, setup or desktop access.
+        #[arg(long, conflicts_with_all = ["planner", "decider", "desktop", "yes"])]
+        validate: bool,
         /// Suite name.
         #[arg(long, default_value = "basic")]
         suite: String,
@@ -596,7 +612,11 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             no_overlay,
             no_reflex,
             no_recipe,
+            expect_file,
+            no_model,
         }) => run_cmd::run(&run_cmd::RunArgs {
+            no_model,
+            expect_file: expect_file.as_deref(),
             task: &task,
             mode,
             planner: planner.as_deref(),
@@ -647,7 +667,9 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             RecipesCommand::Show { id } => recipes_cmd::show(&id),
             RecipesCommand::Rm { id } => recipes_cmd::remove(&id),
         },
+        Some(Command::Compare { reports }) => compare::compare(&reports),
         Some(Command::Eval {
+            validate,
             suite,
             planner,
             decider,
@@ -657,6 +679,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             yes,
             dir,
         }) => eval_cmd::eval(&eval_cmd::EvalArgs {
+            validate,
             suite: &suite,
             planner: planner.as_deref(),
             decider: decider.as_deref(),

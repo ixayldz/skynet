@@ -102,6 +102,7 @@ pub fn mcp(args: &McpArgs<'_>) -> anyhow::Result<()> {
         voice_answers: false,
         // Unconfirmed recipes would ask on the terminal, which is the protocol channel here.
         use_recipes: false,
+        no_model: false,
         terminal_answers: false,
         tools,
         mcp_allow,
@@ -500,13 +501,13 @@ impl Worker {
 
 fn describe_outcome(outcome: TaskOutcome) -> (String, bool) {
     match outcome {
-        TaskOutcome::Done { summary, verified } => (
-            format!(
-                "done{}: {summary}",
-                if verified { "" } else { " (not verified)" }
-            ),
-            false,
-        ),
+        TaskOutcome::Done {
+            verified: false, ..
+        } => ("outcome not verified, review before retrying".into(), true),
+        TaskOutcome::Done {
+            summary,
+            verified: true,
+        } => (format!("done: {summary}"), false),
         TaskOutcome::Failed { reason } => (format!("failed: {reason}"), true),
         TaskOutcome::NeedsUser { question } => (
             format!("needs an answer: {question} (start a new task that includes the answer)"),

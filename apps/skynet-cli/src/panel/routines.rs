@@ -20,11 +20,11 @@ impl Editor {
             ui.label(&self.notice);
         }
         if let Some(draft) = &mut self.draft {
-            edit(ui, draft, tr);
+            let ready = edit(ui, draft, tr);
             let mut close = false;
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add_enabled(draft.valid(), egui::Button::new(t("Save", "Kaydet")))
+                    .add_enabled(ready, egui::Button::new(t("Save", "Kaydet")))
                     .clicked()
                 {
                     if desktop.save_recipe(draft).is_ok() {
@@ -127,7 +127,7 @@ impl Editor {
     }
 }
 
-fn edit(ui: &mut Ui, draft: &mut RecipeDraft, tr: bool) {
+fn edit(ui: &mut Ui, draft: &mut RecipeDraft, tr: bool) -> bool {
     let t = |en: &'static str, tur: &'static str| if tr { tur } else { en };
     let existing = draft.existing();
     let r = &mut draft.recipe;
@@ -137,7 +137,14 @@ fn edit(ui: &mut Ui, draft: &mut RecipeDraft, tr: bool) {
     ui.label(t("Application (notepad.exe)", "Uygulama (notepad.exe)"));
     ui.text_edit_singleline(&mut r.app);
     ui.label(t("Spoken request", "Sesli istek"));
-    ui.text_edit_singleline(&mut r.utterance_examples[0]);
+    ui.add(
+        egui::TextEdit::singleline(&mut r.utterance_examples[0])
+            .hint_text(t("Focus the search box", "Arama kutusuna odaklan")),
+    );
+    ui.label(t(
+        "Use the UI Automation type and either the element name or AutomationId.",
+        "UI Automation türünü ve öğenin adını veya AutomationId değerini girin.",
+    ));
     let mut change = None;
     let count = r.steps.len();
     for (i, s) in r.steps.iter_mut().enumerate() {
@@ -189,6 +196,10 @@ fn edit(ui: &mut Ui, draft: &mut RecipeDraft, tr: bool) {
                 };
             }
             if let Some(expected) = &mut s.expect {
+                ui.label(t(
+                    "Element expected after the action",
+                    "Eylemden sonra beklenen öğe",
+                ));
                 selector(ui, expected, tr);
             }
         });
@@ -203,9 +214,40 @@ fn edit(ui: &mut Ui, draft: &mut RecipeDraft, tr: bool) {
     if count < 64 && ui.button(t("+ Add step", "+ Adım ekle")).clicked() {
         r.steps.push(RecipeDraft::step());
     }
-    if !draft.valid() {
-        ui.weak(t("Enter a valid name, .exe, request and at least one step. Each element needs a type and a name or ID.","Geçerli bir ad, .exe, istek ve en az bir adım girin. Her öğe için tür ve ad veya kimlik gerekir."));
+    ui.separator();
+    if let Some(message) = draft.validation_message(tr) {
+        ui.colored_label(ui.visuals().warn_fg_color, message);
+        return false;
     }
+    let steps = &draft.recipe.steps;
+    let total = steps.len();
+    let checks = steps.iter().filter(|s| s.expect.is_some()).count();
+    ui.strong(if tr {
+        format!("Kaydetmeye hazır · {total} adım · {checks} öğe kontrolü")
+    } else {
+        format!("Ready to save · Steps {total} · Element checks {checks}")
+    });
+    if checks < total {
+        let missing = steps
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.expect.is_none())
+            .map(|(i, _)| (i + 1).to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        ui.label(format!(
+            "{} · {missing}",
+            t(
+                "Steps without an expected element",
+                "Beklenen öğesi olmayan adımlar"
+            )
+        ));
+    }
+    ui.weak(t(
+        "This review does not run the steps.",
+        "Bu inceleme adımları çalıştırmaz.",
+    ));
+    true
 }
 
 fn selector(ui: &mut Ui, s: &mut skynet_brain::ElementSelector, tr: bool) {

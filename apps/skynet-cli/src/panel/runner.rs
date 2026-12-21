@@ -7,6 +7,8 @@ pub(super) fn start(
     task: String,
     mode: Mode,
     hwnd: Option<isize>,
+    expected: Option<String>,
+    no_model: bool,
     stop: CancellationToken,
     updates: Sender<String>,
 ) -> anyhow::Result<()> {
@@ -14,6 +16,8 @@ pub(super) fn start(
     // gate and interactive overlay still handle individual actions.
     run_panel(
         &RunArgs {
+            no_model,
+            expect_file: expected.as_deref().map(std::path::Path::new),
             task: &task,
             mode,
             planner: None,

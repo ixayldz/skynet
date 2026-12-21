@@ -134,6 +134,7 @@ pub fn live(args: &LiveArgs<'_>) -> anyhow::Result<()> {
         confirm,
         voice_answers: false,
         use_recipes: false,
+        no_model: false,
         terminal_answers: true,
         tools,
         mcp_allow,

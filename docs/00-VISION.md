@@ -5,13 +5,11 @@ Skynet lets anyone use a Windows PC by talking or typing what they want, and doe
 with any AI model they choose, while they stay in full control.
 
 ## The problem
-- Computer-use agents exist (OpenAI Skydive, Anthropic computer use, Gemini Computer Use, Freefall) but:
-  - **Skydive** (OpenAI, Dec 2026): closed, macOS only, OpenAI models only, ChatGPT Pro ($100+/month), EEA/UK excluded.
-  - **Freefall** (open source, Dec 2026): macOS only, Python brain in a second process, image-first, early quality
-    (repeat loops, ignored confirmations in Live mode).
-  - Generic computer-use APIs are **screenshot → think → click → screenshot** loops: seconds per step.
-- Windows has ~70% of desktop users and the richest accessibility API (UI Automation), and nobody is using it well
-  for a fast agent.
+- Windows users can choose among [Skydive](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows),
+  [Freefall](https://github.com/walidboulanouar/freefall) and other computer-use agents.
+  [NOCA](https://github.com/NVIDIA/NOCA) offers a research baseline for tool use and evaluation.
+- Our focus is repeatable Windows work in Turkish and English, with user-controlled model access and
+  independently checkable outcomes. See the [acceptance plan](REKABET-PLANI.md).
 
 ## The product
 A tray app + overlay for Windows. Hold **Ctrl+Space** and say "rename all photos in Downloads from today with the date",
