@@ -111,6 +111,8 @@ impl From<Config> for Settings {
 #[derive(Serialize)]
 pub struct Snapshot {
     pub settings: Settings,
+    /// Drive mode may be used. Changed only through [`Desktop::allow_drive`].
+    pub drive_allowed: bool,
     pub vendors: Vec<VendorChoice>,
     pub commands: Vec<&'static str>,
 }
@@ -190,6 +192,7 @@ impl<S: SecretStore> Desktop<S> {
             })
             .collect();
         Ok(Snapshot {
+            drive_allowed: config.safety.allow_drive_mode,
             settings: config.into(),
             vendors,
             commands: vec![
@@ -277,7 +280,33 @@ impl<S: SecretStore> Desktop<S> {
                 target.insert(field.into(), values.remove(field).ok_or(INVALID)?);
             }
         }
-        let output = toml::to_string_pretty(&table).map_err(|_| INVALID)?;
+        self.write_config(&table)
+    }
+
+    /// Lets tasks use the mouse and keyboard, or stops them from doing so. Turning it on
+    /// needs `confirmed`: the person saw what Drive mode does.
+    pub fn allow_drive(&mut self, on: bool, confirmed: bool) -> Result<()> {
+        if on && !confirmed {
+            return Err(INVALID);
+        }
+        let text = match fs::read_to_string(self.paths.config_file()) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(_) => return Err(IO),
+        };
+        let mut table = text.parse::<toml::Table>().map_err(|_| INVALID)?;
+        table
+            .entry("safety")
+            .or_insert_with(|| toml::Value::Table(Default::default()))
+            .as_table_mut()
+            .ok_or(INVALID)?
+            .insert("allow_drive_mode".into(), on.into());
+        self.write_config(&table)
+    }
+
+    /// Replaces the config file after checking that it still loads.
+    fn write_config(&self, table: &toml::Table) -> Result<()> {
+        let output = toml::to_string_pretty(table).map_err(|_| INVALID)?;
         Config::from_toml(&output, &BTreeMap::new()).map_err(|_| INVALID)?;
         let dir = self.paths.config_dir();
         fs::create_dir_all(dir).map_err(|_| IO)?;
@@ -285,7 +314,7 @@ impl<S: SecretStore> Desktop<S> {
         tmp.write_all(output.as_bytes())
             .and_then(|_| tmp.as_file().sync_all())
             .map_err(|_| IO)?;
-        tmp.persist(path).map_err(|_| IO)?;
+        tmp.persist(self.paths.config_file()).map_err(|_| IO)?;
         Ok(())
     }
 }

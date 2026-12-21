@@ -1,0 +1,16 @@
+id = "excel-row-en"
+suite = "apps"
+prompt = '''Add a new row below the last one with the name Omar and the age 34, then save in the same CSV format.'''
+setup = [
+  '''write "{tmp}\skysheet.csv" "Name;Age
+Lena;28"''',
+  'launch excel.exe /x "{tmp}\skysheet.csv"',
+]
+check = [
+  { kind = "file_contains", path = '{tmp}\skysheet.csv', text = 'Lena;28' },
+  { kind = "file_contains", path = '{tmp}\skysheet.csv', text = 'Omar;34' },
+]
+desktop = true
+mode = "drive"
+timeout_s = 120
+target = "skysheet"

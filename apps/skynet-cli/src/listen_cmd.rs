@@ -18,9 +18,10 @@ use tokio_util::sync::CancellationToken;
 use crate::confirm::{ConfirmHub, parse_yes_no};
 use crate::prefetch::{Partials, Prefetcher};
 use crate::run_cmd::{
-    Prepared, TaskContext, check_drive_allowed, prepare, report_outcome, start_guard,
+    Prepared, TaskContext, check_drive_allowed, prepare, prepare_model_free, report_outcome,
+    start_guard,
 };
-use crate::stt_cmd::build_stt;
+use crate::stt_cmd::{build_stt, check_stt_key};
 use crate::terminal::Terminal;
 use crate::{EnvironmentError, TaskStopped};
 
@@ -35,6 +36,131 @@ pub struct ListenArgs<'a> {
     pub hwnd: Option<isize>,
     pub yes: bool,
     pub no_overlay: bool,
+}
+
+/// The desktop panel hosting a voice session instead of a terminal.
+pub(crate) struct PanelVoice {
+    /// Ends the session (the Stop button).
+    pub stop: CancellationToken,
+    /// Status and progress lines, already in the panel's language.
+    pub updates: std::sync::mpsc::Sender<String>,
+    pub tr: bool,
+    /// Quick commands and saved routines only; speech recognition still uses its service.
+    pub no_model: bool,
+}
+
+/// What a voice session reports while it runs.
+#[derive(Debug)]
+enum Note<'a> {
+    Ready {
+        hotkey: &'a str,
+        run: bool,
+    },
+    Listening,
+    Tap,
+    NoSpeech,
+    Transcribing(f32),
+    Partial(&'a str),
+    Heard {
+        text: &'a str,
+        lang: &'a str,
+    },
+    Failed(&'a str),
+    Answered(bool),
+    AnswerUnclear,
+    Reflex,
+    Busy,
+    /// Skynet's own window is in front, so there is nothing to work in.
+    NoTarget,
+    Finished {
+        error: Option<&'a anyhow::Error>,
+        hotkey: &'a str,
+    },
+}
+
+impl Note<'_> {
+    /// The panel's text, or `None` when the panel shows this in another way.
+    fn panel_text(&self, tr: bool) -> Option<String> {
+        let t = |en: &str, turkish: &str| Some(if tr { turkish } else { en }.to_owned());
+        match self {
+            Self::Ready { hotkey, .. } => Some(if tr {
+                format!("Hazır. Hedef pencereye tıklayın, {hotkey} tuşunu basılı tutup konuşun.")
+            } else {
+                format!("Ready. Click the target window, then hold {hotkey} and speak.")
+            }),
+            Self::Listening => t("Listening…", "Dinleniyor…"),
+            Self::Tap => t(
+                "Hold the key longer to speak.",
+                "Konuşmak için tuşu daha uzun basılı tutun.",
+            ),
+            Self::NoSpeech => t("No speech heard.", "Konuşma duyulmadı."),
+            Self::Transcribing(_) => t("Transcribing…", "Yazıya çevriliyor…"),
+            Self::Partial(_) | Self::Reflex => None,
+            Self::Heard { text, .. } => Some(format!("\"{text}\"")),
+            Self::Failed(message) => Some(crate::panel::explain(&anyhow::anyhow!("{message}"), tr)),
+            Self::Answered(true) => t("Confirmed by voice.", "Sesle onaylandı."),
+            Self::Answered(false) => t("Declined by voice.", "Sesle reddedildi."),
+            Self::AnswerUnclear => t("Say yes or no.", "Evet ya da hayır deyin."),
+            Self::Busy => t(
+                "A task is still running. Press Esc twice to stop it.",
+                "Bir görev hâlâ çalışıyor. Durdurmak için iki kez Esc'e basın.",
+            ),
+            Self::NoTarget => t(
+                "Click the window to work in first, then speak.",
+                "Önce çalışılacak pencereye tıklayın, sonra konuşun.",
+            ),
+            Self::Finished { error: None, .. } => t("Finished", "Tamamlandı"),
+            Self::Finished {
+                error: Some(error), ..
+            } => Some(crate::panel::explain(error, tr)),
+        }
+    }
+
+    fn print(&self) {
+        match self {
+            Self::Ready { hotkey, run } => eprintln!(
+                "hold {hotkey} and speak; release to {}. Esc twice stops.",
+                if *run {
+                    "run the task"
+                } else {
+                    "see the transcript"
+                }
+            ),
+            Self::Listening => eprintln!("listening…"),
+            Self::Tap => eprintln!("tap: hold the talk key longer to speak"),
+            Self::NoSpeech => eprintln!("no speech heard"),
+            Self::Transcribing(seconds) => eprintln!("transcribing {seconds:.1} s…"),
+            Self::Partial(text) => eprintln!("… {text}"),
+            Self::Heard { text, lang } => println!("[{lang}] {text}"),
+            // Shown as a toast, which the terminal overlay prints.
+            Self::Failed(_) => {}
+            Self::Answered(true) => eprintln!("confirmed by voice"),
+            Self::Answered(false) => eprintln!("cancelled by voice"),
+            Self::AnswerUnclear => eprintln!("say yes or no (evet / hayır)"),
+            Self::Reflex => eprintln!("reflex command: no model call"),
+            Self::Busy => {
+                eprintln!("a task is still running; wait, or press Esc twice to stop it");
+            }
+            Self::NoTarget => eprintln!("click the window to work in first"),
+            Self::Finished { error, hotkey } => {
+                if let Some(error) = error {
+                    eprintln!("{error}");
+                }
+                eprintln!("hold {hotkey} for the next task");
+            }
+        }
+    }
+}
+
+fn tell(panel: Option<&PanelVoice>, note: &Note<'_>) {
+    match panel {
+        None => note.print(),
+        Some(panel) => {
+            if let Some(text) = note.panel_text(panel.tr) {
+                let _ = panel.updates.send(text);
+            }
+        }
+    }
 }
 
 fn lang_hint(lang: Option<&str>, config: Language) -> LangHint {
@@ -89,6 +215,16 @@ type TaskFuture<'a> = std::pin::Pin<
 >;
 
 pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
+    session(args, None)
+}
+
+/// A voice session started from the desktop panel, which already asked for permission.
+pub(crate) fn listen_in_panel(args: &ListenArgs<'_>, panel: PanelVoice) -> anyhow::Result<()> {
+    session(args, Some(&panel))
+}
+
+fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<()> {
+    let no_model = panel.is_some_and(|panel| panel.no_model);
     let Prepared {
         paths,
         config,
@@ -96,24 +232,32 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
         adapter,
         decider,
         model_notes,
-    } = prepare(args.planner, args.decider)?;
+    } = if no_model {
+        prepare_model_free()?
+    } else {
+        prepare(args.planner, args.decider)?
+    };
     check_drive_allowed(&config, args.mode)?;
-    let stt = build_stt(
-        args.stt.unwrap_or(&config.models.stt),
-        &crate::run_cmd::catalog(&paths)?,
-    )?;
+    let catalog = crate::run_cmd::catalog(&paths)?;
+    let stt_provider = args.stt.unwrap_or(&config.models.stt);
+    check_stt_key(stt_provider, &catalog)?;
+    let stt = build_stt(stt_provider, &catalog)?;
     let lang = lang_hint(args.lang, config.language);
     let vad = SileroVad::new().map_err(|e| EnvironmentError(e.to_string()))?;
     let source = Arc::new(MicSource::new(&config.audio.input_device));
     let hotkey = config.hotkeys.push_to_talk.clone();
 
-    let terminal = Terminal::start()?;
+    let terminal = if panel.is_some() {
+        Terminal::detached()
+    } else {
+        Terminal::start()?
+    };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()?;
     let live = args.run && matches!(args.mode, Mode::Background | Mode::Drive);
-    if live && !args.yes {
+    if live && panel.is_none() && !args.yes {
         let question = format!(
             "Run spoken tasks in {} mode with {provider}? They will act on this computer. [y/N]",
             args.mode
@@ -123,12 +267,20 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
         }
     }
     // Push-to-talk needs the keyboard hook in every mode; it also arms the kill switch.
-    let stop = CancellationToken::new();
+    let stop = panel.map_or_else(CancellationToken::new, |panel| panel.stop.clone());
     let (guard, killed) = start_guard(&config, &runtime, &stop)?;
+    let killed: skynet_runtime::KillCheck = {
+        let stopped = stop.clone();
+        Arc::new(move || stopped.is_cancelled() || killed())
+    };
     let kill_switch = guard.kill_switch();
     let (signals_tx, signals) = mpsc::channel(8);
     let (events_tx, mut events) = mpsc::channel(8);
-    let speaker = TaskContext::speaker(&config, &runtime, &stop);
+    let speaker = if no_model {
+        None
+    } else {
+        TaskContext::speaker(&config, &runtime, &stop)
+    };
     // Only spoken tasks need the speculative observation (nothing is observed otherwise).
     let uia = Uia::spawn()?;
     let prefetch = args.run.then(|| {
@@ -153,13 +305,18 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
     runtime.spawn(async move { ptt.run(signals, events_tx).await });
 
     let confirm = ConfirmHub::new();
-    let (tools, mcp_allow) = if args.run {
+    let (tools, mcp_allow) = if args.run && !no_model {
         runtime.block_on(crate::mcp_tools::start(&config.mcp))
     } else {
         (None, Vec::new())
     };
+    let screen = TaskContext::screen_overlay(args.no_overlay, &confirm);
+    anyhow::ensure!(
+        panel.is_none() || !live || screen.is_some(),
+        "confirmation overlay unavailable"
+    );
     let context = TaskContext {
-        updates: None,
+        updates: panel.map(|panel| panel.updates.clone()),
         paths,
         config,
         adapter,
@@ -167,27 +324,25 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
         terminal,
         uia,
         killed: Arc::clone(&killed),
-        screen: TaskContext::screen_overlay(args.no_overlay, &confirm),
+        screen,
         speaker,
         confirm,
         voice_answers: true,
-        terminal_answers: true,
+        terminal_answers: panel.is_none(),
         tools,
         mcp_allow,
         user_input: Some(crate::run_cmd::user_input_counter(&guard, &runtime)),
         use_recipes: true,
-        no_model: false,
+        no_model,
         model_notes,
+        direct: Default::default(),
     };
     let overlay = context.overlay();
-    eprintln!(
-        "hold {hotkey} and speak; release to {}. Esc twice stops.",
-        if args.run {
-            "run the task"
-        } else {
-            "see the transcript"
-        }
-    );
+    let tell = |note: &Note<'_>| tell(panel, note);
+    tell(&Note::Ready {
+        hotkey: &hotkey,
+        run: args.run,
+    });
 
     let result: anyhow::Result<()> = runtime.block_on(async {
         // The running task; voice events keep flowing meanwhile, so a spoken yes/no can
@@ -210,14 +365,25 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                     }
                 } => {
                     running = None;
-                    let outcome = outcome?;
                     if killed() {
                         return Err(TaskStopped.into());
                     }
-                    if let Err(err) = report_outcome(outcome) {
-                        eprintln!("{err}");
-                    }
-                    eprintln!("hold {hotkey} for the next task");
+                    // One failed task does not end a session in the panel.
+                    let result = match outcome {
+                        Err(err) if panel.is_none() => return Err(err),
+                        Err(err) => Err(err),
+                        Ok(skynet_brain::TaskOutcome::Done { summary, .. })
+                            if args.mode == Mode::DryRun =>
+                        {
+                            eprintln!("simulated (dry run): {summary}");
+                            Ok(())
+                        }
+                        Ok(outcome) => report_outcome(outcome),
+                    };
+                    tell(&Note::Finished {
+                        error: result.as_ref().err(),
+                        hotkey: &hotkey,
+                    });
                     continue;
                 }
                 event = events.recv() => event,
@@ -233,7 +399,7 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                         state: CompanionState::Listening,
                     });
                     overlay.show(OverlayCmd::MicIndicator { on: true });
-                    eprintln!("listening…");
+                    tell(&Note::Listening);
                 }
                 VoiceEvent::Tap => {
                     overlay.show(OverlayCmd::MicIndicator { on: false });
@@ -241,7 +407,7 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                         at: Point::new(0, 0),
                         state: CompanionState::Idle,
                     });
-                    eprintln!("tap: hold the talk key longer to speak");
+                    tell(&Note::Tap);
                 }
                 VoiceEvent::NoSpeech => {
                     partials = Partials::default();
@@ -250,11 +416,11 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                         at: Point::new(0, 0),
                         state: CompanionState::Idle,
                     });
-                    eprintln!("no speech heard");
+                    tell(&Note::NoSpeech);
                 }
                 VoiceEvent::Transcribing { seconds } => {
                     overlay.show(OverlayCmd::MicIndicator { on: false });
-                    eprintln!("transcribing {seconds:.1} s…");
+                    tell(&Note::Transcribing(seconds));
                 }
                 VoiceEvent::Partial(text) => {
                     if speculate
@@ -264,10 +430,12 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                     {
                         partials.push(&text, prefetch, &context, &stop);
                     }
-                    eprintln!("… {text}");
+                    tell(&Note::Partial(&text));
                 }
                 VoiceEvent::Failed(message) => {
                     partials = Partials::default();
+                    overlay.show(OverlayCmd::MicIndicator { on: false });
+                    tell(&Note::Failed(&message));
                     overlay.show(OverlayCmd::Toast {
                         text: message.clone(),
                         kind: ToastKind::Error,
@@ -275,21 +443,17 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                 }
                 VoiceEvent::Transcript { text, lang } => {
                     let candidate = std::mem::take(&mut partials);
-                    println!("[{lang}] {text}");
+                    tell(&Note::Heard {
+                        text: &text,
+                        lang: &lang,
+                    });
                     if context.confirm.is_waiting() {
                         match parse_yes_no(&text) {
                             Some(approved) => {
                                 context.confirm.answer(approved);
-                                eprintln!(
-                                    "{}",
-                                    if approved {
-                                        "confirmed by voice"
-                                    } else {
-                                        "cancelled by voice"
-                                    }
-                                );
+                                tell(&Note::Answered(approved));
                             }
-                            None => eprintln!("say yes or no (evet / hayır)"),
+                            None => tell(&Note::AnswerUnclear),
                         }
                         continue;
                     }
@@ -303,9 +467,19 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                         continue;
                     }
                     if running.is_some() {
-                        eprintln!("a task is still running; wait, or press Esc twice to stop it");
+                        tell(&Note::Busy);
                         continue;
                     }
+                    let hwnd = match (panel, args.hwnd) {
+                        (Some(_), None) => match crate::panel::selected_window() {
+                            Ok(hwnd) => Some(hwnd),
+                            Err(_) => {
+                                tell(&Note::NoTarget);
+                                continue;
+                            }
+                        },
+                        (_, hwnd) => hwnd,
+                    };
                     let ctx = &context;
                     let token = stop.child_token();
                     let mut voice = prefetch.as_ref().map(|p| p.take());
@@ -320,10 +494,10 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
                         .and_then(|v| v.pointer)
                         .or_else(crate::desktop::cursor_pos);
                     if reflex.is_some() {
-                        eprintln!("reflex command: no model call");
+                        tell(&Note::Reflex);
                     }
                     let reflex = reflex.map(|reflex| (reflex, pointer));
-                    let (mode, hwnd) = (args.mode, args.hwnd);
+                    let mode = args.mode;
                     running = Some(Box::pin(async move {
                         ctx.run_task(&text, mode, hwnd, token, voice, reflex).await
                     }));
@@ -338,6 +512,34 @@ pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_notes_are_localized_and_explain_failures() {
+        let heard = Note::Heard {
+            text: "aşağı kaydır",
+            lang: "tr",
+        };
+        assert_eq!(heard.panel_text(true).unwrap(), "\"aşağı kaydır\"");
+        let ready = Note::Ready {
+            hotkey: "ctrl+space",
+            run: true,
+        };
+        assert!(
+            ready
+                .panel_text(true)
+                .unwrap()
+                .contains("basılı tutup konuşun")
+        );
+        assert!(ready.panel_text(false).unwrap().contains("hold ctrl+space"));
+        let error = anyhow::anyhow!("failed: the model did not answer in time");
+        let finished = Note::Finished {
+            error: Some(&error),
+            hotkey: "ctrl+space",
+        };
+        let text = finished.panel_text(true).unwrap();
+        assert!(text.contains("ulaşılamadı") && text.contains("did not answer in time"));
+        assert!(Note::Partial("x").panel_text(true).is_none());
+    }
 
     #[test]
     fn language_flag_overrides_the_setting() {

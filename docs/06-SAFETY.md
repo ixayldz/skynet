@@ -20,6 +20,8 @@ pub struct Verdict { pub kind: VerdictKind, pub reason: String, pub rule_id: Opt
 3. **Context checks** — target integrity (elevated → Deny), stale element → Deny, password field targeted by `set`/`type`
    → Confirm with reason `credential entry`.
 4. **User policy rules** (TOML, §3) — first match wins.
+4a. **Built-in confirmations** (§3a) — sending, deleting, paying, Enter in message fields. A user rule that matched
+   in step 4 wins over them.
 5. **Risk score** (decider, async, parallel with streaming): `risk >= threshold (0.7)` → Confirm.
 5a. **MCP tools** (`mcp server.tool {…}`, T5.7): Confirm (`mcp:confirm`) unless the tool is in that server's `allow`
    list in `[mcp.servers.<name>]`; tool annotations from servers (e.g. `readOnlyHint`) are never trusted for this.
@@ -31,8 +33,12 @@ entry. Deny is never relaxed.
 ## 2. Hard deny rules (compiled in)
 - Typing or setting text that matches a secret pattern read from the screen in this session (prevents exfiltrating a
   displayed key/token to another field) unless the user typed the task containing it.
-- `keys` chords: `win+r` followed by `type` containing `powershell|cmd|reg |format |del /|rm -` → Deny
-  (P0: block shell execution via Run dialog).
+- Starting a shell, a terminal or a system tool by name → Deny. This covers text typed after `win`, `win+r`, `win+s`,
+  `win+q`, `win+x` or `ctrl+esc`, text typed into the Start menu, Windows search or the Run dialog, and command lines
+  in File Explorer. Consecutive `type` actions are judged as one text, so splitting a word does not hide it.
+- `open` on a shell, a terminal or a script file → Deny (`shell.rs` has the list). Web addresses are not affected.
+- Terminals (Windows Terminal, console windows, WSL, an editor's terminal panel): typing, setting text, Enter, pasting
+  and right-clicking → Confirm (`hard:terminal`). Destructive or hidden commands → Deny (`hard:destructive-command`).
 - Actions targeting Windows Security, UAC consent (`consent.exe`), credential prompts (`CredentialUIBroker.exe`),
   `LogonUI.exe` → Deny.
 - More than 200 actions in one task or 20 actions/second → Deny + stop (runaway protection).
@@ -53,7 +59,7 @@ reason = "sends a message or publishes"
 
 [[rule]]
 id = "delete"
-when.element_name_regex = "(?i)(delete|sil|remove|kaldır|discard|empty (recycle bin|trash))"
+when.element_name_regex = '(?i)\b(delete|sil|remove|kaldır|discard|empty (recycle bin|trash))\b'
 verdict = "confirm"
 reason = "deletes data"
 
@@ -67,17 +73,9 @@ reason = "deletes items"
 
 [[rule]]
 id = "pay"
-when.element_name_regex = "(?i)(pay|öde|buy|satın al|checkout|place order|sipariş|subscribe|abone ol)"
+when.element_name_regex = '(?i)\b(pay|öde|buy|satın al|checkout|place order|sipariş (ver|onayla|tamamla)|subscribe|abone ol)\b'
 verdict = "confirm"
 reason = "payment"
-
-[[rule]]
-id = "enter-submits"
-when.ops = ["type"]
-when.text_contains_newline = true
-when.focus_control_type_in = ["edit"]
-verdict = "confirm"
-reason = "multi-line text may submit"
 
 [[rule]]
 id = "system-settings"
@@ -91,6 +89,41 @@ Rule matching fields available: `ops`, `element_name_regex`, `element_control_ty
 (when a browser address bar is readable: Chromium `addressEditBox`, Firefox `urlbar-input`, or a localized address-bar
 name on an edit node; the host is parsed from full or scheme-less URLs, while search queries and password fields yield
 no host).
+
+Names are also compared in Turkish lowercase, so `SİL` and `KALDIR` match `sil` and `kaldır`.
+
+## 3a. Built-in confirmations (`builtin.rs`)
+These do not depend on `policy.toml`, which may be old or shortened. `confirmations = false` relaxes them.
+
+| Rule id | Asks when |
+|---|---|
+| `builtin:send` | a button, menu item or link whose name says send, submit, publish, gönder, onayla… is pressed, including longer names such as "Send (Ctrl+Enter)" |
+| `builtin:delete` | the same for delete, remove, sil, kaldır, "Don't save", Kaydetme… |
+| `builtin:pay` | the same for pay, buy, satın al, havale, siparişi onayla… |
+| `builtin:send-keys` | Ctrl+Enter, or Alt+S in Outlook. Not in document apps such as Word or Excel |
+| `builtin:enter` | Enter, or typed text with a line break, in a field that may send or submit, or when the focus is unknown. Not in search, address and file name fields, File Explorer or document apps |
+| `builtin:open-program` | `open` on a path to a program or an installer |
+
+Letters are folded first, so capitals and Turkish letters do not matter. Lists, text and other elements only count
+when their whole name is the command. A click on a label counts as pressing the button around it. An unnamed button
+is judged by its automation id.
+
+## 3b. Where keys and clicks land (Drive mode)
+- Before `type`, `keys` and `hold` the gate reads the **live** foreground window and focused element
+  (`Perceiver::live_focus`), because earlier actions of the same turn may have moved the focus. Terminal, launcher,
+  password and Enter rules use this live state. A focus that cannot be read counts as unknown.
+- Typing needs a credential confirmation when the focused element is a password field, or when the focus is unknown or
+  moves with Tab in a window that has one.
+- The actuator sends keys only while the observed window (or its dialog) is in front and checks again before every
+  32 characters. Clicks are refused when another program's window covers the point.
+- After an action the planner follows a new window of the same program, or any window after the Windows key or Alt+Tab.
+  Another program that comes to the front on its own is not read.
+
+## 3c. Direct lines (`skynet mcp` act, `skynet live`)
+All lines of a session share one gate: action limits, typed text and secrets seen on screen carry over from line to
+line. The limits restart after 60 s without an action. The line itself is never treated as the user's words, so a
+secret shown on screen cannot be typed elsewhere. x y coordinates are pixels of the last image of that window and are
+refused without one or after the window moved.
 
 ## 4. Confirmation flow
 1. Gate returns `Confirm` → executor pauses the action queue (later lines keep being parsed and gated but not run).

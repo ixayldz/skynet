@@ -1,0 +1,14 @@
+id = "calc-chain-en"
+suite = "apps"
+prompt = '''In Calculator, compute 240 divided by 16 and show the result.'''
+setup = [
+  'launch calc.exe',
+]
+check = [
+  { kind = "uia_value", value = "Display is 15|Ekran değeri 15|Ekran 15" },
+]
+desktop = true
+mode = "background"
+timeout_s = 120
+target = "Calculator|Hesap Makinesi"
+close_title = "Calculator|Hesap Makinesi"

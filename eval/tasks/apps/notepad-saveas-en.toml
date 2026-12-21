@@ -1,0 +1,14 @@
+id = "notepad-saveas-en"
+suite = "apps"
+prompt = '''Save this document as copy.txt in the same folder.'''
+setup = [
+  '''write "{tmp}\work\skynote.txt" "Keep me"''',
+  'launch notepad.exe "{tmp}\work\skynote.txt"',
+]
+check = [
+  { kind = "file_contains", path = '{tmp}\work\copy.txt', text = 'Keep me' },
+]
+desktop = true
+mode = "drive"
+timeout_s = 120
+target = "skynote"

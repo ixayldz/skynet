@@ -1,6 +1,8 @@
 //! User policy rules from `policy.toml` (`docs/06-SAFETY.md` §3): first match wins.
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use regex::Regex;
 use serde::Deserialize;
@@ -11,8 +13,9 @@ use crate::VerdictKind;
 
 /// The default `policy.toml` written on first run (`docs/06-SAFETY.md` §3).
 pub const DEFAULT_POLICY_TOML: &str = r#"# Skynet safety policy. Rules are checked in order; the first match wins.
-# Hard rules (kill switch, UAC/credential prompts, runaway, Run-dialog shells) always apply first
-# and cannot be changed here. See docs/06-SAFETY.md.
+# Hard rules (kill switch, UAC/credential prompts, runaway, shells, terminals) always apply first
+# and cannot be changed here. Built-in confirmations for sending, deleting, paying and for Enter
+# in message fields apply after these rules. See docs/06-SAFETY.md.
 threshold = 0.7          # risk score that requires confirmation
 confirm_timeout_s = 10   # default answer when it expires: cancel
 
@@ -25,7 +28,7 @@ reason = "sends a message or publishes"
 
 [[rule]]
 id = "delete"
-when.element_name_regex = "(?i)(delete|sil|remove|kaldır|discard|empty (recycle bin|trash))"
+when.element_name_regex = '(?i)\b(delete|sil|remove|kaldır|discard|empty (recycle bin|trash))\b'
 verdict = "confirm"
 reason = "deletes data"
 
@@ -46,17 +49,9 @@ reason = "closes a tab or window (unsaved work may be lost)"
 
 [[rule]]
 id = "pay"
-when.element_name_regex = "(?i)(pay|öde|buy|satın al|checkout|place order|sipariş|subscribe|abone ol)"
+when.element_name_regex = '(?i)\b(pay|öde|buy|satın al|checkout|place order|sipariş (ver|onayla|tamamla)|subscribe|abone ol)\b'
 verdict = "confirm"
 reason = "payment"
-
-[[rule]]
-id = "enter-submits"
-when.ops = ["type"]
-when.text_contains_newline = true
-when.focus_control_type_in = ["edit"]
-verdict = "confirm"
-reason = "multi-line text may submit"
 
 [[rule]]
 id = "system-settings"
@@ -184,7 +179,7 @@ impl Rule {
             }
         }
         if let Some(re) = &w.element_name_regex {
-            if !input.element.is_some_and(|el| re.is_match(&el.name)) {
+            if !input.element.is_some_and(|el| name_matches(re, &el.name)) {
                 return false;
             }
         }
@@ -241,6 +236,16 @@ impl Rule {
         }
         true
     }
+}
+
+/// Regex case folding does not know that `I` is the capital of `ı` in Turkish, so a name is
+/// also tried in Turkish lowercase (`KALDIR` → `kaldır`, `SİL` → `sil`).
+fn name_matches(re: &Regex, name: &str) -> bool {
+    if re.is_match(name) {
+        return true;
+    }
+    let turkish = name.replace('I', "ı").replace('İ', "i").to_lowercase();
+    re.is_match(&turkish)
 }
 
 fn contains_ci(list: &[String], value: &str) -> bool {
@@ -312,6 +317,24 @@ impl Policy {
     }
 }
 
+/// Most patterns kept compiled; a policy file has a handful.
+const COMPILED_MAX: usize = 256;
+
+/// Compiles `pattern` once per process. The policy file is read again for every task and
+/// every MCP line, and compiling its patterns costs more than all other gate work.
+fn compiled(pattern: &str) -> Result<Regex, regex::Error> {
+    static COMPILED: LazyLock<Mutex<HashMap<String, Regex>>> = LazyLock::new(Mutex::default);
+    let mut cache = COMPILED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(regex) = cache.get(pattern) {
+        return Ok(regex.clone());
+    }
+    let regex = Regex::new(pattern)?;
+    if cache.len() < COMPILED_MAX {
+        cache.insert(pattern.to_owned(), regex.clone());
+    }
+    Ok(regex)
+}
+
 fn compile_rule(spec: RuleSpec) -> Result<Rule, PolicyError> {
     let id = spec.id;
     let err = |message: String| PolicyError::Rule {
@@ -320,7 +343,7 @@ fn compile_rule(spec: RuleSpec) -> Result<Rule, PolicyError> {
     };
     let regex = |field: &str, pattern: Option<String>| -> Result<Option<Regex>, PolicyError> {
         pattern
-            .map(|p| Regex::new(&p).map_err(|e| err(format!("{field}: {e}"))))
+            .map(|p| compiled(&p).map_err(|e| err(format!("{field}: {e}"))))
             .transpose()
     };
     let verdict = match spec.verdict.as_str() {
@@ -370,12 +393,20 @@ mod tests {
                 "delete-keys",
                 "close",
                 "pay",
-                "enter-submits",
                 "system-settings"
             ]
         );
         assert_eq!(policy.threshold, Some(0.7));
         assert_eq!(policy.confirm_timeout_s, Some(10));
+    }
+
+    #[test]
+    fn names_match_in_turkish_uppercase() {
+        let re = Regex::new("(?i)(sil|kaldır|satın al)").unwrap();
+        for name in ["SİL", "Sil", "KALDIR", "SATIN AL"] {
+            assert!(name_matches(&re, name), "{name}");
+        }
+        assert!(!name_matches(&re, "Kaydet"));
     }
 
     #[test]
@@ -403,7 +434,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sub").join("policy.toml");
         let policy = Policy::load_or_create(&path).unwrap();
-        assert_eq!(policy.rules.len(), 7);
+        assert_eq!(policy.rules.len(), 6);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), DEFAULT_POLICY_TOML);
         std::fs::write(&path, "threshold = 0.5\n").unwrap();
         let edited = Policy::load_or_create(&path).unwrap();

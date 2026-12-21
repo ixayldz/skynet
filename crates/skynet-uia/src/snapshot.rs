@@ -3,7 +3,7 @@
 //! Value reads are deferred until after pruning. No live UIA calls are made during
 //! the tree walk (`docs/05-WINDOWS-PLATFORM.md` §2).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use skynet_core::ir::ElRef;
 use skynet_core::obs::{Pattern, UiNode, UiTree};
@@ -26,6 +26,9 @@ use crate::control_type::control_type_name;
 use crate::error::UiaError;
 use crate::tree::{CollectedNode, flatten, prune};
 use crate::win::WindowInfo;
+
+/// Longest time spent reading field values of one window.
+const VALUES_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Captures `hwnd` into a [`UiTree`] and returns the live elements in node order.
 pub(crate) fn snapshot_window(
@@ -72,11 +75,17 @@ fn capture_once(
         children,
     }];
     let (mut nodes, elements) = flatten(prune(raw), opts.max_nodes);
+    let reading = Instant::now();
     for (node, element) in nodes.iter_mut().zip(&elements) {
         if !node.is_password
             && node.patterns.contains(&Pattern::Set)
             && let Some(element) = element
         {
+            if reading.elapsed() > VALUES_TIMEOUT {
+                return Err(UiaError::Snapshot(
+                    "the program does not answer; it may be busy or showing a dialog".to_owned(),
+                ));
+            }
             node.is_password = currently_protected(element, true);
             if !node.is_password {
                 node.value = current_value(element).filter(|text| !text.is_empty());
@@ -141,6 +150,22 @@ fn collect_children(
         });
     }
     out
+}
+
+/// The element with the keyboard focus, without its value. `cache` must cover the element
+/// itself only: a focused document can be huge.
+pub(crate) fn focused_node(
+    automation: &IUIAutomation,
+    cache: &IUIAutomationCacheRequest,
+) -> Option<UiNode> {
+    // SAFETY: `automation` and `cache` belong to this COM thread; the call returns an owned
+    // element with the cached properties read below.
+    let element = unsafe { automation.GetFocusedElementBuildCache(cache) }.ok()?;
+    let mut node = extract_node(&element, 0);
+    if !node.is_password && node.patterns.contains(&Pattern::Set) {
+        node.is_password = currently_protected(&element, true);
+    }
+    Some(node)
 }
 
 fn extract_node(element: &IUIAutomationElement, depth: u16) -> UiNode {

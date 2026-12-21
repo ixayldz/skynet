@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use skynet_brain::{HeuristicDecider, TaskOutcome};
@@ -18,7 +19,8 @@ use skynet_safety::{AuditLog, Policy, SafetyGate};
 use skynet_uia::{SnapshotOptions, SnapshotTarget, Uia};
 use tokio_util::sync::CancellationToken;
 
-use crate::desktop::{TopWindow, clipboard_text, close_window, top_windows};
+use crate::desktop::{TopWindow, clipboard_text, top_windows};
+use crate::eval_support::{ScriptedPerson, Teardown, browser, title_matches};
 use crate::run_cmd::{Prepared, prepare, start_guard};
 use crate::runs::new_session_name;
 use crate::terminal::Terminal;
@@ -157,6 +159,7 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
             target: None,
             desktop: true,
             close_title: None,
+            approve: vec![],
         }]
     } else {
         load_suite(&dir, args.suite).map_err(|e| UsageError(e.to_string()))?
@@ -238,6 +241,9 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
     } else {
         (None, Arc::new(|| false))
     };
+    let user_input = guard
+        .as_ref()
+        .map(|guard| crate::run_cmd::user_input_counter(guard, &runtime));
     let uia = Uia::spawn()?;
     let actuator = Arc::new(WindowsActuator::new(uia.clone(), Arc::clone(&killed)));
     let fixture = std::env::current_exe()?.with_file_name("skynet-fixture.exe");
@@ -260,8 +266,9 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
             ));
             continue;
         }
-        if task.suite == "office" && task.setup.iter().any(|line| {
-            matches!(SetupStep::parse(line, Path::new(".")), Ok(SetupStep::Launch { program, .. }) if office_path(&program).is_none())
+        if task.setup.iter().any(|line| {
+            matches!(SetupStep::parse(line, Path::new(".")), Ok(SetupStep::Launch { program, .. })
+                if matches!(program.as_str(), "winword.exe" | "excel.exe") && office_path(&program).is_none())
         }) {
             report.results.push(TaskResult::skipped(&task.id, "Office application not found"));
             continue;
@@ -282,6 +289,7 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
                 &config.perception,
             ));
             let recorder = Arc::new(EvalRecorder::new());
+            let person = Arc::new(ScriptedPerson::new(&task.approve));
             let cancel = stop_all.child_token();
             let planner = Planner::new(
                 perceiver,
@@ -294,10 +302,12 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
                     settle: config.settle.clone(),
                     image_policy: config.perception.image_policy,
                     model_notes: model_notes.clone(),
+                    review_done: decider.is_none(),
                     ..PlannerConfig::default()
                 },
             )
             .with_recorder(recorder.clone())
+            .with_confirmer(person.clone())
             .with_decider(
                 decider
                     .clone()
@@ -305,6 +315,11 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
             )
             .with_target_elevated(Arc::new(skynet_input::window_is_elevated))
             .with_cancel(cancel.clone());
+            // The person at the computer can take over at any time, as in `skynet run`.
+            let planner = match &user_input {
+                Some(counter) => planner.with_user_input(Arc::clone(counter)),
+                None => planner,
+            };
             if args.suite == "waa" {
                 eprintln!("Focus the prepared VM task window now.");
                 crate::countdown(3);
@@ -332,10 +347,19 @@ pub fn eval(args: &EvalArgs<'_>) -> anyhow::Result<()> {
                     recorder: &recorder,
                     cancel: &cancel,
                 },
+            )
+            .with_person(
+                &task.mode.to_string(),
+                person.asked.load(Ordering::Relaxed),
+                person.approved.load(Ordering::Relaxed),
             );
             eprintln!(
                 "   {} — {} ({})",
-                if result.success { "pass" } else { "FAIL" },
+                match (&result.skipped, result.success) {
+                    (Some(_), _) => "skip",
+                    (None, true) => "pass",
+                    (None, false) => "FAIL",
+                },
                 result.outcome,
                 result.detail
             );
@@ -384,37 +408,6 @@ struct TaskEnv<'a> {
     cancel: &'a CancellationToken,
 }
 
-/// Processes and windows a task opened; cleaned up on drop.
-struct Teardown {
-    children: Vec<Child>,
-    close_title: Option<String>,
-}
-
-impl Drop for Teardown {
-    fn drop(&mut self) {
-        for child in &mut self.children {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        if let Some(close) = &self.close_title {
-            for window in top_windows() {
-                if title_matches(&window.title, close) {
-                    close_window(window.hwnd);
-                }
-            }
-        }
-    }
-}
-
-fn title_matches(title: &str, pattern: &str) -> bool {
-    let title = title.to_lowercase();
-    pattern
-        .split('|')
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .any(|p| title.contains(&p.to_lowercase()))
-}
-
 fn ms_since(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
@@ -437,23 +430,31 @@ fn run_task(task: &EvalTask, attempt: u32, mut planner: Planner, env: &TaskEnv<'
     };
     let tmp_path = tmp.path().to_path_buf();
     let mut teardown = Teardown {
+        uia: env.uia.clone(),
         children: Vec::new(),
         close_title: task
             .close_title
             .as_deref()
             .map(|t| skynet_eval_expand(t, &tmp_path)),
+        before: top_windows().iter().map(|w| w.hwnd).collect(),
     };
-    let before: Vec<isize> = top_windows().iter().map(|w| w.hwnd).collect();
+    let target = task
+        .target
+        .as_deref()
+        .map(|t| skynet_eval_expand(t, &tmp_path));
+    if task.desktop && teardown.conflict(target.as_deref()) {
+        return TaskResult::skipped(
+            &task.id,
+            "a window of yours has the same title; close it first",
+        );
+    }
     for line in &task.setup {
         if let Err(err) = run_setup(line, &tmp_path, env.fixture, &mut teardown.children) {
             return fail("setup failed", err);
         }
     }
-    let target = task
-        .target
-        .as_deref()
-        .map(|t| skynet_eval_expand(t, &tmp_path));
-    let Some(hwnd) = wait_for_target(target.as_deref(), &teardown.children, &before) else {
+    let Some(hwnd) = wait_for_target(target.as_deref(), &teardown.children, &teardown.before)
+    else {
         return fail(
             "setup failed",
             "the target window did not appear".to_owned(),
@@ -464,6 +465,12 @@ fn run_task(task: &EvalTask, attempt: u32, mut planner: Planner, env: &TaskEnv<'
     let started = Instant::now();
     let timeout = Duration::from_secs(task.timeout_s);
     planner = planner.with_initial_target(Some(hwnd));
+    if task.mode == Mode::Drive && !skynet_input::bring_to_front(hwnd) {
+        return fail(
+            "setup failed",
+            "the target window could not be brought to the front".to_owned(),
+        );
+    }
     let outcome = env
         .runtime
         .block_on(async { tokio::time::timeout(timeout, planner.run(&prompt, task.mode)).await });
@@ -484,6 +491,9 @@ fn run_task(task: &EvalTask, attempt: u32, mut planner: Planner, env: &TaskEnv<'
     };
     let duration_ms = ms_since(started);
     drop(planner);
+    if outcome == format!("asked: {}", skynet_brain::PAUSED_FOR_USER) {
+        return TaskResult::skipped(&task.id, "the person used the mouse or keyboard");
+    }
 
     let probe = DesktopProbe { uia: env.uia, hwnd };
     let checks: Vec<_> = task.check.iter().map(|c| c.expand(&tmp_path)).collect();
@@ -553,10 +563,14 @@ fn run_setup(
             std::fs::write(&path, text).map_err(|e| format!("write {}: {e}", path.display()))
         }
         SetupStep::Launch { program, args } => {
-            let program_path = if program == "fixture-app" {
-                fixture.to_path_buf()
+            let (program_path, args) = if program == "fixture-app" {
+                (fixture.to_path_buf(), args)
+            } else if matches!(program.as_str(), "chrome" | "edge") {
+                browser(&program, &args, tmp)
+                    .ok_or_else(|| format!("{program} is not installed or has no page"))?
             } else {
-                office_path(&program).unwrap_or_else(|| PathBuf::from(&program))
+                let path = office_path(&program).unwrap_or_else(|| PathBuf::from(&program));
+                (path, args)
             };
             let child = Command::new(&program_path)
                 .args(&args)
@@ -629,13 +643,6 @@ impl Probe for DesktopProbe<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn title_patterns_are_case_insensitive_alternatives() {
-        assert!(title_matches("Hesap Makinesi", "Calculator|hesap makinesi"));
-        assert!(title_matches("note.txt - Notepad", "note.txt"));
-        assert!(!title_matches("Skynet Fixture", "Calculator| "));
-    }
 
     #[test]
     fn finds_the_repository_tasks_from_the_crate_dir() {

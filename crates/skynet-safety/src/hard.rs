@@ -14,7 +14,7 @@ pub const MAX_ACTIONS_PER_TASK: u32 = 200;
 /// Runaway protection: at most this many acting actions per second.
 pub const MAX_ACTIONS_PER_SECOND: usize = 20;
 
-/// After `keys win+r`, this many following acting actions are checked for shell commands.
+/// After a launcher key (`win+r`, `win`, …), this many following acting actions are checked for shell commands.
 const RUN_DIALOG_WINDOW: u8 = 5;
 
 /// Processes Skynet must never act on (UAC, credential prompts, logon, Windows Security).
@@ -28,14 +28,6 @@ const PROTECTED_PROCESSES: [&str; 4] = [
 static PROTECTED_TITLE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(windows security|windows güvenliği|user account control|kullanıcı hesabı denetimi)$")
         .unwrap_or_else(|_| unreachable!("static regex"))
-});
-
-/// Text that would run a shell or destroy data when typed into the Run dialog.
-static SHELL_TEXT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i)(powershell|pwsh|\bcmd\b|cmd\.exe|\breg |\bformat |\bdel /|\brm -|mshta|wscript|cscript|rundll32|regsvr32|bitsadmin|certutil)",
-    )
-    .unwrap_or_else(|_| unreachable!("static regex"))
 });
 
 /// Titles of the Win+R Run dialog (English, Turkish).
@@ -82,10 +74,6 @@ pub(crate) fn is_protected_target(process_name: &str, window_title: &str) -> boo
     PROTECTED_PROCESSES.contains(&process.as_str()) || PROTECTED_TITLE.is_match(window_title.trim())
 }
 
-pub(crate) fn is_shell_text(text: &str) -> bool {
-    SHELL_TEXT.is_match(text)
-}
-
 pub(crate) fn is_run_dialog(window_title: &str) -> bool {
     RUN_DIALOG_TITLE.is_match(window_title.trim())
 }
@@ -128,7 +116,7 @@ impl RateGuard {
     }
 }
 
-/// Tracks whether the Run dialog may be open after `keys win+r`.
+/// Tracks whether a launcher (Run dialog, Start menu, search) may be open after its keys.
 #[derive(Debug, Default)]
 pub(crate) struct RunDialogWatch {
     remaining: u8,
@@ -139,10 +127,13 @@ impl RunDialogWatch {
         self.remaining = 0;
     }
 
-    /// Updates the watch for one acting action; returns true when it opens the Run dialog.
+    /// Updates the watch for one acting action; returns true when it opens a launcher.
     pub(crate) fn observe(&mut self, action: &Action) -> bool {
         if let Action::Keys { chord } = action {
-            if chord_text(chord) == "win+r" {
+            if matches!(
+                chord_text(chord).as_str(),
+                "win" | "win+r" | "win+s" | "win+q" | "win+x" | "ctrl+esc"
+            ) {
                 self.remaining = RUN_DIALOG_WINDOW;
                 return true;
             }
@@ -188,22 +179,6 @@ mod tests {
         ));
         assert!(is_protected_target("explorer.exe", "Windows Güvenliği"));
         assert!(!is_protected_target("notepad.exe", "Untitled - Notepad"));
-    }
-
-    #[test]
-    fn shell_text_detection() {
-        for bad in [
-            "powershell -c x",
-            "cmd /c del x",
-            "reg add HKCU",
-            "format c:",
-            "rm -rf /",
-        ] {
-            assert!(is_shell_text(bad), "{bad}");
-        }
-        for ok in ["notepad", "calc", "https://example.com", "cmdlet docs"] {
-            assert!(!is_shell_text(ok), "{ok}");
-        }
     }
 
     #[test]

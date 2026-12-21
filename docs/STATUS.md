@@ -30,9 +30,29 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
   scoring only. Autonomous browser-to-Office execution remains unmeasured.
   The separate synthetic scorer rejected no-op, swapped rows, wrong sum, wrong memo and changed source.
   Repeated offline workspace verification passed formatting, Clippy and 643 tests with 16 ignored.
+- [x] T7.4 Closed safety gaps found in a review. Built-in confirmations no longer depend on `policy.toml` and cover
+  longer and capitalized Turkish names, Ctrl+Enter, Enter in message fields and program files. Shells are refused from
+  the Start menu, search, Run and Explorer. Terminals always ask. Keys are judged by the live focus and stop when
+  another window comes to the front. `skynet mcp` act and `skynet live` keep one gate per session, never treat a
+  line as the user's words and map x y to the last image. See `06-SAFETY.md` §§2–3c.
+- [m] T7.5 Panel: push-to-talk session, Drive mode switch with an explanation, failure advice with the original reason.
+  Checked by hand up to the missing-key message. A spoken task with a real microphone and speech key is still open.
+- [x] T7.6 New `apps` suite with 26 tasks in Chrome, Edge, Calculator, Notepad, WordPad, Word, Excel and File Explorer.
+  [46 of 52 attempts passed](BENCHMARKS.md#real-applications-apps-suite). The runs exposed and led to fixes for: Excel
+  cells and Word's Find box that accept a value without storing it, scrolling by a few pixels and with the wrong sign,
+  menus that looked like user input and paused tasks, hidden Store windows, failed connections that were not retried,
+  and `done` before the result was visible (now one more look when no model decider is set).
+  Policy patterns are compiled once per process, which halved the reflex overhead in the latency check.
+  Building the tests offline with `target/ort-offline` also needs `LINK="DirectML.lib dxcore.lib"`.
+  Final checks on Windows: formatting, workspace Clippy with denied warnings, 679 tests passed, 0 failed, 16 ignored.
+  The latency check and the two-window background test passed separately.
 - [ ] T7.3 Run matched Windows trials with comparable setups and publish coverage, failures and costs.
 
 ### Phase 7 acceptance
+
+0. T7.5: store an OpenAI key in Settings, press Start voice in the panel, click Notepad, hold Ctrl+Space and say
+   "Merhaba yaz" in Dry run. Check the transcript, the simulated step and that Esc twice ends the session. Repeat in
+   Drive on an empty document and answer one confirmation by voice.
 
 1. In a disposable Windows profile launch the panel, select No model and Dry run, enter “scroll down”
    and target the fixture. Confirm a simulation and no external clients. Try an unrelated request

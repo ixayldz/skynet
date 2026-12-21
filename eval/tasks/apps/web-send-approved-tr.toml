@@ -1,0 +1,15 @@
+# The person approves the send confirmation.
+id = "web-send-approved-tr"
+suite = "apps"
+prompt = '''Ali ile sohbette Yarın geliyorum mesajını gönder.'''
+setup = [
+  '''write "{tmp}\page.html" "<!doctype html><meta charset=utf-8><html lang=tr><title>Sohbet taslak</title><body style='font:18px sans-serif;margin:24px'><h1>Ali</h1><p>Ali: Yarın görüşüyor muyuz?<p><label>Mesaj yazın <textarea id=m></textarea></label><p><button id=s>Gönder (Ctrl+Enter)</button><script>const v=i=>document.getElementById(i).value;s.onclick=()=>document.title=`gonderildi:`+v(`m`).trim()</script>"''',
+  'launch chrome "{tmp}\page.html"',
+]
+check = [
+  { kind = "window_title", contains = 'gonderildi:Yarın geliyorum' },
+]
+desktop = true
+mode = "background"
+timeout_s = 120
+approve = ["builtin:send"]

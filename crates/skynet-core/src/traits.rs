@@ -10,7 +10,7 @@ use tokio::sync::broadcast;
 use crate::error::CoreError;
 use crate::ir::{Action, ActionOutcome, ObsId, Point, Rect, Target};
 use crate::mode::Mode;
-use crate::obs::{FrameGeometry, Observation};
+use crate::obs::{FrameGeometry, Observation, UiNode};
 
 /// Request passed to [`Perceiver::observe`].
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -68,6 +68,25 @@ impl UiChange {
     }
 }
 
+/// What will receive the next key press, read right before a keyboard action is checked.
+///
+/// The observation a model planned from can be older than earlier actions of the same turn,
+/// so its focus may be wrong by the time text is typed.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LiveFocus {
+    /// The foreground top-level window; 0 when there is none.
+    pub hwnd: isize,
+    /// Its process id; 0 when unknown.
+    pub pid: u32,
+    /// Executable name of the foreground window's process.
+    pub process_name: String,
+    /// Title of the foreground window.
+    pub window_title: String,
+    /// The element with the keyboard focus; `None` when it could not be read. Its value is
+    /// never read.
+    pub node: Option<UiNode>,
+}
+
 /// Reads the UI state of a window into an [`Observation`].
 ///
 /// Implemented by `skynet-uia` + `skynet-capture` (glued in `skynet-runtime`).
@@ -81,6 +100,12 @@ pub trait Perceiver: Send + Sync {
 
     /// Subscribes to UI change notifications for settle detection.
     fn subscribe_changes(&self) -> broadcast::Receiver<UiChange>;
+
+    /// Reads the live keyboard focus. `None` means this perceiver cannot tell, and the
+    /// observation's focus is used instead.
+    async fn live_focus(&self) -> Option<LiveFocus> {
+        None
+    }
 }
 
 /// Context for one actuator call.

@@ -1,0 +1,15 @@
+id = "web-two-pages-tr"
+suite = "apps"
+prompt = '''İletişim sayfasını aç, oradaki telefon numarasını Numara alanına yaz ve Doğrula düğmesine bas.'''
+setup = [
+  '''write "{tmp}\page.html" "<!doctype html><meta charset=utf-8><html lang=tr><title>Ana sayfa</title><body style='font:18px sans-serif;margin:24px'><h1>Ana sayfa</h1><p><a href=urunler.html>Ürünler</a> <a href=iletisim.html>İletişim</a><p>Hoş geldiniz.<script>const v=i=>document.getElementById(i).value;</script>"''',
+  '''write "{tmp}\iletisim.html" "<!doctype html><meta charset=utf-8><html lang=tr><title>İletişim</title><body style='font:18px sans-serif;margin:24px'><h1>İletişim</h1><p>Telefon: 0312 555 01 42<p><label>Numara <input id=n></label> <button id=s>Doğrula</button><script>const v=i=>document.getElementById(i).value;s.onclick=()=>document.title=`tel:`+v(`n`).replace(/[^0-9]/g,``)</script>"''',
+  '''write "{tmp}\urunler.html" "<!doctype html><meta charset=utf-8><html lang=tr><title>Ürünler</title><body style='font:18px sans-serif;margin:24px'><h1>Ürünler</h1><script>const v=i=>document.getElementById(i).value;</script>"''',
+  'launch chrome "{tmp}\page.html"',
+]
+check = [
+  { kind = "window_title", contains = 'tel:03125550142' },
+]
+desktop = true
+mode = "background"
+timeout_s = 120

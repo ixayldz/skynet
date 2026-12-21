@@ -1,0 +1,13 @@
+id = "web-cookie-tr"
+suite = "apps"
+prompt = '''Çerezleri reddet, sonra arama kutusuna lamba yazıp ara.'''
+setup = [
+  '''write "{tmp}\page.html" "<!doctype html><meta charset=utf-8><html lang=tr><title>Mağaza</title><body style='font:18px sans-serif;margin:24px'><div id=k role=dialog aria-label=Çerezler style=position:fixed;inset:0;background:#fffc><div style=background:#eee;margin:80px;padding:24px>Çerez kullanabilir miyiz? <button id=y>Kabul et</button> <button id=r>Reddet</button></div></div><h1>Mağaza</h1><label>Ürün ara <input id=q type=search></label> <button id=s>Ara</button><script>const v=i=>document.getElementById(i).value;let c=``;y.onclick=()=>{c=`kabul`;k.remove()};r.onclick=()=>{c=`ret`;k.remove()};s.onclick=()=>document.title=`arama:`+v(`q`).trim()+`:`+c</script>"''',
+  'launch chrome "{tmp}\page.html"',
+]
+check = [
+  { kind = "window_title", contains = 'arama:lamba:ret' },
+]
+desktop = true
+mode = "background"
+timeout_s = 120

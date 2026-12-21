@@ -17,8 +17,8 @@ use skynet_core::mode::Mode;
 use skynet_core::model::{ModelAdapter, ModelError, StreamEvent};
 use skynet_core::obs::{Frame, Observation};
 use skynet_core::traits::{
-    Actuator, CompanionState, ExecContext, ObserveRequest, Overlay, OverlayCmd, Perceiver,
-    ToastKind,
+    Actuator, CompanionState, ExecContext, LiveFocus, ObserveRequest, Overlay, OverlayCmd,
+    Perceiver, ToastKind,
 };
 use skynet_safety::{GateContext, GatedAction, SafetyGate, VerdictKind};
 use tokio::sync::watch;
@@ -92,6 +92,9 @@ pub trait UserResponder: Send + Sync {
     async fn answer(&self, question: &str) -> Option<String>;
 }
 
+/// Longest wait for the live keyboard focus before it counts as unknown.
+const LIVE_FOCUS_TIMEOUT: Duration = Duration::from_millis(1500);
+
 /// Oldest prefetched observation the first turn may use (a push-to-talk hold is ≤ 30 s).
 const PREFETCH_MAX_AGE: Duration = Duration::from_secs(30);
 
@@ -134,6 +137,9 @@ pub struct PlannerConfig {
     pub confirm_seconds: u32,
     /// When frames are attached to observations (`[perception] image_policy`).
     pub image_policy: ImagePolicy,
+    /// In live modes, a `done` written in the same turn as an action only counts after the
+    /// model saw the result. Meant for runs without a model-based decider.
+    pub review_done: bool,
 }
 
 impl Default for PlannerConfig {
@@ -145,6 +151,7 @@ impl Default for PlannerConfig {
             model_notes: None,
             confirm_seconds: 10,
             image_policy: ImagePolicy::Auto,
+            review_done: false,
         }
     }
 }
@@ -169,6 +176,10 @@ pub struct Planner {
     target_hwnd: Option<isize>,
     initial_hwnd: Option<isize>,
     prefetched: Option<Observation>,
+    /// Drive mode: the foreground window at the last observation of this task.
+    front: Option<isize>,
+    /// The last actions switched windows on purpose (Windows key, Alt+Tab).
+    switched: bool,
     companion_at: Option<skynet_core::ir::Point>,
     /// Steps that ran `ok` in the current task, for recording a recipe.
     executed: Vec<ExecutedStep>,
@@ -228,6 +239,8 @@ impl Planner {
             target_hwnd: None,
             initial_hwnd: None,
             prefetched: None,
+            front: None,
+            switched: false,
             companion_at: None,
             executed: Vec::new(),
             expect_open: false,
@@ -898,7 +911,8 @@ impl Planner {
             self.config.image_policy,
             self.config.limits,
             prompt,
-        );
+        )
+        .with_review(self.config.review_done && matches!(mode, Mode::Background | Mode::Drive));
         self.target_hwnd = self.initial_hwnd;
         self.gate.start_task(task);
         self.record(RunEvent::RunStarted {
@@ -907,6 +921,8 @@ impl Planner {
             provider: self.adapter.id().0.clone(),
         });
         self.companion_at = None;
+        self.front = None;
+        self.switched = false;
         self.executed.clear();
         self.expect_open = false;
         self.executed_app = None;
@@ -970,6 +986,7 @@ impl Planner {
                     queue.extend(effects);
                 }
                 Effect::Observe { include_frame } => {
+                    self.follow_foreground().await;
                     let request = ObserveRequest {
                         hwnd: self.target_hwnd,
                         include_frame,
@@ -1259,6 +1276,12 @@ impl Planner {
                         });
                         self.expect_open = true;
                     }
+                    if let Action::Keys { chord } = &action
+                        && outcome == ActionOutcome::Ok
+                        && crate::executor::switches_window(chord)
+                    {
+                        self.switched = true;
+                    }
                     if matches!(action, Action::Open { .. })
                         && matches!(outcome, ActionOutcome::Ok | ActionOutcome::Simulated)
                     {
@@ -1362,6 +1385,7 @@ impl Planner {
     async fn check(&mut self, envelope: skynet_core::ir::ActionEnvelope) -> Option<GatedAction> {
         let killed = (self.killed)();
         let elevated = self.elevated.clone();
+        let live = self.live_focus(&envelope.action).await;
         let Self { machine, gate, .. } = self;
         let observation = machine.observation()?;
         gate.note_observation(&observation.tree);
@@ -1378,9 +1402,64 @@ impl Planner {
             target_elevated,
             user_task: machine.task(),
             url_host: url_host.as_deref(),
+            live: live.as_ref(),
             now: Instant::now(),
         };
         Some(gate.check(envelope, &context).await)
+    }
+
+    /// The window and element that get the next key press. Earlier actions of the same turn
+    /// may have moved the focus since the observation the model planned from.
+    async fn live_focus(&self, action: &Action) -> Option<LiveFocus> {
+        let keyboard = matches!(
+            action,
+            Action::Type { .. } | Action::Keys { .. } | Action::Hold { .. }
+        );
+        if !keyboard || self.machine.mode() != Mode::Drive {
+            return None;
+        }
+        self.read_live_focus().await
+    }
+
+    /// An app that does not answer in time counts as an unknown focus, not as the old one.
+    async fn read_live_focus(&self) -> Option<LiveFocus> {
+        tokio::time::timeout(LIVE_FOCUS_TIMEOUT, self.perceiver.live_focus())
+            .await
+            .unwrap_or_else(|_| Some(LiveFocus::default()))
+    }
+
+    /// Drive mode: continue in the window an action brought to the front when it belongs to
+    /// the same program (a dialog, a new document) or the task switched windows on purpose.
+    /// Another program's window is never read on its own account; the model only learns that
+    /// something else is in front.
+    async fn follow_foreground(&mut self) {
+        if self.machine.mode() != Mode::Drive {
+            return;
+        }
+        let Some(live) = self.read_live_focus().await else {
+            return;
+        };
+        let before = self.front.replace(live.hwnd);
+        let switched = std::mem::take(&mut self.switched);
+        let Some(target) = self.target_hwnd else {
+            return;
+        };
+        if live.hwnd == 0 || live.hwnd == target || before.is_none_or(|b| b == live.hwnd) {
+            return;
+        }
+        let same_program = !live.window_title.trim().is_empty()
+            && self
+                .machine
+                .observation()
+                .is_some_and(|o| o.tree.pid != 0 && o.tree.pid == live.pid);
+        if same_program || switched {
+            self.target_hwnd = Some(live.hwnd);
+        } else {
+            self.machine.add_note(
+                "another program's window is in front; keys do not reach this window until you use `focus eN`"
+                    .to_owned(),
+            );
+        }
     }
 
     /// Highlights where `action` lands, then waits the target lead in acting modes.

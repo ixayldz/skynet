@@ -1,0 +1,14 @@
+id = "excel-cell-tr"
+suite = "apps"
+prompt = '''Açık Excel sayfasında A2 hücresine Skynet yaz ve aynı CSV biçiminde kaydet.'''
+setup = [
+  '''write "{tmp}\skysheet.csv" "Ad"''',
+  'launch excel.exe /x "{tmp}\skysheet.csv"',
+]
+check = [
+  { kind = "file_contains", path = '{tmp}\skysheet.csv', text = 'Skynet' },
+]
+desktop = true
+mode = "drive"
+timeout_s = 120
+target = "skysheet"

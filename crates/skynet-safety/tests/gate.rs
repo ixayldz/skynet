@@ -338,7 +338,7 @@ fn rule_pay() {
 }
 
 #[test]
-fn rule_enter_submits() {
+fn typed_line_breaks_ask_in_message_fields() {
     let tree = fixture_tree("chat.exe", "Chat");
     let ctx = context(Mode::Background, &tree);
     let mut gate = new_gate();
@@ -347,7 +347,7 @@ fn rule_enter_submits() {
     };
     assert_eq!(
         kind_and_rule(&check(&mut gate, multi, &ctx)),
-        (VerdictKind::Confirm, Some("enter-submits"))
+        (VerdictKind::Confirm, Some("builtin:enter"))
     );
     let single = Action::Type {
         text: "hi there".to_owned(),

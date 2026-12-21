@@ -3,6 +3,7 @@
 use std::ffi::c_void;
 
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
@@ -19,7 +20,22 @@ pub struct TopWindow {
     pub title: String,
 }
 
-/// Every visible top-level window with a non-empty title.
+/// Windows keeps suspended Store apps as "visible" windows that nobody can see.
+fn is_cloaked(hwnd: HWND) -> bool {
+    let mut cloaked = 0u32;
+    // SAFETY: the attribute is a DWORD written into `cloaked`, whose size is passed along.
+    let read = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            std::ptr::from_mut(&mut cloaked).cast::<c_void>(),
+            4,
+        )
+    };
+    read.is_ok() && cloaked != 0
+}
+
+/// Every top-level window with a non-empty title that is on screen.
 pub fn top_windows() -> Vec<TopWindow> {
     let mut windows: Vec<TopWindow> = Vec::new();
     // SAFETY: the callback only runs during EnumWindows and receives a pointer to `windows`,
@@ -38,7 +54,7 @@ unsafe extern "system" fn collect_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let windows = unsafe { &mut *(lparam.0 as *mut Vec<TopWindow>) };
     // SAFETY: plain queries on a window handle supplied by EnumWindows.
     unsafe {
-        if !IsWindowVisible(hwnd).as_bool() {
+        if !IsWindowVisible(hwnd).as_bool() || is_cloaked(hwnd) {
             return BOOL(1);
         }
         let mut buffer = [0u16; 512];

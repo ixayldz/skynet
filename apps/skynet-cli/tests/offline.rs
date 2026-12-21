@@ -4,7 +4,12 @@ use std::process::Command;
 #[test]
 fn validates_bundled_suites_without_a_profile_or_setup() {
     let home = tempfile::tempdir().unwrap();
-    for (suite, count) in [("bilingual", 14), ("basic", 10), ("office", 2)] {
+    for (suite, count) in [
+        ("bilingual", 14),
+        ("basic", 10),
+        ("office", 2),
+        ("apps", 26),
+    ] {
         let out = Command::new(env!("CARGO_BIN_EXE_skynet"))
             .env("SKYNET_HOME", home.path())
             .args(["eval", "--suite", suite, "--validate"])

@@ -9,13 +9,14 @@ use std::time::Instant;
 
 use skynet_core::ir::ElRef;
 use skynet_core::obs::{UiNode, UiTree};
-use skynet_core::traits::UiChange;
+use skynet_core::traits::{LiveFocus, UiChange};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
     AutomationElementMode_Full, CUIAutomation, CUIAutomation8, IUIAutomation,
-    IUIAutomationCacheRequest, IUIAutomationElement, TreeScope_Subtree, UIA_AutomationIdPropertyId,
-    UIA_BoundingRectanglePropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
+    IUIAutomationCacheRequest, IUIAutomationElement, TreeScope, TreeScope_Element,
+    TreeScope_Subtree, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
+    UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
     UIA_ExpandCollapseExpandCollapseStatePropertyId, UIA_HasKeyboardFocusPropertyId,
     UIA_IsEnabledPropertyId, UIA_IsExpandCollapsePatternAvailablePropertyId,
     UIA_IsInvokePatternAvailablePropertyId, UIA_IsKeyboardFocusablePropertyId,
@@ -31,8 +32,8 @@ use crate::action::{self, ActOutcome, ElementAction};
 use crate::com::ComApartment;
 use crate::error::UiaError;
 use crate::events::EventWatch;
-use crate::snapshot::snapshot_window;
-use crate::win::resolve_hwnd;
+use crate::snapshot::{focused_node, snapshot_window};
+use crate::win::{WindowInfo, resolve_hwnd};
 
 /// Every property the cache request fetches (`docs/05-WINDOWS-PLATFORM.md` §2).
 const CACHED_PROPERTIES: [UIA_PROPERTY_ID; 20] = [
@@ -58,6 +59,10 @@ const CACHED_PROPERTIES: [UIA_PROPERTY_ID; 20] = [
     UIA_ExpandCollapseExpandCollapseStatePropertyId,
 ];
 
+/// Longest wait for one call into another program. The Windows default of 20 s per call
+/// would freeze a whole snapshot when a program stops answering.
+const CALL_TIMEOUT_MS: u32 = 3000;
+
 pub(crate) enum Request {
     Snapshot {
         target: SnapshotTarget,
@@ -73,6 +78,9 @@ pub(crate) enum Request {
     Node {
         el: ElRef,
         reply: oneshot::Sender<Option<UiNode>>,
+    },
+    Focus {
+        reply: oneshot::Sender<LiveFocus>,
     },
 }
 
@@ -125,6 +133,9 @@ pub(crate) fn run(
                 let node = state.retained.get(&el).map(|r| r.node.clone());
                 let _ = reply.send(node);
             }
+            Request::Focus { reply } => {
+                let _ = reply.send(state.live_focus());
+            }
         }
     }
     state.events.clear(&state.automation);
@@ -141,6 +152,8 @@ struct RetainedElement {
 struct WorkerState {
     automation: IUIAutomation,
     cache: IUIAutomationCacheRequest,
+    /// Same properties, for one element without its children.
+    element_cache: IUIAutomationCacheRequest,
     /// Live elements of the most recent snapshot, keyed by element reference for actions.
     retained: HashMap<ElRef, RetainedElement>,
     retained_hwnd: isize,
@@ -153,10 +166,12 @@ struct WorkerState {
 impl WorkerState {
     fn new(changes: broadcast::Sender<UiChange>) -> Result<Self, UiaError> {
         let automation = create_automation()?;
-        let cache = create_cache(&automation)?;
+        let cache = create_cache(&automation, TreeScope_Subtree)?;
+        let element_cache = create_cache(&automation, TreeScope_Element)?;
         Ok(Self {
             automation,
             cache,
+            element_cache,
             retained: HashMap::new(),
             retained_hwnd: 0,
             stable: crate::tree::StableRefs::default(),
@@ -197,6 +212,22 @@ impl WorkerState {
         Ok(tree)
     }
 
+    /// The foreground window and the element with the keyboard focus. The retained elements
+    /// of the latest snapshot stay valid.
+    fn live_focus(&self) -> LiveFocus {
+        let Ok(hwnd) = resolve_hwnd(SnapshotTarget::Foreground) else {
+            return LiveFocus::default();
+        };
+        let info = WindowInfo::from_hwnd(hwnd);
+        LiveFocus {
+            hwnd: hwnd.0 as isize,
+            pid: info.pid,
+            process_name: info.process_name,
+            window_title: info.title,
+            node: focused_node(&self.automation, &self.element_cache),
+        }
+    }
+
     fn act(
         &mut self,
         el: ElRef,
@@ -218,6 +249,7 @@ impl WorkerState {
             }
         }
         let retained = self.retained.get(&el).ok_or(UiaError::UnknownElement(el))?;
+        let _assisted = skynet_core::assist::begin();
         let outcome = action::perform(&retained.element, &retained.node, action)?;
         tracing::debug!(
             el = %el,
@@ -254,17 +286,26 @@ fn create_automation() -> Result<IUIAutomation, UiaError> {
         .cast::<IUIAutomation2>()
         .map_err(|err| UiaError::Setup(err.to_string()))?;
     // SAFETY: the client belongs to this MTA and no elements have been queried yet.
-    unsafe { client.SetAutoSetFocus(false) }.map_err(|err| UiaError::Setup(err.to_string()))?;
+    unsafe {
+        client
+            .SetAutoSetFocus(false)
+            .and_then(|()| client.SetConnectionTimeout(CALL_TIMEOUT_MS))
+            .and_then(|()| client.SetTransactionTimeout(CALL_TIMEOUT_MS))
+    }
+    .map_err(|err| UiaError::Setup(err.to_string()))?;
     Ok(automation)
 }
 
-fn create_cache(automation: &IUIAutomation) -> Result<IUIAutomationCacheRequest, UiaError> {
+fn create_cache(
+    automation: &IUIAutomation,
+    scope: TreeScope,
+) -> Result<IUIAutomationCacheRequest, UiaError> {
     let setup = |err: windows::core::Error| UiaError::Setup(err.to_string());
     // SAFETY: `automation` is a live IUIAutomation on this thread; all calls configure a new
     // cache request before it is used.
     unsafe {
         let cache = automation.CreateCacheRequest().map_err(setup)?;
-        cache.SetTreeScope(TreeScope_Subtree).map_err(setup)?;
+        cache.SetTreeScope(scope).map_err(setup)?;
         cache
             .SetAutomationElementMode(AutomationElementMode_Full)
             .map_err(setup)?;

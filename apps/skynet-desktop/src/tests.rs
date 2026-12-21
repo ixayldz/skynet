@@ -337,3 +337,22 @@ fn history_only_returns_matching_action_rows() {
     assert!(d.get_run("../sample").is_err());
     assert!(d.get_run("C:\\sample").is_err());
 }
+
+#[test]
+fn drive_mode_needs_confirmation_and_keeps_other_settings() {
+    let (_temp, mut d) = fixture();
+    let mut settings = d.get_settings().unwrap().settings;
+    settings.max_turns = 7;
+    d.save_settings(settings).unwrap();
+    assert!(!d.get_settings().unwrap().drive_allowed);
+    assert!(d.allow_drive(true, false).is_err());
+    assert!(!d.get_settings().unwrap().drive_allowed);
+    d.allow_drive(true, true).unwrap();
+    // Saving the other settings does not change the choice.
+    let settings = d.get_settings().unwrap().settings;
+    assert_eq!(settings.max_turns, 7);
+    d.save_settings(settings).unwrap();
+    assert!(d.get_settings().unwrap().drive_allowed);
+    d.allow_drive(false, false).unwrap();
+    assert!(!d.get_settings().unwrap().drive_allowed);
+}

@@ -101,6 +101,8 @@ action    = "invoke" ws el
           | "focus" ws el | "toggle" ws el | "expand" ws el | "collapse" ws el | "select" ws el
           | "scroll" ws el ws int ws int                   (* element scroll dx dy *)
           | "scroll" ws int ws int [ ws "at" ws int ws int ](* wheel at pointer or at x y *)
+          | "scroll" [ ws el ] ws ("up"|"down"|"left"|"right") [ ws int ] [ ws "at" ws int ws int ]
+                                                          (* wheel notches, default 5; prompts teach this form *)
           | "click" ws int ws int [ ws button ] [ ws "x" digit ]
           | "move" ws int ws int
           | "drag" ws int ws int ws int ws int [ ws button ]

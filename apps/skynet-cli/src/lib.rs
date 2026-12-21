@@ -23,6 +23,7 @@ mod confirm;
 mod desktop;
 mod doctor;
 mod eval_cmd;
+mod eval_support;
 mod integrations;
 mod line_exec;
 mod listen_cmd;

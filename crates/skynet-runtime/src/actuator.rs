@@ -12,7 +12,12 @@ use skynet_core::traits::{Actuator, ExecContext};
 use skynet_input::{Injector, InputError, frame_to_screen};
 use skynet_uia::{ActOutcome, ElementAction, Uia, UiaError};
 
-use skynet_brain::KillCheck;
+use skynet_brain::{KillCheck, switches_window};
+
+/// Why keyboard input was not sent, or not sent completely.
+const NOT_IN_FRONT: &str = "another window is in front, so the keys were not sent to it (text may be \
+                            incomplete); use `focus eN` in the target window and check it first";
+const COVERED: &str = "another window covers that point; nothing was clicked";
 
 /// Drives Windows for the executor.
 #[derive(Clone)]
@@ -63,9 +68,32 @@ impl WindowsActuator {
             Ok(Err(InputError::Aborted)) => {
                 ActionOutcome::Refused("stopped by the kill switch".to_owned())
             }
+            Ok(Err(InputError::TargetLost)) => ActionOutcome::Refused(NOT_IN_FRONT.to_owned()),
             Ok(Err(err)) => ActionOutcome::Error(err.to_string()),
             Err(err) => ActionOutcome::Error(format!("input thread failed: {err}")),
         }
+    }
+
+    /// Clicks when `at` belongs to the observed window (or a menu or popup of its program).
+    async fn click(
+        &self,
+        hwnd: Option<isize>,
+        at: Point,
+        button: MouseButton,
+        count: u8,
+    ) -> ActionOutcome {
+        if hwnd.is_some_and(|hwnd| !skynet_input::click_reaches(hwnd, at)) {
+            return ActionOutcome::Refused(COVERED.to_owned());
+        }
+        self.inject(move |inj| inj.click(at, button, count)).await
+    }
+
+    /// Types while the observed window stays in front.
+    async fn type_text(&self, hwnd: Option<isize>, text: String) -> ActionOutcome {
+        self.inject(move |inj| {
+            inj.type_text_while(&text, &|| hwnd.is_none_or(skynet_input::keys_reach))
+        })
+        .await
     }
 
     async fn element(&self, el: ElRef, action: ElementAction, ctx: &ExecContext) -> ActionOutcome {
@@ -85,7 +113,7 @@ impl WindowsActuator {
                 ActionOutcome::Refused("private mode disables raw input fallbacks".to_owned())
             }
             Ok(ActOutcome::Unsupported) if ctx.mode == Mode::Drive => {
-                self.drive_fallback(el, fallback_action).await
+                self.drive_fallback(el, fallback_action, ctx.hwnd).await
             }
             Ok(ActOutcome::Unsupported) => ActionOutcome::Refused(format!(
                 "{el} has no UI Automation pattern for `{name}`; needs Drive mode"
@@ -99,7 +127,12 @@ impl WindowsActuator {
 
     /// Drive-mode fallbacks: click the element's centre, focus + select all + type, or the
     /// wheel at the centre.
-    async fn drive_fallback(&self, el: ElRef, action: ElementAction) -> ActionOutcome {
+    async fn drive_fallback(
+        &self,
+        el: ElRef,
+        action: ElementAction,
+        hwnd: Option<isize>,
+    ) -> ActionOutcome {
         let node = match self.uia.node_async(el).await {
             Ok(Some(node)) => node,
             Ok(None) => return ActionOutcome::Stale,
@@ -109,12 +142,42 @@ impl WindowsActuator {
             return ActionOutcome::Refused(format!("{el} has no position on screen"));
         };
         let centre = bounds.center();
+        let cell = skynet_uia::is_spreadsheet_cell(&node);
         match action {
-            ElementAction::Set { text } => {
+            // A click selects the cell and typing replaces its content. Delete drops Excel's
+            // automatic completion, Enter commits the value.
+            ElementAction::Set { text } if cell => {
+                if hwnd.is_some_and(|hwnd| !skynet_input::click_reaches(hwnd, centre)) {
+                    return ActionOutcome::Refused(COVERED.to_owned());
+                }
+                let text = text.replace(['\n', '\r', '\t'], " ");
                 self.inject(move |inj| {
+                    let on_target = || hwnd.is_none_or(skynet_input::keys_reach);
                     inj.click(centre, MouseButton::Left, 1)?;
+                    if text.is_empty() {
+                        return inj.keys(&[Key::Delete]);
+                    }
+                    inj.type_text_while(&text, &on_target)?;
+                    if !on_target() {
+                        return Err(InputError::TargetLost);
+                    }
+                    inj.keys(&[Key::Delete])?;
+                    inj.keys(&[Key::Enter])
+                })
+                .await
+            }
+            ElementAction::Set { text } => {
+                if hwnd.is_some_and(|hwnd| !skynet_input::click_reaches(hwnd, centre)) {
+                    return ActionOutcome::Refused(COVERED.to_owned());
+                }
+                self.inject(move |inj| {
+                    let on_target = || hwnd.is_none_or(skynet_input::keys_reach);
+                    inj.click(centre, MouseButton::Left, 1)?;
+                    if !on_target() {
+                        return Err(InputError::TargetLost);
+                    }
                     inj.keys(&[Key::Ctrl, Key::Char('a')])?;
-                    inj.type_text(&text)
+                    inj.type_text_while(&text, &on_target)
                 })
                 .await
             }
@@ -122,10 +185,7 @@ impl WindowsActuator {
                 self.inject(move |inj| inj.scroll(Some(centre), dx, dy))
                     .await
             }
-            _ => {
-                self.inject(move |inj| inj.click(centre, MouseButton::Left, 1))
-                    .await
-            }
+            _ => self.click(hwnd, centre, MouseButton::Left, 1).await,
         }
     }
 }
@@ -165,8 +225,7 @@ impl Actuator for WindowsActuator {
             Action::Click { at, button, count } => {
                 let screen = to_screen(at, frame);
                 if drive {
-                    self.inject(move |inj| inj.click(screen, button, count))
-                        .await
+                    self.click(ctx.hwnd, screen, button, count).await
                 } else {
                     match skynet_input::post_click(screen, button, count, ctx.hwnd) {
                         Ok(()) => ActionOutcome::Ok,
@@ -182,7 +241,7 @@ impl Actuator for WindowsActuator {
                 "wheel scrolling needs Drive mode; use `scroll eN dx dy` in Background mode"
                     .to_owned(),
             ),
-            Action::Type { text } if drive => self.inject(move |inj| inj.type_text(&text)).await,
+            Action::Type { text } if drive => self.type_text(ctx.hwnd, text).await,
             Action::Type { text } => match ctx.hwnd {
                 Some(hwnd) => match skynet_input::post_text(hwnd, &text) {
                     Ok(()) => ActionOutcome::Ok,
@@ -199,6 +258,13 @@ impl Actuator for WindowsActuator {
             Action::Drag { from, to, button } => {
                 let (from, to) = (to_screen(from, frame), to_screen(to, frame));
                 self.inject(move |inj| inj.drag(from, to, button)).await
+            }
+            // Windows shortcuts work from anywhere; other keys go to the window in front.
+            Action::Keys { chord }
+                if !switches_window(&chord)
+                    && ctx.hwnd.is_some_and(|hwnd| !skynet_input::keys_reach(hwnd)) =>
+            {
+                ActionOutcome::Refused(NOT_IN_FRONT.to_owned())
             }
             Action::Keys { chord } => self.inject(move |inj| inj.keys(&chord)).await,
             Action::Hold { key } => self.inject(move |inj| inj.hold_key(key)).await,

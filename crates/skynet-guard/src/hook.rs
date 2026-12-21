@@ -177,7 +177,9 @@ impl HookContext {
     /// Processes one user keyboard hook event; returns `true` when it must be swallowed.
     fn on_keyboard(&self, wparam: WPARAM, kb: &KBDLLHOOKSTRUCT) -> bool {
         self.last_hook_event_ms.store(kb.time, Ordering::Relaxed);
-        if classify_keyboard(kb.flags.0, kb.dwExtraInfo) == InputSource::Ours {
+        // Esc always counts, so the kill switch works during automation calls too.
+        let assisted = kb.vkCode != u32::from(VK_ESCAPE.0) && skynet_core::assist::active();
+        if classify_keyboard(kb.flags.0, kb.dwExtraInfo, assisted) == InputSource::Ours {
             // Skynet is acting; movement before this point no longer counts as user input.
             self.reset_move();
             return false;
@@ -231,7 +233,7 @@ impl HookContext {
     fn on_mouse(&self, wparam: WPARAM, ms: &MSLLHOOKSTRUCT) {
         self.last_hook_event_ms.store(ms.time, Ordering::Relaxed);
         let message = u32::try_from(wparam.0).unwrap_or(0);
-        let source = classify_mouse(ms.flags, ms.dwExtraInfo);
+        let source = classify_mouse(ms.flags, ms.dwExtraInfo, skynet_core::assist::active());
         if message == WM_MOUSEMOVE {
             let (dx, dy) = self.track_cursor(ms.pt);
             if source == InputSource::Ours {

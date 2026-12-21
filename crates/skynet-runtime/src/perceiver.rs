@@ -14,7 +14,7 @@ use skynet_core::config::{ImagePolicy, PerceptionConfig};
 use skynet_core::ir::ObsId;
 use skynet_core::mode::Mode;
 use skynet_core::obs::{Frame, Observation, RenderOptions, UiTree, frame_marks};
-use skynet_core::traits::{ObserveRequest, Perceiver, UiChange};
+use skynet_core::traits::{LiveFocus, ObserveRequest, Perceiver, UiChange};
 use skynet_uia::{SnapshotOptions, SnapshotTarget, Uia};
 use tokio::sync::{broadcast, watch};
 
@@ -345,6 +345,14 @@ impl Perceiver for WindowsPerceiver {
 
     fn subscribe_changes(&self) -> broadcast::Receiver<UiChange> {
         self.uia.subscribe_changes()
+    }
+
+    async fn live_focus(&self) -> Option<LiveFocus> {
+        // Private mode reads nothing outside the chosen app, and refuses raw key input anyway.
+        if self.private_app.is_some() {
+            return None;
+        }
+        Some(self.uia.live_focus_async().await.unwrap_or_default())
     }
 }
 

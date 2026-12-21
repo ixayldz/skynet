@@ -137,6 +137,21 @@ fn element_actions_parse() {
 }
 
 #[test]
+fn scroll_directions_parse() {
+    for (line, same_as) in [
+        ("scroll e7 down 3", "scroll e7 0 -3"),
+        ("scroll e7 up", "scroll e7 0 5"),
+        ("scroll down 12", "scroll 0 -12"),
+        ("scroll right 2 at 30 40", "scroll 2 0 at 30 40"),
+        ("scroll left at 30 40", "scroll -5 0 at 30 40"),
+    ] {
+        assert_eq!(parse(line), parse(same_as), "{line}");
+    }
+    assert!(parse_line(1, "scroll e7 down -3").is_err());
+    assert!(parse_line(1, "scroll sideways 3").is_err());
+}
+
+#[test]
 fn wheel_scroll_forms_parse() {
     assert_eq!(
         parse("scroll 0 -3"),

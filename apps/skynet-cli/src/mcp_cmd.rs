@@ -110,6 +110,7 @@ pub fn mcp(args: &McpArgs<'_>) -> anyhow::Result<()> {
             .as_ref()
             .map(|guard| crate::run_cmd::user_input_counter(guard, &runtime)),
         model_notes,
+        direct: Default::default(),
     };
     if context.adapter.id().to_string().starts_with("reflex:") {
         eprintln!(

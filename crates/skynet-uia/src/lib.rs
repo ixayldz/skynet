@@ -24,12 +24,12 @@ mod tree;
 mod win;
 mod worker;
 
-pub use action::{ActOutcome, ElementAction, StaleReason};
+pub use action::{ActOutcome, ElementAction, StaleReason, is_spreadsheet_cell};
 pub use error::UiaError;
 
 use skynet_core::ir::ElRef;
 use skynet_core::obs::UiTree;
-use skynet_core::traits::UiChange;
+use skynet_core::traits::{LiveFocus, UiChange};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 /// Capacity of the UI change broadcast channel.
@@ -190,6 +190,20 @@ impl Uia {
             .await
             .map_err(|_| UiaError::WorkerStopped)?;
         reply_rx.await.map_err(|_| UiaError::WorkerStopped)?
+    }
+
+    /// The foreground window and the element that has the keyboard focus right now. Element
+    /// references of the latest snapshot stay valid.
+    ///
+    /// # Errors
+    /// Returns [`UiaError::WorkerStopped`] if the UIA thread has exited.
+    pub async fn live_focus_async(&self) -> Result<LiveFocus, UiaError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(worker::Request::Focus { reply: reply_tx })
+            .await
+            .map_err(|_| UiaError::WorkerStopped)?;
+        reply_rx.await.map_err(|_| UiaError::WorkerStopped)
     }
 
     /// UI change events (focus, structure, watched properties, new windows) of the latest

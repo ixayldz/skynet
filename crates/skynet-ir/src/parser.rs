@@ -5,6 +5,9 @@ use skynet_core::ir::{Action, ElRef, Key, MouseButton, Point, Rect, Target, Wait
 use crate::error::ParseError;
 
 /// Timeout used when a `wait` line omits the trailing millisecond count.
+/// Notches of `scroll down` without a number.
+const DEFAULT_SCROLL_NOTCHES: i32 = 5;
+
 const DEFAULT_WAIT_TIMEOUT_MS: u32 = 3000;
 /// Maximum accepted `wait` timeout in milliseconds (`docs/03-ACTION-IR.md` §2).
 const MAX_WAIT_TIMEOUT_MS: u32 = 30_000;
@@ -275,6 +278,28 @@ impl Parser {
         }
     }
 
+    /// `dx dy`, or a direction with an optional number of wheel notches (`down 5`).
+    fn scroll_amount(&mut self, first: &str) -> Result<(i32, i32), String> {
+        let (x, y) = match first {
+            "up" => (0, 1),
+            "down" => (0, -1),
+            "left" => (-1, 0),
+            "right" => (1, 0),
+            _ => {
+                let dx = first
+                    .parse::<i32>()
+                    .map_err(|_| format!("invalid scroll dx `{first}`: expected an integer"))?;
+                return Ok((dx, self.next_i32("scroll dy")?));
+            }
+        };
+        let notches = match self.peek_word() {
+            None | Some("at") => DEFAULT_SCROLL_NOTCHES,
+            Some(_) => i32::try_from(self.next_nonneg("scroll notches")?)
+                .map_err(|_| "too many scroll notches".to_owned())?,
+        };
+        Ok((x * notches, y * notches))
+    }
+
     fn parse_optional_button(&mut self) -> Result<MouseButton, String> {
         if self.at_end() {
             return Ok(MouseButton::Left);
@@ -415,14 +440,11 @@ impl Parser {
                 let first = self.next_word("an element reference or scroll dx")?;
                 if first.starts_with('e') {
                     let el = parse_el(&first)?;
-                    let dx = self.next_i32("scroll dx")?;
-                    let dy = self.next_i32("scroll dy")?;
+                    let second = self.next_word("scroll dx")?;
+                    let (dx, dy) = self.scroll_amount(&second)?;
                     Action::ScrollEl { el, dx, dy }
                 } else {
-                    let dx = first
-                        .parse::<i32>()
-                        .map_err(|_| format!("invalid scroll dx `{first}`: expected an integer"))?;
-                    let dy = self.next_i32("scroll dy")?;
+                    let (dx, dy) = self.scroll_amount(&first)?;
                     let at = if self.at_end() {
                         None
                     } else {

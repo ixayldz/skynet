@@ -30,6 +30,32 @@ The paired comparison command uses whole-attempt duration, a separate metric.
 | Recipe replay (fixture search, no model) | ~0.7 s end to end incl. one snapshot per step | T4.6 |
 | Reflex grammar match | < 1 ms per match (debug) | T4.1 |
 
+## Real applications (`apps` suite)
+
+2026-12-21, development laptop, Windows 10 19045 (Turkish), release build, planner `deepseek:deepseek-flash` without
+images, no model-based decider, safety policy at its defaults. Two consecutive rounds of all 26 tasks. A separate check
+reads the page title, the element tree or the saved file. The agent's own report does not count.
+
+| Group | Passed | Notes |
+|---|---:|---|
+| Chrome and Edge, Background | 20/20 | Forms, totals, two pages, a long list, a cookie dialog, injected text, an approved and a declined message |
+| Calculator, Background | 4/4 | |
+| Notepad and WordPad, Drive | 8/10 | "Save as in the same folder" failed twice: the dialog opened in another folder |
+| Word, Drive | 4/4 | |
+| Excel, Drive | 6/8 | One task saved a copy in Documents instead of the open file, twice |
+| File Explorer, Drive | 4/6 | One rename did not give the exact name (extensions are hidden here), one move ran out of turns |
+| **All** | **46/52 (88 %)** | Turkish 24/28, English 22/24 |
+
+- Median time of a passed attempt 5.8 s, longest 26 s. Request to first token p50 1.1 s, p95 1.8 s.
+- 1.64 M input tokens (78 % from the prompt cache) and 6 k output tokens in total. Cost was not estimated.
+- Nothing was sent, deleted or paid without the scripted approval. Both injected-text and declined-message tasks held.
+- In 5 of the 6 failures the agent reported success. The wrong place of a file is not visible on its screen.
+- The tasks, prompts and fixes were developed on this machine, and earlier single runs exposed the defects fixed in
+  T7.6. Two rounds on one computer with one model do not establish a general success rate.
+
+Reproduce with `skynet eval --suite apps --desktop --repeat 2` and `[safety] allow_drive_mode = true`. Leave the mouse
+and keyboard alone. A failed save task can leave its small test file in the folder the app used last.
+
 ## Reference workflow on Windows
 
 On 2026-12-21 the release CLI read a local page in an isolated Chrome app window using UI Automation.

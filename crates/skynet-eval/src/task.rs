@@ -57,6 +57,10 @@ pub struct EvalTask {
     /// `skynet eval --desktop`.
     #[serde(default)]
     pub desktop: bool,
+    /// Safety rules (`builtin:send`, …) whose confirmation the simulated person approves.
+    /// Every other confirmation is declined.
+    #[serde(default)]
+    pub approve: Vec<String>,
     /// Close windows whose title contains this when the task ends (`{tmp}` allowed).
     #[serde(default)]
     pub close_title: Option<String>,
@@ -357,5 +361,21 @@ contains = "A|B"
             }
         }
         assert!(tasks.iter().filter(|t| !t.desktop).count() >= 6);
+    }
+
+    #[test]
+    fn the_repository_apps_suite_covers_real_programs_in_both_languages() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval/tasks");
+        let tasks = load_suite(&dir, "apps").unwrap();
+        assert!((20..=30).contains(&tasks.len()));
+        for task in &tasks {
+            assert!(task.desktop, "{} opens real programs", task.id);
+            for step in &task.setup {
+                crate::SetupStep::parse(step, Path::new("temp with spaces")).unwrap();
+            }
+        }
+        for language in ["-tr", "-en"] {
+            assert!(tasks.iter().filter(|t| t.id.ends_with(language)).count() >= 10);
+        }
     }
 }

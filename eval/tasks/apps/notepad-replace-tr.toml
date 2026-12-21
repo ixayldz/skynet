@@ -1,0 +1,14 @@
+id = "notepad-replace-tr"
+suite = "apps"
+prompt = '''Bu notta salı yerine perşembe yaz ve kaydet.'''
+setup = [
+  '''write "{tmp}\work\skynote.txt" "Toplanti salı günü saat 10da."''',
+  'launch notepad.exe "{tmp}\work\skynote.txt"',
+]
+check = [
+  { kind = "file_contains", path = '{tmp}\work\skynote.txt', text = 'Toplanti perşembe günü saat 10da.' },
+]
+desktop = true
+mode = "drive"
+timeout_s = 120
+target = "skynote"

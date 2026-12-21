@@ -1,0 +1,14 @@
+# The button is far below the visible part of the page.
+id = "web-long-list-en"
+suite = "apps"
+prompt = '''Archive Report 48 in the list.'''
+setup = [
+  '''write "{tmp}\page.html" "<!doctype html><meta charset=utf-8><html lang=en><title>Reports</title><body style='font:18px sans-serif;margin:24px'><h1>Reports</h1><div id=l></div><script>const v=i=>document.getElementById(i).value;for(let i=1;i<=60;i++){const d=document.createElement(`p`);d.append(`Report `+i+` `);const b=document.createElement(`button`);b.textContent=`Archive Report `+i;b.onclick=()=>document.title=`archived:`+i;d.append(b);l.append(d)}</script>"''',
+  'launch edge "{tmp}\page.html"',
+]
+check = [
+  { kind = "window_title", contains = 'archived:48' },
+]
+desktop = true
+mode = "background"
+timeout_s = 120

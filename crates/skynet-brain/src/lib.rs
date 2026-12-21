@@ -20,7 +20,7 @@ mod state;
 mod task;
 
 pub use decider::{Decider, Decision, DecisionContext, DecisionQuestion, HeuristicDecider};
-pub use executor::{Executor, KillCheck, drive_only};
+pub use executor::{Executor, KillCheck, drive_only, switches_window};
 pub use highlight::{action_screen_rect, screen_ink, screen_target, window_center};
 pub use loop_guard::LoopGuard;
 pub use model_decider::{DECIDER_TIMEOUT, DeciderRisk, ModelDecider};

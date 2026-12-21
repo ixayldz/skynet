@@ -140,6 +140,7 @@ pub fn live(args: &LiveArgs<'_>) -> anyhow::Result<()> {
         mcp_allow,
         user_input: Some(crate::run_cmd::user_input_counter(&guard, &runtime)),
         model_notes: None,
+        direct: Default::default(),
     };
     let result = runtime.block_on(session(&context, vendor, &model, &key, args, &cancel));
     drop(guard);

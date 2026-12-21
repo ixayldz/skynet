@@ -58,9 +58,18 @@ pub struct TaskMachine {
     /// Guide mode: something was shown or said to the user in this task.
     guided: bool,
     last_action_pixel: bool,
+    /// How often the model is still asked to look at the result when it says `done` in the
+    /// same turn as it acted.
+    reviews_left: u32,
     loop_guard: LoopGuard,
     outcome: Option<TaskOutcome>,
 }
+
+/// Most times one task is asked to look again before `done` counts.
+const MAX_REVIEWS: u32 = 2;
+const REVIEW_NOTE: &str = "you wrote done before seeing the result of your last actions. Look at this screen: if \
+                           the task is really complete (nothing left unsaved, no open question), write done again; \
+                           otherwise continue without repeating what already worked";
 
 impl TaskMachine {
     /// Creates a machine for `task`; call [`TaskMachine::start`] to begin.
@@ -107,9 +116,17 @@ impl TaskMachine {
             look_requested: false,
             guided: false,
             last_action_pixel: false,
+            reviews_left: 0,
             loop_guard: LoopGuard::new(),
             outcome: None,
         }
+    }
+
+    /// Makes the model look at the screen once more when it finishes in the turn it acted in.
+    #[must_use]
+    pub fn with_review(mut self, on: bool) -> Self {
+        self.reviews_left = if on { MAX_REVIEWS } else { 0 };
+        self
     }
 
     /// Starts the task; the first effect is an observation.
@@ -332,6 +349,14 @@ impl TaskMachine {
         match action {
             Action::Done { summary } => {
                 self.last_done = Some(summary);
+                if self.reviews_left > 0 && self.turn_actions > 0 {
+                    self.reviews_left -= 1;
+                    self.notes.push(REVIEW_NOTE.to_owned());
+                    self.state = TaskState::Observing;
+                    return vec![Effect::Observe {
+                        include_frame: self.include_frame(),
+                    }];
+                }
                 self.state = TaskState::Verifying;
                 if self.mode == Mode::Guide {
                     // Guide mode changes nothing on screen: done means "the user was shown".

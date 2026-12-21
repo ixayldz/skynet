@@ -39,7 +39,9 @@ pub(crate) fn http_client() -> Result<reqwest::Client, ModelError> {
 }
 
 pub(crate) fn network_error(err: &reqwest::Error) -> ModelError {
-    if err.is_timeout() {
+    // A connection that was never made is a network problem and safe to retry; a model that
+    // took the request and stays silent is not.
+    if err.is_timeout() && !err.is_connect() {
         ModelError::Timeout
     } else {
         ModelError::network(&err.to_string())

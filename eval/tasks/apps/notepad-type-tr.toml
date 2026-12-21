@@ -1,0 +1,14 @@
+id = "notepad-type-tr"
+suite = "apps"
+prompt = '''Not Defteri belgesine Merhaba Skynet yaz ve dosyayı kaydet.'''
+setup = [
+  '''write "{tmp}\work\skynote.txt" ""''',
+  'launch notepad.exe "{tmp}\work\skynote.txt"',
+]
+check = [
+  { kind = "file_contains", path = '{tmp}\work\skynote.txt', text = 'Merhaba Skynet' },
+]
+desktop = true
+mode = "drive"
+timeout_s = 120
+target = "skynote"

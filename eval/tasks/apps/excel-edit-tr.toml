@@ -1,0 +1,18 @@
+id = "excel-edit-tr"
+suite = "apps"
+prompt = '''Kalem satırındaki stok sayısını 12 yerine 21 yap ve aynı CSV biçiminde kaydet.'''
+setup = [
+  '''write "{tmp}\skysheet.csv" "Ürün;Stok
+Defter;40
+Kalem;12
+Silgi;12"''',
+  'launch excel.exe /x "{tmp}\skysheet.csv"',
+]
+check = [
+  { kind = "file_contains", path = '{tmp}\skysheet.csv', text = 'Kalem;21' },
+  { kind = "file_contains", path = '{tmp}\skysheet.csv', text = 'Silgi;12' },
+]
+desktop = true
+mode = "drive"
+timeout_s = 120
+target = "skysheet"

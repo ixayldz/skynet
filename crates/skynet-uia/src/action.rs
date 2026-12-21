@@ -16,7 +16,7 @@ use windows::Win32::UI::Accessibility::{
     ScrollAmount, ScrollAmount_NoAmount, ScrollAmount_SmallDecrement, ScrollAmount_SmallIncrement,
     UIA_E_ELEMENTNOTAVAILABLE, UIA_ExpandCollapsePatternId, UIA_InvokePatternId,
     UIA_LegacyIAccessiblePatternId, UIA_RuntimeIdPropertyId, UIA_ScrollPatternId,
-    UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
+    UIA_ScrollPatternNoScroll, UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
 };
 use windows::core::BSTR;
 
@@ -161,6 +161,31 @@ pub(crate) fn step_amounts(step: ScrollStep) -> (ScrollAmount, ScrollAmount) {
     }
 }
 
+/// Wheel notches that move the view by about one page.
+const NOTCHES_PER_PAGE: f64 = 6.0;
+
+/// The scroll position (0–100) after moving by `notches`, or `None` when nothing moves on
+/// this axis or the program does not report a usable position.
+pub(crate) fn scroll_target(
+    scrollable: bool,
+    current: f64,
+    view_size: f64,
+    notches: i32,
+) -> Option<f64> {
+    let hidden = 100.0 - view_size;
+    if notches == 0
+        || !scrollable
+        || !(0.0..=100.0).contains(&current)
+        || view_size <= 0.0
+        || hidden <= 0.0
+    {
+        return None;
+    }
+    // The position is a share of the hidden part, the view size a share of the content.
+    let page = view_size / hidden * 100.0;
+    Some((current + f64::from(notches) / NOTCHES_PER_PAGE * page).clamp(0.0, 100.0))
+}
+
 /// Returns the freshness failure for a cached element, or `None` when it is still fresh.
 ///
 /// The element is fresh when it is enabled, its runtime id equals the one captured in the
@@ -228,6 +253,11 @@ pub(crate) fn perform(
     if crate::snapshot::currently_protected(element, strict) {
         return Err(UiaError::PasswordField(node.el));
     }
+    // Excel accepts these calls on a cell and reports success, but the text never reaches the
+    // sheet and the selected cell stays where it was. Real input is the only way that works.
+    if is_spreadsheet_cell(node) && !matches!(action, ElementAction::Scroll { .. }) {
+        return Ok(ActOutcome::Unsupported);
+    }
     let attempt = match action {
         ElementAction::Invoke => try_invoke(element),
         ElementAction::Set { text } => try_set(element, text),
@@ -243,6 +273,12 @@ pub(crate) fn perform(
         Attempt::Gone => ActOutcome::Stale(StaleReason::Gone),
         Attempt::Unsupported => ActOutcome::Unsupported,
     })
+}
+
+/// A cell of an Excel sheet.
+#[must_use]
+pub fn is_spreadsheet_cell(node: &UiNode) -> bool {
+    node.class_name == "XLSpreadsheetCell"
 }
 
 /// Internal result of one UI Automation pattern attempt.
@@ -343,10 +379,38 @@ fn try_set(element: &IUIAutomationElement, text: &str) -> Attempt {
         };
         let value = BSTR::from(text);
         match pattern.SetValue(&value) {
+            Ok(()) if kept_old_text(element, &pattern, text) => Attempt::Unsupported,
             Ok(()) => Attempt::Done,
             Err(err) => handle_call_error("set value", &err),
         }
     }
+}
+
+/// Some classic controls, such as Word's Find box, accept a new value and keep their old
+/// text. Classic and Office controls answer at once, so reading back is reliable there.
+/// Browsers and other toolkits update later and are left to the next observation.
+fn kept_old_text(
+    element: &IUIAutomationElement,
+    pattern: &IUIAutomationValuePattern,
+    text: &str,
+) -> bool {
+    // SAFETY: both objects are live on this thread; the calls only read properties.
+    let (framework, now) = unsafe { (element.CurrentFrameworkId(), pattern.CurrentValue()) };
+    let framework = framework.map_or_else(|_| String::new(), |id| String::from_utf16_lossy(&id));
+    let kept = now.is_ok_and(|now| !same_text(&String::from_utf16_lossy(&now), text));
+    tracing::debug!(framework, kept, "set value");
+    kept && matches!(framework.as_str(), "" | "Win32")
+}
+
+/// Whether a control shows `wanted`, allowing for its own line breaks and a final one.
+fn same_text(shown: &str, wanted: &str) -> bool {
+    let plain = |text: &str| {
+        text.replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .trim_end_matches('\n')
+            .to_owned()
+    };
+    plain(shown) == plain(wanted)
 }
 
 fn try_focus(element: &IUIAutomationElement) -> Attempt {
@@ -431,6 +495,35 @@ fn try_scroll(element: &IUIAutomationElement, dx: i32, dy: i32) -> Attempt {
         else {
             return Attempt::Unsupported;
         };
+        // A small increment is a few pixels in many programs, far less than the wheel notch
+        // the action language counts in. Jump by position where the program reports one.
+        let horizontal = scroll_target(
+            pattern
+                .CurrentHorizontallyScrollable()
+                .is_ok_and(|b| b.as_bool()),
+            pattern.CurrentHorizontalScrollPercent().unwrap_or(-1.0),
+            pattern.CurrentHorizontalViewSize().unwrap_or(0.0),
+            dx,
+        );
+        let vertical = scroll_target(
+            pattern
+                .CurrentVerticallyScrollable()
+                .is_ok_and(|b| b.as_bool()),
+            pattern.CurrentVerticalScrollPercent().unwrap_or(-1.0),
+            pattern.CurrentVerticalViewSize().unwrap_or(0.0),
+            // +dy is up, UIA percentages grow downwards.
+            -dy,
+        );
+        if (dx == 0) == horizontal.is_none() && (dy == 0) == vertical.is_none() {
+            match pattern.SetScrollPercent(
+                horizontal.unwrap_or(UIA_ScrollPatternNoScroll),
+                vertical.unwrap_or(UIA_ScrollPatternNoScroll),
+            ) {
+                Ok(()) => return Attempt::Done,
+                Err(err) if is_gone(&err) => return Attempt::Gone,
+                Err(err) => log_call_error("set scroll percent", &err),
+            }
+        }
         for step in plan {
             let (horizontal, vertical) = step_amounts(step);
             if let Err(err) = pattern.Scroll(horizontal, vertical) {
@@ -448,6 +541,31 @@ mod tests {
 
     fn rect(x: i32, y: i32) -> Option<Rect> {
         Some(Rect::new(x, y, 100, 30))
+    }
+
+    #[test]
+    fn set_text_is_compared_without_line_break_differences() {
+        assert!(same_text("a\r\nb\r", "a\nb"));
+        assert!(same_text("", ""));
+        assert!(!same_text("draft", "final"));
+    }
+
+    #[test]
+    fn scroll_targets_move_by_pages_and_stop_at_the_ends() {
+        // A quarter of the content is visible: one page is a third of the scroll range.
+        let page = scroll_target(true, 0.0, 25.0, 6).unwrap();
+        assert!((page - 100.0 / 3.0).abs() < 0.01, "{page}");
+        assert_eq!(scroll_target(true, 90.0, 25.0, 6), Some(100.0));
+        assert_eq!(scroll_target(true, 10.0, 25.0, -60), Some(0.0));
+        for unusable in [
+            scroll_target(true, 50.0, 25.0, 0),
+            scroll_target(false, 50.0, 25.0, 3),
+            scroll_target(true, -1.0, 25.0, 3),
+            scroll_target(true, 0.0, 100.0, 3),
+            scroll_target(true, f64::NAN, 25.0, 3),
+        ] {
+            assert_eq!(unusable, None);
+        }
     }
 
     #[test]

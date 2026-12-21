@@ -4,19 +4,26 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use skynet_core::config::SafetyConfig;
-use skynet_core::ir::{Action, ActionEnvelope, ActionSource, ElRef, ObsId, Point, Target};
+use skynet_core::ir::{
+    Action, ActionEnvelope, ActionSource, ElRef, Key, MouseButton, ObsId, Point, Target,
+};
 use skynet_core::mode::Mode;
 use skynet_core::obs::{FrameGeometry, UiNode, UiTree};
 use skynet_core::redact::{find_secrets, redact};
+use skynet_core::traits::LiveFocus;
 
 use crate::audit::{AuditEntry, AuditLog, utc_timestamp};
+use crate::builtin::{self, Moment};
 use crate::hard::{
     RateGuard, RunDialogWatch, chord_text, is_acting, is_protected_target, is_run_dialog,
-    is_shell_text,
 };
 use crate::policy::{MatchInput, Policy};
 use crate::risk::{NoRisk, RiskScorer};
+use crate::shell;
 use crate::{CREDENTIAL_RULE, GatedAction, Verdict, VerdictKind};
+
+/// Longest run of consecutive typing remembered for the shell and secret checks.
+const TYPED_MAX: usize = 4096;
 
 /// What the gate knows about the moment an action is checked.
 #[derive(Debug, Clone, Copy)]
@@ -38,8 +45,38 @@ pub struct GateContext<'a> {
     pub user_task: &'a str,
     /// Host of the browser URL when the address bar is readable.
     pub url_host: Option<&'a str>,
+    /// The window and element that receive keys right now, read just before this check.
+    /// `None` falls back to the focus in `tree`.
+    pub live: Option<&'a LiveFocus>,
     /// Current time (injected for tests).
     pub now: Instant,
+}
+
+/// The window an action lands in and the element with the keyboard focus there.
+struct Surface<'a> {
+    process: &'a str,
+    title: &'a str,
+    focus: Option<&'a UiNode>,
+}
+
+/// Key presses go to the live foreground window; everything else to the observed one.
+fn surface<'a>(action: &Action, ctx: &GateContext<'a>) -> Surface<'a> {
+    let keyboard = matches!(
+        action,
+        Action::Type { .. } | Action::Keys { .. } | Action::Hold { .. }
+    );
+    match ctx.live {
+        Some(live) if keyboard => Surface {
+            process: &live.process_name,
+            title: &live.window_title,
+            focus: live.node.as_ref(),
+        },
+        _ => Surface {
+            process: ctx.tree.map_or("", |t| t.process_name.as_str()),
+            title: ctx.tree.map_or("", |t| t.window_title.as_str()),
+            focus: focused_node(ctx.tree),
+        },
+    }
 }
 
 impl<'a> GateContext<'a> {
@@ -55,6 +92,7 @@ impl<'a> GateContext<'a> {
             target_elevated: false,
             user_task,
             url_host: None,
+            live: None,
             now: Instant::now(),
         }
     }
@@ -73,6 +111,10 @@ pub struct SafetyGate {
     rate: RateGuard,
     run_dialog: RunDialogWatch,
     screen_secrets: Vec<String>,
+    /// Text of the latest consecutive `type` actions, so splitting it does not hide it.
+    typed: String,
+    /// Keys held down by `hold` actions.
+    held: Vec<Key>,
     /// MCP tools that run without a confirmation (`server.tool`, `server.*`).
     mcp_allow: Vec<String>,
 }
@@ -106,6 +148,8 @@ impl SafetyGate {
             rate: RateGuard::default(),
             run_dialog: RunDialogWatch::default(),
             screen_secrets: Vec::new(),
+            typed: String::new(),
+            held: Vec::new(),
             mcp_allow: Vec::new(),
         }
     }
@@ -116,6 +160,14 @@ impl SafetyGate {
     pub fn with_mcp_allow(mut self, allow: Vec<String>) -> Self {
         self.mcp_allow = allow;
         self
+    }
+
+    /// Replaces the user policy (it may be edited while a long session keeps its gate).
+    pub fn set_policy(&mut self, policy: Policy) {
+        if let Some(threshold) = policy.threshold {
+            self.threshold = threshold;
+        }
+        self.policy = policy;
     }
 
     /// Uses `risk` for step 5 of the evaluation order.
@@ -133,26 +185,27 @@ impl SafetyGate {
         self
     }
 
-    /// Starts a new task: resets runaway counters and the Run-dialog watch.
+    /// Starts a new task: resets runaway counters and the launcher watch. Secrets seen on
+    /// screen stay remembered.
     pub fn start_task(&mut self, task_id: impl Into<String>) {
         self.task_id = task_id.into();
         self.rate.reset();
         self.run_dialog.reset();
+        self.typed.clear();
+        self.held.clear();
     }
 
     /// Remembers secret-looking strings visible in an observation (names and values) so
     /// they cannot be typed into another field. Password values are never present.
     pub fn note_observation(&mut self, tree: &UiTree) {
-        let texts = std::iter::once(tree.window_title.as_str()).chain(
-            tree.nodes
-                .iter()
-                .flat_map(|node| std::iter::once(node.name.as_str()).chain(node.value.as_deref())),
-        );
-        for text in texts {
-            for secret in find_secrets(text) {
-                if !self.screen_secrets.contains(&secret) {
-                    self.screen_secrets.push(secret);
-                }
+        self.note_secrets(screen_secrets(tree));
+    }
+
+    /// Remembers secrets found in windows shown to the model outside this gate's checks.
+    pub fn note_secrets(&mut self, secrets: Vec<String>) {
+        for secret in secrets {
+            if !self.screen_secrets.contains(&secret) {
+                self.screen_secrets.push(secret);
             }
         }
     }
@@ -193,6 +246,13 @@ impl SafetyGate {
         {
             verdict.kind = VerdictKind::Allow;
             verdict.reason = format!("confirmations are off ({})", verdict.reason);
+        }
+        // Refused text was not typed; what was typed before it still counts.
+        if verdict.kind == VerdictKind::Deny
+            && let Action::Type { text } = &envelope.action
+            && self.typed.ends_with(text.as_str())
+        {
+            self.typed.truncate(self.typed.len() - text.len());
         }
         let mut simulated = false;
         if ctx.mode == Mode::DryRun && !ctx.killed {
@@ -291,6 +351,19 @@ impl SafetyGate {
                 stop_task: false,
             };
         }
+        // 4a. Built-in confirmations: sending, deleting, paying, Enter in message fields.
+        let place = surface(action, ctx);
+        let builtin = builtin::check(&Moment {
+            action,
+            target: target_node(action, ctx),
+            focus: place.focus,
+            process: place.process,
+            held: &self.held,
+        });
+        self.track_held(action);
+        if let Some(verdict) = builtin {
+            return verdict;
+        }
         // 5a. MCP tools act outside the screen: confirm unless the user allowed the tool.
         if let Action::Mcp { server, tool, .. } = action {
             let name = format!("{server}.{tool}");
@@ -314,37 +387,49 @@ impl SafetyGate {
                 ..Verdict::deny(reason, "hard:runaway")
             });
         }
-        let (process, title) = ctx.tree.map_or(("", ""), |t| {
-            (t.process_name.as_str(), t.window_title.as_str())
-        });
-        if is_protected_target(process, title) {
+        let Surface {
+            process,
+            title,
+            focus,
+        } = surface(action, ctx);
+        let observed = ctx
+            .tree
+            .is_some_and(|t| is_protected_target(&t.process_name, &t.window_title));
+        if observed || is_protected_target(process, title) {
             return Some(Verdict::deny(
                 "Skynet never acts on Windows Security, UAC or sign-in prompts",
                 "hard:protected-target",
             ));
         }
         if let Action::Open { target } = action {
-            if is_shell_text(target) {
+            if shell::opens_shell(target) {
                 return Some(Verdict::deny(
-                    "refusing to open a shell or a system tool that runs commands",
+                    "refusing to open a shell, a script or a system tool that runs commands",
                     "hard:open-shell",
                 ));
             }
         }
-        let run_dialog_armed = self.run_dialog.armed();
-        let opened_run_dialog = self.run_dialog.observe(action);
+        let launcher =
+            self.run_dialog.armed() || is_run_dialog(title) || shell::is_launcher(process);
+        let opened_launcher = self.run_dialog.observe(action);
+        self.remember_typing(action);
         if let Some(text) = typed_text(action) {
-            if (run_dialog_armed || is_run_dialog(title))
-                && !opened_run_dialog
-                && is_shell_text(text)
-            {
+            // Typing in several pieces is judged as one text.
+            let whole = if matches!(action, Action::Type { .. }) {
+                self.typed.as_str()
+            } else {
+                text
+            };
+            let starts_shell = (launcher && !opened_launcher && shell::is_shell_text(whole))
+                || (process.eq_ignore_ascii_case("explorer.exe") && shell::is_command_line(whole));
+            if starts_shell {
                 return Some(Verdict::deny(
-                    "refusing to start a shell or delete files through the Run dialog",
+                    "refusing to start a shell or a system tool from the Start menu, the Run dialog or Explorer",
                     "hard:run-dialog-shell",
                 ));
             }
             let leaks_secret = self.screen_secrets.iter().any(|secret| {
-                text.contains(secret.as_str()) && !ctx.user_task.contains(secret.as_str())
+                whole.contains(secret.as_str()) && !ctx.user_task.contains(secret.as_str())
             });
             if leaks_secret {
                 return Some(Verdict::deny(
@@ -353,8 +438,79 @@ impl SafetyGate {
                 ));
             }
         }
+        let embedded = matches!(
+            action,
+            Action::Type { .. } | Action::Keys { .. } | Action::Hold { .. }
+        ) && builtin::is_embedded_terminal(focus);
+        if shell::is_terminal(process) || embedded {
+            return self.terminal_rules(action);
+        }
         None
     }
+
+    /// A terminal runs what is typed into it: every way to put text there or to press Enter
+    /// asks, and destructive commands are refused.
+    fn terminal_rules(&self, action: &Action) -> Option<Verdict> {
+        let text = match action {
+            Action::Type { .. } => Some(self.typed.as_str()),
+            Action::Set { text, .. } => Some(text.as_str()),
+            _ => None,
+        };
+        if text.is_some_and(shell::is_destructive_command) {
+            return Some(Verdict::deny(
+                "refusing to type a destructive or hidden command into a terminal",
+                "hard:destructive-command",
+            ));
+        }
+        let runs = match action {
+            Action::Type { .. } | Action::Set { .. } => true,
+            Action::Click { button, .. } => *button == MouseButton::Right,
+            Action::Keys { chord } => {
+                chord.contains(&Key::Enter)
+                    || matches!(
+                        chord_text(chord).as_str(),
+                        "ctrl+v" | "ctrl+shift+v" | "shift+insert"
+                    )
+            }
+            Action::Hold { key } => *key == Key::Enter,
+            _ => false,
+        };
+        runs.then(|| Verdict::confirm("a terminal runs what is typed into it", "hard:terminal"))
+    }
+
+    /// Joins consecutive `type` actions; any other action starts over.
+    fn remember_typing(&mut self, action: &Action) {
+        match action {
+            Action::Type { text } => {
+                if self.typed.len() + text.len() > TYPED_MAX {
+                    self.typed.clear();
+                }
+                self.typed.push_str(text);
+            }
+            _ => self.typed.clear(),
+        }
+    }
+
+    fn track_held(&mut self, action: &Action) {
+        match action {
+            Action::Hold { key } if !self.held.contains(key) => self.held.push(*key),
+            Action::Release { key } => self.held.retain(|held| held != key),
+            _ => {}
+        }
+    }
+}
+
+/// Secret-looking strings in the title, names and values of a window.
+#[must_use]
+pub fn screen_secrets(tree: &UiTree) -> Vec<String> {
+    std::iter::once(tree.window_title.as_str())
+        .chain(
+            tree.nodes
+                .iter()
+                .flat_map(|node| std::iter::once(node.name.as_str()).chain(node.value.as_deref())),
+        )
+        .flat_map(find_secrets)
+        .collect()
 }
 
 /// Step 3: stale references, elevated targets and credential entry.
@@ -385,8 +541,7 @@ fn context_checks(envelope: &ActionEnvelope, ctx: &GateContext<'_>) -> Option<Ve
     }
     let credential = match action {
         Action::Set { el, .. } => node_by_el(ctx.tree, *el).is_some_and(|n| n.is_password),
-        Action::Type { .. } => focused_node(ctx.tree).is_some_and(|n| n.is_password),
-        _ => false,
+        _ => builtin::may_type_password(action, surface(action, ctx).focus, ctx.tree),
     };
     if credential {
         return Some(Verdict::confirm("credential entry", CREDENTIAL_RULE));
@@ -395,15 +550,13 @@ fn context_checks(envelope: &ActionEnvelope, ctx: &GateContext<'_>) -> Option<Ve
 }
 
 fn match_input<'a>(action: &'a Action, ctx: &GateContext<'a>) -> MatchInput<'a> {
-    let (process, window_title) = ctx.tree.map_or(("", ""), |t| {
-        (t.process_name.as_str(), t.window_title.as_str())
-    });
+    let place = surface(action, ctx);
     MatchInput {
         op: action.op(),
         element: target_node(action, ctx),
-        focus: focused_node(ctx.tree),
-        process,
-        window_title,
+        focus: place.focus,
+        process: place.process,
+        window_title: place.title,
         text: typed_text(action).or(match action {
             Action::Open { target } => Some(target.as_str()),
             _ => None,
@@ -458,21 +611,24 @@ fn target_node<'a>(action: &Action, ctx: &GateContext<'a>) -> Option<&'a UiNode>
         return node_by_el(ctx.tree, el);
     }
     let point = match action {
-        Action::Click { at, .. } | Action::Move { at } => Some(*at),
+        // A click lands on the button around a label, not on the label itself.
+        Action::Click { at, .. } => {
+            let at = to_screen(*at, ctx.geometry);
+            return pressable_at(ctx.tree, at).or_else(|| node_at(ctx.tree, at));
+        }
+        Action::Move { at } => Some(*at),
         Action::Drag { from, .. } => Some(*from),
         Action::Scroll { at, .. } => *at,
-        Action::Keys { chord } if activates_focus(chord) => return focused_node(ctx.tree),
+        Action::Keys { chord } if activates_focus(chord) => return surface(action, ctx).focus,
+        Action::Hold { key } if activates_focus(&[*key]) => return surface(action, ctx).focus,
         _ => None,
     };
     point.and_then(|point| node_at(ctx.tree, to_screen(point, ctx.geometry)))
 }
 
 /// True for chords that press the focused control: Enter or Space on their own.
-fn activates_focus(chord: &[skynet_core::ir::Key]) -> bool {
-    matches!(
-        chord,
-        [skynet_core::ir::Key::Enter | skynet_core::ir::Key::Space]
-    )
+fn activates_focus(chord: &[Key]) -> bool {
+    matches!(chord, [Key::Enter | Key::Space])
 }
 
 fn node_by_el(tree: Option<&UiTree>, el: ElRef) -> Option<&UiNode> {
@@ -486,13 +642,24 @@ fn focused_node(tree: Option<&UiTree>) -> Option<&UiNode> {
 
 /// The deepest (last in pre-order) node whose bounds contain `point`.
 fn node_at(tree: Option<&UiTree>, point: Point) -> Option<&UiNode> {
-    tree?.nodes.iter().rev().find(|node| {
-        node.bounds.is_some_and(|b| {
-            point.x >= b.x
-                && point.x < b.x.saturating_add(b.w)
-                && point.y >= b.y
-                && point.y < b.y.saturating_add(b.h)
-        })
+    tree?.nodes.iter().rev().find(|node| contains(node, point))
+}
+
+/// The innermost button, menu item or link whose bounds contain `point`.
+fn pressable_at(tree: Option<&UiTree>, point: Point) -> Option<&UiNode> {
+    tree?
+        .nodes
+        .iter()
+        .rev()
+        .find(|node| builtin::is_pressable(&node.control_type) && contains(node, point))
+}
+
+fn contains(node: &UiNode, point: Point) -> bool {
+    node.bounds.is_some_and(|b| {
+        point.x >= b.x
+            && point.x < b.x.saturating_add(b.w)
+            && point.y >= b.y
+            && point.y < b.y.saturating_add(b.h)
     })
 }
 

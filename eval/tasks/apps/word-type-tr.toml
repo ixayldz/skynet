@@ -1,0 +1,14 @@
+id = "word-type-tr"
+suite = "apps"
+prompt = '''Açık Word belgesinin sonuna Rapor tamam yaz ve belgeyi kaydet.'''
+setup = [
+  '''write "{tmp}\skymemo.rtf" "{\rtf1\ansi\deff0 Baslik\par }"''',
+  'launch winword.exe /w "{tmp}\skymemo.rtf"',
+]
+check = [
+  { kind = "file_contains", path = '{tmp}\skymemo.rtf', text = 'Rapor tamam' },
+]
+desktop = true
+mode = "drive"
+timeout_s = 120
+target = "skymemo"

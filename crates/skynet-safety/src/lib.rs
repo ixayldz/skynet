@@ -8,10 +8,12 @@
 #![warn(clippy::pedantic)]
 
 mod audit;
+mod builtin;
 mod gate;
 mod hard;
 mod policy;
 mod risk;
+mod shell;
 mod url;
 
 use std::fmt;
@@ -19,7 +21,7 @@ use std::fmt;
 use skynet_core::ir::{Action, ActionEnvelope};
 
 pub use audit::{AuditEntry, AuditLog, utc_date, utc_timestamp};
-pub use gate::{GateContext, SafetyGate};
+pub use gate::{GateContext, SafetyGate, screen_secrets};
 pub use hard::{MAX_ACTIONS_PER_SECOND, MAX_ACTIONS_PER_TASK, is_acting};
 pub use policy::{DEFAULT_POLICY_TOML, Policy, PolicyError, Rule, RuleWhen};
 pub use risk::{NoRisk, RiskScorer};

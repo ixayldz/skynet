@@ -92,8 +92,16 @@ impl Injector {
 
     /// Sends `inputs` in batches, checking the abort flag before each batch.
     fn send(&self, inputs: &[INPUT]) -> Result<(), InputError> {
+        self.send_while(inputs, &|| true)
+    }
+
+    /// Like [`Injector::send`], and stops as soon as `on_target` is false.
+    fn send_while(&self, inputs: &[INPUT], on_target: &dyn Fn() -> bool) -> Result<(), InputError> {
         for chunk in inputs.chunks(MAX_BATCH) {
             self.check_abort()?;
+            if !on_target() {
+                return Err(InputError::TargetLost);
+            }
             send_inputs(chunk)?;
         }
         Ok(())
@@ -109,6 +117,20 @@ impl Injector {
     /// Returns [`InputError::Aborted`] when the kill switch fires (the text is then only
     /// partly typed) or [`InputError::SendInput`] when Windows rejects the events.
     pub fn type_text(&mut self, text: &str) -> Result<(), InputError> {
+        self.type_text_while(text, &|| true)
+    }
+
+    /// Types `text` like [`Injector::type_text`] while `on_target` holds; it is asked
+    /// before every batch, so text never keeps flowing into a window that took the focus.
+    ///
+    /// # Errors
+    /// Returns [`InputError::TargetLost`] when `on_target` is false (the text may then be
+    /// partly typed), or the errors of [`Injector::type_text`].
+    pub fn type_text_while(
+        &mut self,
+        text: &str,
+        on_target: &dyn Fn() -> bool,
+    ) -> Result<(), InputError> {
         let mut inputs = Vec::new();
         for event in text_events(text) {
             match event {
@@ -123,7 +145,7 @@ impl Injector {
                 }
             }
         }
-        self.send(&inputs)
+        self.send_while(&inputs, on_target)
     }
 
     /// Presses a key chord such as `[Ctrl, T]` and releases it again.

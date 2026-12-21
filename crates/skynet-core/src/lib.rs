@@ -4,6 +4,7 @@
 
 #![warn(clippy::pedantic)]
 
+pub mod assist;
 pub mod clock;
 pub mod config;
 pub mod error;

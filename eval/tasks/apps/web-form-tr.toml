@@ -1,0 +1,13 @@
+id = "web-form-tr"
+suite = "apps"
+prompt = '''Formda adı Ayşe, şehri İzmir yap, bülteni işaretle ve kaydet.'''
+setup = [
+  '''write "{tmp}\page.html" "<!doctype html><meta charset=utf-8><html lang=tr><title>Kayıt formu</title><body style='font:18px sans-serif;margin:24px'><h1>Kayıt</h1><p><label>Ad <input id=n></label><p><label>Şehir <select id=c><option>Ankara<option>İzmir<option>Bursa</select></label><p><label><input id=b type=checkbox> Bülten</label><p><button id=s>Kaydet</button><script>const v=i=>document.getElementById(i).value;s.onclick=()=>document.title=`kayit:`+v(`n`)+`:`+v(`c`)+`:`+b.checked</script>"''',
+  'launch chrome "{tmp}\page.html"',
+]
+check = [
+  { kind = "window_title", contains = 'kayit:Ayşe:İzmir:true' },
+]
+desktop = true
+mode = "background"
+timeout_s = 120

@@ -1,0 +1,15 @@
+id = "explorer-new-folder-en"
+suite = "apps"
+prompt = '''Create a new folder named Invoices in this File Explorer window.'''
+setup = [
+  'mkdir "{tmp}\Skynet-explorer-new-folder-en"',
+  'launch explorer.exe "{tmp}\Skynet-explorer-new-folder-en"',
+]
+check = [
+  { kind = "file_exists", path = '{tmp}\Skynet-explorer-new-folder-en\Invoices' },
+]
+desktop = true
+mode = "drive"
+timeout_s = 120
+target = "Skynet-explorer-new-folder-en"
+close_title = "Skynet-explorer-new-folder-en"

@@ -1,0 +1,17 @@
+id = "notepad-append-en"
+suite = "apps"
+prompt = '''Add the line "- bread" at the end of this list and save the file.'''
+setup = [
+  '''write "{tmp}\work\skynote.txt" "Shopping
+- milk
+- eggs"''',
+  'launch notepad.exe "{tmp}\work\skynote.txt"',
+]
+check = [
+  { kind = "file_contains", path = '{tmp}\work\skynote.txt', text = '- eggs' },
+  { kind = "file_contains", path = '{tmp}\work\skynote.txt', text = '- bread' },
+]
+desktop = true
+mode = "drive"
+timeout_s = 120
+target = "skynote"

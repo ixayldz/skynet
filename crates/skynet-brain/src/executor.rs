@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use skynet_core::ir::{Action, ActionOutcome};
+use skynet_core::ir::{Action, ActionOutcome, Key};
 use skynet_core::mode::Mode;
 use skynet_core::traits::{Actuator, ExecContext};
 use skynet_safety::{GatedAction, is_acting};
@@ -32,6 +32,12 @@ pub fn drive_only(action: &Action) -> bool {
             | Action::HoldMouse { .. }
             | Action::ReleaseMouse { .. }
     )
+}
+
+/// Shortcuts that leave the current window on purpose: the Windows key and Alt+Tab.
+#[must_use]
+pub fn switches_window(chord: &[Key]) -> bool {
+    chord.contains(&Key::Win) || (chord.contains(&Key::Alt) && chord.contains(&Key::Tab))
 }
 
 /// Runs gated actions.

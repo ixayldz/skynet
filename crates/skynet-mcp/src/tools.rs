@@ -223,7 +223,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "title": "Run one action",
             "description": "Run one Skynet action line on a window, e.g. `invoke e12`, `set e4 \"hello\"`, \
                             `keys ctrl+s`, `scroll e3 down 3`. Element numbers come from the latest observe \
-                            of the same window. Every action passes the safety policy; some need the person \
+                            of the same window; x y coordinates are pixels of its latest observe image. Every action passes the safety policy; some need the person \
                             at the computer to confirm, some are refused.",
             "inputSchema": {
                 "type": "object",

@@ -57,7 +57,12 @@ pub fn url_host(tree: &UiTree) -> Option<String> {
 }
 
 fn is_address_bar(node: &UiNode) -> bool {
-    if node.control_type != "edit" || node.is_password || node.value.is_none() {
+    node.value.is_some() && is_address_field(node)
+}
+
+/// A browser's address bar, whether or not its value was read.
+pub(crate) fn is_address_field(node: &UiNode) -> bool {
+    if node.control_type != "edit" || node.is_password {
         return false;
     }
     let id = node.automation_id.trim().to_lowercase();

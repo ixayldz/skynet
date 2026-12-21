@@ -28,6 +28,9 @@ pub enum InputError {
     /// Windows reported no usable virtual screen (for example in session 0).
     #[error("the virtual screen has no area")]
     NoVirtualScreen,
+    /// Another window came to the front; nothing more was sent.
+    #[error("another window came to the front")]
+    TargetLost,
     /// The abort check (kill switch) fired; nothing more was sent.
     #[error("input stopped by the kill switch")]
     Aborted,

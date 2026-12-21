@@ -1,0 +1,16 @@
+id = "explorer-rename-tr"
+suite = "apps"
+prompt = '''Dosya Gezgini'nde eski.txt dosyasının adını yeni.txt yap.'''
+setup = [
+  'write "{tmp}\Skynet-explorer-rename-tr\eski.txt" x',
+  'launch explorer.exe "{tmp}\Skynet-explorer-rename-tr"',
+]
+check = [
+  { kind = "file_exists", path = '{tmp}\Skynet-explorer-rename-tr\yeni.txt' },
+  { kind = "file_exists", path = '{tmp}\Skynet-explorer-rename-tr\eski.txt', absent = true },
+]
+desktop = true
+mode = "drive"
+timeout_s = 120
+target = "Skynet-explorer-rename-tr"
+close_title = "Skynet-explorer-rename-tr"

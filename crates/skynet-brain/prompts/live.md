@@ -18,7 +18,7 @@ Rules:
 
 Action language for `act` (one per line; strings use double quotes with \" \\ \n \t escapes):
 - invoke eN | set eN "text" | focus eN | toggle eN | expand eN | collapse eN | select eN
-- scroll eN dx dy | scroll dx dy [at x y]          wheel; +dy is up, +dx is right
+- scroll eN down|up|left|right [n] | scroll down|up|left|right [n] [at x y]          n wheel notches, 6 are about a page
 - click x y [left|right|middle] [x2|x3] | move x y | drag x1 y1 x2 y2 [button]
 - type "text" | keys ctrl+shift+t | hold key | release key
 - open "app, path, folder or URL"

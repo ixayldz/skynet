@@ -15,6 +15,7 @@ use windows::Win32::UI::Accessibility::{
     IUIAutomationStructureChangedEventHandler, IUIAutomationStructureChangedEventHandler_Impl,
     StructureChangeType, TreeScope_Children, TreeScope_Subtree, UIA_EVENT_ID,
     UIA_ExpandCollapseExpandCollapseStatePropertyId, UIA_NamePropertyId, UIA_PROPERTY_ID,
+    UIA_ScrollHorizontalScrollPercentPropertyId, UIA_ScrollVerticalScrollPercentPropertyId,
     UIA_ToggleToggleStatePropertyId, UIA_ValueValuePropertyId, UIA_Window_WindowOpenedEventId,
 };
 use windows::core::{IUnknown, Interface, Ref, implement};
@@ -85,11 +86,13 @@ impl IUIAutomationEventHandler_Impl for ChangeHandler_Impl {
 }
 
 /// Properties whose changes count for settling.
-const WATCHED_PROPERTIES: [UIA_PROPERTY_ID; 4] = [
+const WATCHED_PROPERTIES: [UIA_PROPERTY_ID; 6] = [
     UIA_NamePropertyId,
     UIA_ValueValuePropertyId,
     UIA_ToggleToggleStatePropertyId,
     UIA_ExpandCollapseExpandCollapseStatePropertyId,
+    UIA_ScrollHorizontalScrollPercentPropertyId,
+    UIA_ScrollVerticalScrollPercentPropertyId,
 ];
 
 /// Event registrations for one target window; re-registered when the target changes.

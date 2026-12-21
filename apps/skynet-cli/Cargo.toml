@@ -46,6 +46,7 @@ tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync
 windows = { workspace = true, features = [
     "Wdk_System_SystemServices",
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",

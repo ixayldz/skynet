@@ -1,0 +1,14 @@
+id = "calc-multiply-tr"
+suite = "apps"
+prompt = '''Hesap makinesinde 12 ile 7'yi çarp.'''
+setup = [
+  'launch calc.exe',
+]
+check = [
+  { kind = "uia_value", value = "Display is 84|Ekran değeri 84|Ekran 84" },
+]
+desktop = true
+mode = "background"
+timeout_s = 120
+target = "Calculator|Hesap Makinesi"
+close_title = "Calculator|Hesap Makinesi"

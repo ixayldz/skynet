@@ -20,7 +20,8 @@ Paketi çıkardıktan sonra `skynet-desktop.exe` dosyasını açın veya `.\skyn
 1. **Görev** sekmesinde isteğinizi yazın. Önce **Deneme** modunu seçin. Bulut modeli kullanıyorsanız bu modda da ekran verisi sağlayıcıya gidebilir.
 2. Görevi inceleyip ekran erişimini onaylayın. Üç saniye içinde hedef pencereye geçin.
 3. **Rutinler** bölümünde adımları düzenleyin. **Zamanlama** bölümünde tek seferlik veya tekrarlanan görev oluşturun. Zamanı gelen görev inceleme bekler. Uygulama kapalıyken kaçan görevler sonraki açılışta görünür.
-4. Pencereyi kapatınca uygulama sistem tepsisinde kalır. Görevi durdurmak, modu değiştirmek veya çıkmak için tepsi simgesine sağ tıklayın.
+4. Kaynak koddaki sürümde görevi sesle de verebilirsiniz. **Görevi sesle ver** bölümünden başlatın, hedef pencereye tıklayın, **Ctrl + Boşluk** tuşlarını basılı tutup konuşun. Ses tanıma için OpenAI anahtarı gerekir. **Kontrol** modu ilk seçimde ne yaptığını açıklar ve buradan açılır.
+5. Pencereyi kapatınca uygulama sistem tepsisinde kalır. Görevi durdurmak, modu değiştirmek veya çıkmak için tepsi simgesine sağ tıklayın.
 
 Excel, Word ve tarayıcı kısayolları için `.\skynet.exe office --help` komutunu kullanın. Canlı konuşmada karşı tarafı sesinizle bölmek ve yankıyı azaltmak için `live --barge-in` seçeneğini kullanın. [Kurulum ve güncelleme belgeleri](docs/RELEASE.md) MSIX dağıtımını açıklar. Taşınabilir ZIP kendini güncellemez.
 

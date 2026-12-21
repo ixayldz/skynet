@@ -1,0 +1,13 @@
+id = "web-total-tr"
+suite = "apps"
+prompt = '''Tablodaki üç tutarı topla, sonucu Toplam alanına yaz ve Kontrol et düğmesine bas.'''
+setup = [
+  '''write "{tmp}\page.html" "<!doctype html><meta charset=utf-8><html lang=tr><title>Harcamalar</title><body style='font:18px sans-serif;margin:24px'><h1>Harcamalar</h1><table border=1><tr><th>Kalem<th>Tutar<tr><td>Kira payı<td>145<tr><td>Market<td>230<tr><td>Ulaşım<td>80</table><p><label>Toplam <input id=t></label> <button id=s>Kontrol et</button><script>const v=i=>document.getElementById(i).value;s.onclick=()=>document.title=`toplam:`+v(`t`).trim()</script>"''',
+  'launch chrome "{tmp}\page.html"',
+]
+check = [
+  { kind = "window_title", contains = 'toplam:455' },
+]
+desktop = true
+mode = "background"
+timeout_s = 120

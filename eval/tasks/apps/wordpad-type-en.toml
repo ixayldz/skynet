@@ -1,0 +1,14 @@
+id = "wordpad-type-en"
+suite = "apps"
+prompt = '''Type Budget approved into the open WordPad document and save it.'''
+setup = [
+  '''write "{tmp}\skymemo.rtf" "{\rtf1\ansi\deff0 Memo:\par }"''',
+  'launch "C:\Program Files\Windows NT\Accessories\wordpad.exe" "{tmp}\skymemo.rtf"',
+]
+check = [
+  { kind = "file_contains", path = '{tmp}\skymemo.rtf', text = 'Budget approved' },
+]
+desktop = true
+mode = "drive"
+timeout_s = 120
+target = "skymemo"

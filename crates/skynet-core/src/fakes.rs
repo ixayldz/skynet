@@ -12,7 +12,7 @@ use crate::error::CoreError;
 use crate::ir::{Action, ActionOutcome};
 use crate::obs::Observation;
 use crate::traits::{
-    Actuator, ExecContext, ObserveRequest, Overlay, OverlayCmd, Perceiver, UiChange,
+    Actuator, ExecContext, LiveFocus, ObserveRequest, Overlay, OverlayCmd, Perceiver, UiChange,
 };
 
 /// Locks a mutex, recovering the data if a test panicked while holding it.
@@ -25,6 +25,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct FakePerceiver {
     observations: Mutex<VecDeque<Observation>>,
     requests: Mutex<Vec<ObserveRequest>>,
+    focus: Mutex<Option<LiveFocus>>,
     changes: broadcast::Sender<UiChange>,
 }
 
@@ -36,6 +37,7 @@ impl FakePerceiver {
         Self {
             observations: Mutex::new(VecDeque::new()),
             requests: Mutex::new(Vec::new()),
+            focus: Mutex::new(None),
             changes,
         }
     }
@@ -43,6 +45,11 @@ impl FakePerceiver {
     /// Queues an observation to be returned by the next `observe` call.
     pub fn push_observation(&self, obs: Observation) {
         lock(&self.observations).push_back(obs);
+    }
+
+    /// Sets the live keyboard focus reported from now on (default: unknown to the perceiver).
+    pub fn set_live_focus(&self, focus: Option<LiveFocus>) {
+        *lock(&self.focus) = focus;
     }
 
     /// Publishes a UI change event to all current subscribers.
@@ -75,6 +82,10 @@ impl Perceiver for FakePerceiver {
 
     fn subscribe_changes(&self) -> broadcast::Receiver<UiChange> {
         self.changes.subscribe()
+    }
+
+    async fn live_focus(&self) -> Option<LiveFocus> {
+        lock(&self.focus).clone()
     }
 }
 

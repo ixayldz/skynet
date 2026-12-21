@@ -1,0 +1,14 @@
+id = "word-replace-en"
+suite = "apps"
+prompt = '''In this Word document, replace the word draft with final and save.'''
+setup = [
+  '''write "{tmp}\skymemo.rtf" "{\rtf1\ansi\deff0 This is the draft version.\par }"''',
+  'launch winword.exe /w "{tmp}\skymemo.rtf"',
+]
+check = [
+  { kind = "file_contains", path = '{tmp}\skymemo.rtf', text = 'final' },
+]
+desktop = true
+mode = "drive"
+timeout_s = 120
+target = "skymemo"

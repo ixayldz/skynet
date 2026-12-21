@@ -145,7 +145,7 @@ pub(crate) fn prepare(planner: Option<&str>, decider: Option<&str>) -> anyhow::R
 }
 
 /// Never construct a provider client, look up credentials or load fallback models here.
-fn prepare_model_free() -> anyhow::Result<Prepared> {
+pub(crate) fn prepare_model_free() -> anyhow::Result<Prepared> {
     let paths = Paths::discover()?;
     paths.ensure_dirs()?;
     let config = Config::load(&paths).map_err(|e| UsageError(e.to_string()))?;
@@ -381,6 +381,8 @@ pub(crate) struct TaskContext {
     pub user_input: Option<Arc<AtomicU64>>,
     /// Optional planner notes for the vendor (`prompts/models/<vendor>.md`).
     pub model_notes: Option<String>,
+    /// Gate and picture shared by all direct action lines (`skynet mcp`, `skynet live`).
+    pub direct: crate::line_exec::DirectSession,
 }
 
 impl TaskContext {
@@ -540,6 +542,7 @@ impl TaskContext {
                 .unwrap_or(u32::MAX),
             image_policy: self.config.perception.image_policy,
             model_notes: self.model_notes.clone(),
+            review_done: self.decider.is_none(),
             ..PlannerConfig::default()
         };
         // Reflexes skip the highlight lead: they aim at < 15 ms to the OS event (NFR-1).
@@ -594,6 +597,13 @@ impl TaskContext {
         }
         if let Some(counter) = &self.user_input {
             planner = planner.with_user_input(Arc::clone(counter));
+        }
+        // A chosen window may be behind others; real input only reaches the one in front.
+        if mode == Mode::Drive
+            && let Some(hwnd) = hwnd
+            && !tokio::task::spawn_blocking(move || skynet_input::bring_to_front(hwnd)).await?
+        {
+            eprintln!("warning: the target window could not be brought to the front");
         }
         let started_ms = crate::runs::now_ms();
         let is_reflex = reflex.is_some();
@@ -884,6 +894,7 @@ fn run_controlled(
             .as_ref()
             .map(|guard| user_input_counter(guard, &runtime)),
         model_notes,
+        direct: Default::default(),
     };
     if panel && !args.no_wait {
         // This is an explicit user target-selection period, not a UI settle wait.

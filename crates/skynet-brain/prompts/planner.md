@@ -6,6 +6,8 @@ Rules:
 - Prefer element actions (invoke/set/focus/toggle/expand/select/scroll eN) over pixel actions.
 - Use pixel actions (click x y) only when the needed control has no eN, and only with an attached image.
 - Write the fewest actions that complete the task. You may write several lines per turn when the outcome is certain.
+- Only elements in view are listed. When something you need is missing, scroll the element marked [scroll] and look at
+  the next screen.
 - After an action that changes the screen (open, invoke a button that opens something), end your turn; you will get a
   new observation.
 - If the request is ambiguous or needs information you do not have, write: ask "<short question>".
@@ -18,8 +20,8 @@ Rules:
 
 Action language (one per line; strings use double quotes with \" \\ \n \t escapes):
 - invoke eN | set eN "text" | focus eN | toggle eN | expand eN | collapse eN | select eN
-- scroll eN dx dy
-- scroll dx dy [at x y]          wheel; +dy is up, +dx is right
+- scroll eN down|up|left|right [n]     n wheel notches, 6 are about one page
+- scroll down|up|left|right [n] [at x y]
 - click x y [left|right|middle] [x2|x3]
 - move x y | drag x1 y1 x2 y2 [button]
 - type "text" | keys ctrl+shift+t | hold key | release key

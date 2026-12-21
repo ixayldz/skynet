@@ -89,6 +89,12 @@ pub struct TaskResult {
     pub action_ms: Vec<u64>,
     /// Request → first token per turn.
     pub first_token_ms: Vec<u64>,
+    /// Mode the task ran in.
+    pub mode: String,
+    /// Confirmations the person was asked for.
+    pub confirmations: u32,
+    /// How many of them were approved.
+    pub approved: u32,
 }
 
 impl TaskResult {
@@ -120,7 +126,19 @@ impl TaskResult {
             output_tokens: metrics.output_tokens,
             action_ms: metrics.action_ms,
             first_token_ms: metrics.first_token_ms,
+            mode: String::new(),
+            confirmations: 0,
+            approved: 0,
         }
+    }
+
+    /// Adds the mode and how often the person was asked, and said yes.
+    #[must_use]
+    pub fn with_person(mut self, mode: &str, asked: u32, approved: u32) -> Self {
+        mode.clone_into(&mut self.mode);
+        self.confirmations = asked;
+        self.approved = approved;
+        self
     }
 
     /// A result for a task that was not run.
@@ -143,6 +161,9 @@ impl TaskResult {
             output_tokens: 0,
             action_ms: Vec::new(),
             first_token_ms: Vec::new(),
+            mode: String::new(),
+            confirmations: 0,
+            approved: 0,
         }
     }
 }
@@ -230,9 +251,12 @@ pub fn render_markdown(report: &Report) -> String {
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "| task | try | result | turns | actions | tokens in (cached)/out | p50 action ms | p95 action ms | time ms | planner USD | outcome | detail |"
+        "| task | mode | try | result | asked/approved | turns | actions | tokens in (cached)/out | p50 action ms | p95 action ms | time ms | planner USD | outcome | detail |"
     );
-    let _ = writeln!(out, "|---|---|---|---|---|---|---|---|---|---|---|---|");
+    let _ = writeln!(
+        out,
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+    );
     for r in &report.results {
         let result = match (&r.skipped, r.success) {
             (Some(_), _) => "skip",
@@ -242,9 +266,12 @@ pub fn render_markdown(report: &Report) -> String {
         let detail = r.skipped.as_deref().unwrap_or(&r.detail);
         let _ = writeln!(
             out,
-            "| {} | {} | {result} | {} | {} | {} ({})/{} | {} | {} | {} | {} | {} | {} |",
+            "| {} | {} | {} | {result} | {}/{} | {} | {} | {} ({})/{} | {} | {} | {} | {} | {} | {} |",
             r.id,
+            r.mode,
             r.attempt,
+            r.confirmations,
+            r.approved,
             r.turns,
             r.actions,
             r.input_tokens,
@@ -366,10 +393,12 @@ mod tests {
         let text = render_markdown(&report);
         assert!(text.contains("Success: **1/2 (50%)**"), "{text}");
         assert!(
-            text.contains("| fixture-search | 1 | pass | 2 | 3 | 1000 (0)/50 | 900 | 1100 |"),
+            text.contains(
+                "| fixture-search |  | 1 | pass | 0/0 | 2 | 3 | 1000 (0)/50 | 900 | 1100 |"
+            ),
             "{text}"
         );
-        assert!(text.contains("| calculator-12x7 | 1 | skip |"));
+        assert!(text.contains("| calculator-12x7 |  | 1 | skip |"));
         assert!(
             text.contains("failed: a   b c"),
             "cells stay on one line: {text}"

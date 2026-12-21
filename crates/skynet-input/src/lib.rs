@@ -7,6 +7,7 @@
 
 mod background;
 mod error;
+mod foreground;
 mod inject;
 mod integrity;
 mod keymap;
@@ -15,6 +16,7 @@ mod open;
 
 pub use background::{is_classic_class, make_lparam, post_click, post_text, text_units};
 pub use error::InputError;
+pub use foreground::{bring_to_front, click_reaches, keys_reach};
 pub use inject::{AbortCheck, Injector, release_held_input};
 pub use integrity::window_is_elevated;
 pub use mapping::{VirtualScreen, frame_to_screen};

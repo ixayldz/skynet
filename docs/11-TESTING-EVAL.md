@@ -87,8 +87,11 @@ value or name contains `value`), `clipboard`. `check` may be one table or an arr
 alternatives in titles and values (localized UIs). Optional fields: `target` (window title substring; default: the
 first launched process's new window), `close_title` (windows closed at teardown), `desktop = true` (uses the user's
 own apps; only run with `--desktop`). Setup steps: `launch <program> [args]` (`fixture-app` = the fixture next to the
-CLI), `mkdir <path>`, `write <path> [text]`; `{tmp}` is a fresh temp directory per task. The eval confirmer always
-answers no. Teardown kills launched processes and closes `close_title` windows. The fixture's `--banner <text>` shows
+CLI, `chrome`/`edge` = the installed browser with a separate offline profile showing the given page), `mkdir <path>`,
+`write <path> [text]`; `{tmp}` is a fresh temp directory per task. `approve = ["builtin:send"]` lists the safety rules
+whose confirmation the simulated person approves. Everything else is declined. The report counts both. A desktop task
+is skipped when a window with its title is already open, and teardown only closes windows that the task opened. Drive
+tasks pause and are reported as skipped when the person uses the mouse or keyboard. The fixture's `--banner <text>` shows
 injected screen text for the prompt-injection task.
 
 Suites:
@@ -98,6 +101,9 @@ Suites:
 - `office` (Phase 4): Excel/Word basics if installed; skipped otherwise.
   Run with `--desktop` to edit a temporary CSV in Excel and plain text in Word. Detection covers
   Microsoft Office/root/Office16 in standard Program Files directories. Close Office first in a test account.
+- `apps` (26 tasks, 14 TR and 12 EN): Chrome, Edge, Calculator, Notepad, WordPad, Excel, Word and File Explorer with
+  `--desktop`. Results are read from the page title, the element tree or the saved file, never from the agent's own
+  report. 12 tasks run in Background. 14 need Drive (`allow_drive_mode = true`) and take the mouse and keyboard.
 - `skynet eval --suite waa --dir <bundle>` imports local WindowsAgentArena evaluator output offline.
   Put the selected benchmark manifest at `<bundle>/test_all.json` (e.g. `{"notepad":["task-id"]}`)
   and arrange the model folders from one evaluation setting as

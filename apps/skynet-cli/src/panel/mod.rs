@@ -1,9 +1,11 @@
 //! Native control panel. Only an explicit confirmation starts a worker.
 pub(crate) mod preferences;
+mod problem;
 mod routines;
 mod runner;
 mod schedule;
 mod tray;
+mod voice;
 
 use eframe::egui::{self, Context, Ui, ViewportCommand as Window};
 use skynet_core::{
@@ -17,6 +19,14 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
+
+/// Most activity lines kept on screen; a voice session can run for a long time.
+const PROGRESS_MAX: usize = 200;
+
+/// Why something failed, in the panel's language.
+pub(crate) fn explain(error: &anyhow::Error, tr: bool) -> String {
+    problem::explain(error, tr)
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -44,6 +54,8 @@ struct Panel {
     no_model: bool,
     mode: Mode,
     confirm: bool,
+    /// The voice session's permission question is open.
+    voice: bool,
     job: Option<Job>,
     progress: Vec<String>,
     quitting: bool,
@@ -95,6 +107,7 @@ pub fn open() -> anyhow::Result<()> {
                 no_model: false,
                 mode,
                 confirm: false,
+                voice: false,
                 job: None,
                 progress: Vec::new(),
                 quitting: false,
@@ -154,6 +167,7 @@ impl Panel {
         }
         self.tab = tab;
         self.confirm = false;
+        self.voice = false;
         self.key.clear();
         self.notice.clear();
         if tab == Tab::History {
@@ -164,6 +178,7 @@ impl Panel {
 
     fn stop(&mut self) {
         self.confirm = false;
+        self.voice = false;
         if let Some(job) = &self.job {
             job.stop.cancel();
         }
@@ -202,7 +217,7 @@ impl Panel {
         let t = translate(self.tr);
         let idle = self.job.is_none() && !self.quitting;
         ui.heading(t("What should I do?", "Ne yapayım?"));
-        ui.add_enabled_ui(idle && !self.confirm, |ui| {
+        ui.add_enabled_ui(idle && !self.confirm && !self.voice, |ui| {
             ui.add(
                 egui::TextEdit::multiline(&mut self.task)
                     .desired_rows(4)
@@ -253,6 +268,9 @@ impl Panel {
                 "Girdi göndermeden yol gösterir.",
             ),
         });
+        if idle && self.drive_blocked() {
+            self.drive_setting(ui);
+        }
         ui.group(|ui|{
             ui.strong(t("Screen privacy","Ekran gizliliği"));
             if self.no_model {
@@ -283,12 +301,15 @@ impl Panel {
             });
         } else if ui
             .add_enabled(
-                idle && !self.task.trim().is_empty(),
+                idle && !self.voice && !self.drive_blocked() && !self.task.trim().is_empty(),
                 egui::Button::new(t("Review task", "Görevi incele")),
             )
             .clicked()
         {
             self.confirm = true;
+        }
+        if idle {
+            self.voice_ui(ui);
         }
         if !self.progress.is_empty() {
             ui.separator();
@@ -350,6 +371,7 @@ impl Panel {
                 }
             });
         }
+        self.drive_setting(ui);
         let s = &mut self.options.settings;
         ui.collapsing(t("Privacy and limits", "Gizlilik ve sınırlar"), |ui| {
             if s.confirmations {
@@ -497,43 +519,53 @@ impl eframe::App for Panel {
         }
         if let Some(job) = &self.job {
             self.progress.extend(job.updates.try_iter());
+            let extra = self.progress.len().saturating_sub(PROGRESS_MAX);
+            self.progress.drain(..extra);
         }
         if self.job.as_ref().is_some_and(|j| j.worker.is_finished())
             && let Some(job) = self.job.take()
         {
             let result = job.worker.join();
             self.progress.extend(job.updates.try_iter());
-            self.progress.push(
-                if job.stop.is_cancelled() {
-                    t("Stopped", "Durduruldu")
-                } else if matches!(result, Ok(Ok(()))) {
-                    t("Finished", "Tamamlandı")
-                } else if let Ok(Err(ref error)) = result
-                    && error.is::<crate::run_cmd::Unverified>()
-                {
-                    t("Outcome unverified. Check the result before retrying.",
-                        "Sonuç doğrulanamadı. Tekrar denemeden önce sonucu kontrol edin.")
-                } else if let Ok(Err(ref error)) = result
-                    && error.is::<crate::run_cmd::NoLocalCommand>()
-                {
-                    t("No matching quick command or enabled routine. Try “scroll down”.",
-                        "Eşleşen hızlı komut veya etkin tarif yok. “Aşağı kaydır” komutunu deneyin.")
-                } else if let Ok(Err(ref error)) = result
-                    && error.is::<crate::TaskStopped>()
-                {
-                    t("Stopped", "Durduruldu")
-                } else if let Ok(Err(ref error)) = result
-                    && let Some(check) = error.downcast_ref::<crate::artifact::CheckError>()
-                {
-                    check.message(self.tr)
-                } else {
-                    t(
-                        "Task failed. Check model settings and target window.",
-                        "Görev başarısız. Model ayarlarını ve hedef pencereyi kontrol edin.",
-                    )
-                }
-                .into(),
-            );
+            let line: String = if job.stop.is_cancelled() {
+                t("Stopped", "Durduruldu")
+            } else if matches!(result, Ok(Ok(()))) {
+                t("Finished", "Tamamlandı")
+            } else if let Ok(Err(ref error)) = result
+                && error.is::<crate::run_cmd::Unverified>()
+            {
+                t(
+                    "Outcome unverified. Check the result before retrying.",
+                    "Sonuç doğrulanamadı. Tekrar denemeden önce sonucu kontrol edin.",
+                )
+            } else if let Ok(Err(ref error)) = result
+                && error.is::<crate::run_cmd::NoLocalCommand>()
+            {
+                t(
+                    "No matching quick command or enabled routine. Try “scroll down”.",
+                    "Eşleşen hızlı komut veya etkin tarif yok. “Aşağı kaydır” komutunu deneyin.",
+                )
+            } else if let Ok(Err(ref error)) = result
+                && error.is::<crate::TaskStopped>()
+            {
+                t("Stopped", "Durduruldu")
+            } else if let Ok(Err(ref error)) = result
+                && let Some(check) = error.downcast_ref::<crate::artifact::CheckError>()
+            {
+                check.message(self.tr)
+            } else if let Ok(Err(ref error)) = result {
+                self.progress.push(explain(error, self.tr));
+                ""
+            } else {
+                t(
+                    "Skynet stopped unexpectedly. Check the result before retrying.",
+                    "Skynet beklenmedik şekilde durdu. Tekrar denemeden önce sonucu kontrol edin.",
+                )
+            }
+            .into();
+            if !line.is_empty() {
+                self.progress.push(line);
+            }
             if !self.quitting {
                 show(ctx);
             }

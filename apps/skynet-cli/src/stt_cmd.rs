@@ -19,9 +19,31 @@ use crate::{EnvironmentError, UsageError};
 /// Padding kept around the speech when trimming silence.
 const TRIM_PAD_MS: u32 = 200;
 
+/// Fails with advice when the speech service needs a key and none is stored. Without this a
+/// voice session would start and only fail after the first sentence.
+pub(crate) fn check_stt_key(text: &str, catalog: &Catalog) -> anyhow::Result<()> {
+    let (_, vendor, _) = stt_service(text, catalog)?;
+    if catalog.vendor(&vendor).is_some_and(|v| v.needs_key())
+        && resolve_key(catalog, &vendor, &KeyringStore)?.is_none()
+    {
+        return Err(UsageError(format!(
+            "speech recognition needs a key for {vendor}; store one with `skynet keys set {vendor}`"
+        ))
+        .into());
+    }
+    Ok(())
+}
+
 /// Builds the STT adapter for a provider string such as
 /// `openai-compatible:whisper-1@https://api.openai.com/v1` or `openai:gpt-4o-mini-transcribe`.
 pub(crate) fn build_stt(text: &str, catalog: &Catalog) -> anyhow::Result<OpenAiCompatibleStt> {
+    let (base, key_vendor, model) = stt_service(text, catalog)?;
+    let key = resolve_key(catalog, &key_vendor, &KeyringStore)?;
+    OpenAiCompatibleStt::new(&base, &model, key).map_err(|e| UsageError(e.to_string()).into())
+}
+
+/// Base URL, key name and model of a speech recognition provider string.
+fn stt_service(text: &str, catalog: &Catalog) -> anyhow::Result<(String, String, String)> {
     if text.trim().starts_with("local:") {
         return Err(UsageError(
             "local speech recognition arrives in T2.8; use an openai-compatible provider"
@@ -58,9 +80,7 @@ pub(crate) fn build_stt(text: &str, catalog: &Catalog) -> anyhow::Result<OpenAiC
         }
         (base, vendor.id.clone())
     };
-    let key = resolve_key(catalog, &key_vendor, &KeyringStore)?;
-    OpenAiCompatibleStt::new(&base, &provider.model, key)
-        .map_err(|e| UsageError(e.to_string()).into())
+    Ok((base, key_vendor, provider.model))
 }
 
 pub fn stt(

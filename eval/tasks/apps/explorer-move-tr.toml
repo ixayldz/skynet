@@ -1,0 +1,17 @@
+id = "explorer-move-tr"
+suite = "apps"
+prompt = '''rapor.txt dosyasını Arşiv klasörünün içine taşı.'''
+setup = [
+  'mkdir "{tmp}\Skynet-explorer-move-tr\Arşiv"',
+  'write "{tmp}\Skynet-explorer-move-tr\rapor.txt" x',
+  'launch explorer.exe "{tmp}\Skynet-explorer-move-tr"',
+]
+check = [
+  { kind = "file_exists", path = '{tmp}\Skynet-explorer-move-tr\Arşiv\rapor.txt' },
+  { kind = "file_exists", path = '{tmp}\Skynet-explorer-move-tr\rapor.txt', absent = true },
+]
+desktop = true
+mode = "drive"
+timeout_s = 120
+target = "Skynet-explorer-move-tr"
+close_title = "Skynet-explorer-move-tr"

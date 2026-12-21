@@ -1,0 +1,16 @@
+id = "excel-total-en"
+suite = "apps"
+prompt = '''In cell B4, put the total of the two amounts above it, then save in the same CSV format.'''
+setup = [
+  '''write "{tmp}\skysheet.csv" "Item;Amount
+A;120
+B;310"''',
+  'launch excel.exe /x "{tmp}\skysheet.csv"',
+]
+check = [
+  { kind = "file_contains", path = '{tmp}\skysheet.csv', text = ';430' },
+]
+desktop = true
+mode = "drive"
+timeout_s = 120
+target = "skysheet"
