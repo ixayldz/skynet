@@ -13,7 +13,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
   Dry runs now report simulation and are excluded from successful live dispatch timing. The two settle
   tests use Tokio virtual time so scheduler delays do not masquerade as missing UI events.
 - The local unsigned `0.1.0-alpha.3` ZIP passed checksum, three binary comparisons, 26 task comparisons,
-  three validation runs and a synthetic report regression check. No remote release was published.
+  three validation runs and a synthetic report regression check. Published the checked ZIP and its SHA-256 sidecar as GitHub prerelease `v0.1.0-alpha.3` at `81728d1`. Verified both uploaded digests and the tag target.
   The previous ONNX cache was unavailable. Reused native objects from the existing release
   `ort-sys` archive in `target/ort-offline` with `ORT_LIB_LOCATION` pointing there, Cargo offline and
   `ORT_SKIP_DOWNLOAD=1`. No dependencies, models or runtime binaries were fetched. The local system

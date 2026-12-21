@@ -18,7 +18,7 @@ Publish the ZIP and the adjacent `.zip.sha256` file from `target\portable` toget
 evaluation plan, 26 allowlisted task definitions under `eval/tasks` and the
 project and Silero VAD license notices. It excludes profiles, models outside the executable and signing material.
 The portable build is unsigned. Some machines require the Visual C++ x64 runtime.
-This builds a local candidate. The published alpha.1 archive predates the native panel.
+The [alpha.3 prerelease](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.3) includes the native panel and CLI.
 Check for all three binaries (`skynet-desktop.exe`, `skynet.exe`, `skynet-fixture.exe`) and both licenses.
 Portable installs update manually. App Installer applies only to users who installed from the signed feed.
 
