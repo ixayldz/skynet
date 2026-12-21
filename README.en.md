@@ -1,6 +1,6 @@
 # Skynet
 
-[Türkçe](README.md) · [Windows x64 portable alpha](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.4)
+[Türkçe](README.md) · [Windows x64 portable alpha](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.5)
 
 **Talk to your PC. It does the work.**
 A fast, open, model-agnostic voice + screen agent for Windows, written in Rust.
@@ -16,7 +16,7 @@ A fast, open, model-agnostic voice + screen agent for Windows, written in Rust.
 - **Turkish and English** for voice, typing and replies.
 
 > **Status: alpha.** The CLI works end to end (text and push-to-talk tasks, overlay, guide mode, reflexes, recipes,
-> MCP server, live voice sessions, MSIX packaging). The alpha.4 ZIP includes the native Windows panel and CLI.
+> MCP server, live voice sessions, MSIX packaging). The alpha.5 ZIP includes the native Windows panel and CLI.
 > Local Whisper and the ONNX decision model are pending.
 
 Launch `skynet-desktop.exe` or `skynet.exe desktop`. Choose a planner and language in Settings, review a task in
@@ -54,7 +54,7 @@ operate Windows, record audio, store keys or write settings. The release executa
 
 ## Install
 
-- **Portable ZIP** — Extract the Windows x64 archive from [Releases](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.4). Launch `skynet-desktop.exe` for the desktop panel. For the CLI, open PowerShell in the extracted folder and run `.\skynet.exe --help`. Use `.\skynet.exe` in place of `skynet` in the examples below unless the folder is on PATH. This alpha is unsigned. Check the published SHA-256 digest before running it. Microsoft Visual C++ Redistributable x64 may be required.
+- **Portable ZIP** — Extract the Windows x64 archive from [Releases](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.5). Launch `skynet-desktop.exe` for the desktop panel. For the CLI, open PowerShell in the extracted folder and run `.\skynet.exe --help`. Use `.\skynet.exe` in place of `skynet` in the examples below unless the folder is on PATH. This alpha is unsigned. Check the published SHA-256 digest before running it. Microsoft Visual C++ Redistributable x64 may be required.
 - **From source:** Windows 10 2004+ or Windows 11, Rust stable (MSVC), Visual Studio Build Tools with
   "Desktop development with C++":
   ```

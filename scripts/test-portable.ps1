@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('\A[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?\z')]
-    [string]$Version = '0.1.0-alpha.4'
+    [string]$Version = '0.1.0-alpha.5'
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot

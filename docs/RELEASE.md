@@ -9,16 +9,16 @@ From a Windows x64 checkout, build and package the panel, CLI and fixture.
 
 ```powershell
 cargo build --release --locked -p skynet-cli -p fixture-app
-.\scripts\package-portable.ps1 -Version 0.1.0-alpha.4
-.\scripts\test-portable.ps1 -Version 0.1.0-alpha.4
+.\scripts\package-portable.ps1 -Version 0.1.0-alpha.5
+.\scripts\test-portable.ps1 -Version 0.1.0-alpha.5
 ```
 
 Publish the ZIP and the adjacent `.zip.sha256` file from `target\portable` together. Use a matching
-`v0.1.0-alpha.4` tag. The archive contains three executables, a Turkish quick start, two README files, the Windows
+`v0.1.0-alpha.5` tag. The archive contains three executables, a Turkish quick start, two README files, the Windows
 evaluation plan, 26 allowlisted task definitions under `eval/tasks` and the
 project and Silero VAD license notices. It excludes profiles, models outside the executable and signing material.
 The portable build is unsigned. Some machines require the Visual C++ x64 runtime.
-The [alpha.4 prerelease](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.4) includes the native panel and CLI.
+The [alpha.5 prerelease](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.5) includes the native panel and CLI.
 Check for all three binaries (`skynet-desktop.exe`, `skynet.exe`, `skynet-fixture.exe`) and both licenses.
 Portable installs update manually. App Installer applies only to users who installed from the signed feed.
 
