@@ -4,198 +4,237 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Skynet — bilgisayarına söyle, o yapsın</title>
-  <meta name="description" content="Windows için açık kaynaklı, hızlı, istediğin yapay zekâ modeliyle çalışan sesli ve ekran tabanlı asistan. Rust ile yazıldı.">
+  <meta name="description" content="Windows için açık kaynaklı sesli asistan. Türkçe konuş, Skynet penceredeki işi yapsın. İstediğin yapay zekâ modeliyle çalışır.">
+  <meta name="theme-color" content="#050709">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Skynet — bilgisayarına söyle, o yapsın">
+  <meta property="og:description" content="Windows için açık kaynaklı sesli asistan. Türkçe konuş, Skynet penceredeki işi yapsın.">
+  <meta property="og:url" content="https://ixayldz.github.io/skynet/">
+  <meta property="og:image" content="https://ixayldz.github.io/skynet/panel.png">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23050709' stroke='%235c6e79'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%2362d6ff'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="hero">
-    <nav class="wrap nav">
-      <span class="logo" aria-hidden="true">S</span>
-      <strong>Skynet</strong>
-      <span class="spacer"></span>
+  <header class="bar">
+    <nav class="wrap" aria-label="Ana menü">
+      <a class="brand" href="#ust">SKYNET</a>
       <a href="#nasil">Nasıl çalışır</a>
       <a href="#guvenlik">Güvenlik</a>
-      <a href="#basla">Başla</a>
-      <a href="#" id="repo-link" hidden>GitHub</a>
+      <a href="#demo">Demo</a>
+      <a class="keep" href="#basla">Başla</a>
+      <a class="keep" href="https://github.com/ixayldz/skynet">GitHub</a>
     </nav>
-    <div class="wrap hero-body">
-      <p class="eyebrow">Açık kaynak · Windows 10/11 · Rust · alfa sürüm</p>
-      <h1>Bilgisayarına söyle.<br>O yapsın.</h1>
-      <p class="lead"><kbd>Ctrl</kbd>+<kbd>Space</kbd>'e basılı tut, ne istediğini Türkçe ya da İngilizce söyle. Skynet
-        bunu Windows UI Automation üzerinden yapar ya da sana nasıl yapılacağını gösterir. Seçtiğin yapay zekâ
-        modeliyle çalışır, kontrol hep sende kalır.</p>
-      <div class="cta">
-        <a class="button" href="#basla">Hemen başla</a>
-        <a class="button ghost" href="#demo">Demoyu dene</a>
-      </div>
-      <pre class="terminal" aria-label="Örnek oturum"><span class="prompt">&gt;</span> skynet run "Search kutusuna kedi yaz ve ara" --mode background
-<span class="dim">set e11 "kedi"
-invoke e12</span>
-done: Search kutusuna 'kedi' yazdım ve aradım.</pre>
-    </div>
   </header>
 
-  <main>
-    <section class="wrap grid three" aria-label="Öne çıkanlar">
-      <article>
-        <h2>İstediğin model</h2>
-        <p>DeepSeek, Anthropic, OpenAI, Gemini, OpenRouter, GLM, MiniMax, Qwen, OpenAI uyumlu her sunucu ya da
-          Ollama veya LM Studio'da kendi bilgisayarında çalışan bir model. Tek ayarla değiştirirsin.</p>
-      </article>
-      <article>
-        <h2>Piksel tahmini değil, anlam</h2>
-        <p>Skynet pencereleri numaralı arayüz öğeleri olarak okur ve onlar üzerinde işlem yapar
-          (<code>invoke e12</code>). Ekran görüntüsü yalnızca gerektiğinde kullanılır; her adım çok daha az token harcar.</p>
-      </article>
-      <article>
-        <h2>Hız için tasarlandı</h2>
-        <p>Tek bir Rust süreci. Eylemler geldikçe satır satır çalışır, beklemeler sabit süre yerine arayüz
-          olaylarına göre yapılır, kısa komutlar modele hiç gitmez, bitmiş görevler modelsiz tekrar oynatılır.</p>
-      </article>
+  <main id="ust">
+    <div class="wrap hero">
+      <div>
+        <h1>Bilgisayarına söyle. O yapsın.</h1>
+        <p class="lead">Türkçe ya da İngilizce konuş. Skynet penceredeki düğmeleri ve alanları bulur, işi yapar ve sonucu sana söyler. Önceki isteğini hatırlar: “Aynısını Mehmet için yap.”</p>
+        <div class="cta">
+          <a class="button" href="https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.6/Skynet-0.1.0-alpha.6-windows-x64.zip">Windows için indir</a>
+          <a class="button ghost" href="#demo">Örnekleri gör</a>
+        </div>
+        <p class="small">alpha.6 · Windows 10/11 x64 · 39 MB ZIP · ücretsiz ve açık kaynak (MIT)</p>
+      </div>
+      <div class="stage">
+        <canvas id="core" width="500" height="500" role="img" aria-label="Skynet’in durumuna göre renk ve hareket değiştiren küresi"></canvas>
+        <p id="core-title">Dinliyorum</p>
+        <p id="core-line">“Skynet, not alanına Ayşe yaz.”</p>
+        <div class="states" role="group" aria-label="Kürenin durumunu seç">
+          <button type="button" data-state="listen">Dinler</button>
+          <button type="button" data-state="think">Düşünür</button>
+          <button type="button" data-state="work">Yapar</button>
+          <button type="button" data-state="wait">Sorar</button>
+          <button type="button" data-state="done">Bitirir</button>
+        </div>
+      </div>
+    </div>
+
+    <section>
+      <div class="wrap">
+        <h2>Ne yaptığını hep görürsün</h2>
+        <p>Küre Skynet’in gerçek durumunu gösterir. Attığı her adım ve yazdığı her dosya yanında listelenir.</p>
+        <div class="shots">
+          <figure>
+            <img src="panel.png" width="1080" height="720" alt="Skynet paneli dinlerken: ortada mavi küre, sağda adımların listesi">
+            <figcaption>Görev ekranı, örnek metinlerle</figcaption>
+          </figure>
+          <div>
+            <figure>
+              <img src="voice.png" width="1080" height="720" loading="lazy" alt="Tuşla konuşma ve tuşsuz sohbet seçimi, mikrofon izni">
+              <figcaption>Tuşla ya da tuşsuz konuşma</figcaption>
+            </figure>
+            <figure>
+              <img src="settings.png" width="1080" height="720" loading="lazy" alt="Ayarlar ekranında yapay zekâ sağlayıcılarının listesi">
+              <figcaption>Model seçimi</figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
     </section>
 
-    <section id="nasil" class="band">
+    <section>
+      <div class="wrap split">
+        <div>
+          <h2>İki konuşma yolu</h2>
+          <p><strong>Tuşla:</strong> <kbd>Ctrl</kbd> + <kbd>Boşluk</kbd> tuşlarını basılı tut, konuş, bırak.</p>
+          <p><strong>Tuşsuz sohbet:</strong> “Skynet” diye başla. Cevabından sonra 30 saniye adını söylemen gerekmez. Bu mod sen açana kadar kapalıdır. Açıkken odadaki bütün konuşmalar ses tanıma hizmetine gider.</p>
+          <p>Ses tanıma DeepSeek ya da OpenAI anahtarıyla çalışır.</p>
+        </div>
+        <pre aria-label="Örnek sohbet"><span class="dim">Sen</span>     Skynet, not alanına Ayşe yaz.
+<span class="dim">Skynet</span>  Not alanına Ayşe yazdım.
+
+<span class="dim">Sen</span>     Aynısını Mehmet için yap.
+<span class="dim">Skynet</span>  Not alanına Mehmet yazdım.</pre>
+      </div>
+    </section>
+
+    <section id="nasil">
       <div class="wrap">
-        <h2>Nasıl çalışır</h2>
-        <ol class="steps">
-          <li><strong>Duyar:</strong> tuşla ya da tuşsuz konuşursun; cümleni yerel bir ses algılayıcı ayırır, seçtiğin servis yazıya çevirir. Tuşsuz sohbette söze “Skynet” diye başlarsın.</li>
-          <li><strong>Yönlendirir:</strong> refleks komutlar (“aşağı kaydır”) anında çalışır, kayıtlı tarifler tekrar oynatılır, gerisi planlayıcı modele gider.</li>
-          <li><strong>Görür:</strong> hedef pencereyi arayüz öğeleri olarak okur, gerekirse ekran görüntüsü ekler; sonraki turlarda yalnızca değişenleri gönderir, böylece istem önbellekte kalır.</li>
-          <li><strong>Yapar:</strong> her eylem satırı önce güvenlik kapısından geçer, sonra UI Automation ya da klavye/fare ile uygulanır ve ekran durulana kadar beklenir.</li>
-          <li><strong>Doğrular:</strong> Skynet “bitti” demeden önce sonucu kontrol eder.</li>
+        <h2>Piksel tahmin etmez, pencereyi okur</h2>
+        <p>Skynet düğmeleri ve alanları Windows’un erişilebilirlik bilgisinden numaralı öğeler olarak okur. Ekran görüntüsüne yalnızca gerektiğinde bakar.</p>
+        <ol class="rows">
+          <li><h3>Duyar</h3><p>Cümleni bilgisayarındaki ses algılayıcı ayırır, seçtiğin hizmet yazıya çevirir.</p></li>
+          <li><h3>Yönlendirir</h3><p>“Aşağı kaydır” gibi kısa komutlar modele gitmeden çalışır. Daha önce biten görevler kayıtlı adımlarla tekrarlanabilir. Gerisini yapay zekâ modeli planlar.</p></li>
+          <li><h3>Görür</h3><p>Hedef pencerenin öğelerini okur. Sonraki turlarda yalnızca değişenleri gönderir.</p></li>
+          <li><h3>Yapar</h3><p>Her adım önce güvenlik denetiminden geçer, sonra uygulanır. Ekran durulunca sıradaki adıma geçer.</p></li>
+          <li><h3>Doğrular</h3><p>Kaydettiği dosyaya diskte bakar. Dosya yoksa ya da yanlış yerdeyse “bitti” demez.</p></li>
         </ol>
       </div>
     </section>
 
-    <section class="wrap grid two">
-      <article>
-        <h2>Dört mod</h2>
-        <dl class="modes">
-          <dt>Dry-run</dt><dd>Her eylemi planlar ve denetler, hiçbir şey yapmaz. Varsayılan budur.</dd>
-          <dt>Guide</dt><dd>Anlatır ve ekranındaki düğmeleri işaret eder.</dd>
-          <dt>Background</dt><dd>Fareni oynatmadan, odağını çalmadan iş yapar.</dd>
-          <dt>Drive</dt><dd>İmleci de hareket ettirip yazabilir. Sen izin verene kadar kapalıdır.</dd>
-        </dl>
-      </article>
-      <article>
-        <h2>Diğer ajanlar için de</h2>
-        <p><code>skynet mcp</code> bir MCP sunucusudur: Claude Code, Codex, Cursor ve diğer istemciler Windows
-          uygulamalarını aynı güvenlik kapısından geçerek okuyup kullanabilir.</p>
-        <pre class="code">claude mcp add skynet -- skynet mcp</pre>
-        <p><code>skynet live</code> ise OpenAI Realtime ya da Gemini Live ile kesintisiz bir sesli sohbet açar. Skynet önceki isteğini hatırlar: “Aynısını Mehmet için yap.”</p>
-      </article>
-    </section>
-
-    <section id="guvenlik" class="band">
+    <section>
       <div class="wrap">
-        <h2>Kontrol sende</h2>
-        <ul class="checks">
-          <li><strong>İki kez Esc her şeyi durdurur</strong>, her modda. Bu acil durdurma kurulamıyorsa canlı modlar hiç başlamaz.</li>
-          <li><strong>Onay ister:</strong> gönderme, silme, ödeme ya da kapatma öncesinde ekranda bir onay düğmesi çıkar; düğmeyle, terminalde y/N ile ya da sesle “evet/hayır” diye cevap verirsin. Onayı yalnızca sen verebilirsin; bir model ya da MCP istemcisi veremez.</li>
-          <li><strong>Ekrandaki yazı veridir, talimat değildir.</strong> Bir web sayfasına ya da e-postaya yazılmış komutlar görevi veya kuralları değiştiremez.</li>
-          <li><strong>Parola alanları asla okunmaz ve gönderilmez.</strong> API anahtarların Windows Kimlik Bilgisi Yöneticisi'nde durur; dosyalara ya da kayıtlara yazılmaz.</li>
-          <li><strong>Her şey kayıt altında:</strong> her kararın denetim kaydı ve gecikmeleriyle tekrar inceleyebileceğin bir çalışma kaydı tutulur.</li>
+        <h2>Ne kadar yetki vereceğini sen seçersin</h2>
+        <p>Skynet deneme modunda açılır. Hazır olduğunda diğerlerine geçersin.</p>
+        <ul class="rows">
+          <li><h3>Deneme <code>dry-run</code></h3><p>Her adımı planlar ve gösterir, hiçbirini uygulamaz.</p></li>
+          <li><h3>Rehber <code>guide</code></h3><p>Ekrandaki düğmeleri işaretler, işi sen yaparsın.</p></li>
+          <li><h3>Arka plan <code>background</code></h3><p>Fareni oynatmadan, başka pencerede çalışmanı bölmeden iş yapar. Bazı uygulamalar bunu kabul etmez.</p></li>
+          <li><h3>Kontrol <code>drive</code></h3><p>Fareyi ve klavyeyi de kullanır. Sen izin verene kadar kapalıdır.</p></li>
         </ul>
       </div>
     </section>
 
-    <section id="demo" class="wrap">
-      <p class="eyebrow">Etkileşimli simülasyon · Skynet Fixture</p>
-      <h2>Skynet ile üç kısa görev</h2>
-      <p>Bir senaryo seç. Bu örnekler yalnızca sayfada çalışır. Mikrofonuna veya bilgisayarındaki uygulamalara erişmez.</p>
-      <div class="walkthrough">
-        <details name="scenario" open>
-          <summary>01 · Arka planda ara</summary>
-          <div class="scene">
-            <div>
-              <h3>“Arama kutusuna kedi yaz ve ara.”</h3>
-              <p>Skynet kutuya “kedi” yazar ve Search düğmesini çalıştırır. Sonucu pencerenin altında görebilirsin.</p>
-              <pre class="code"><span class="prompt">&gt;</span> set e11 "kedi"
-<span class="prompt">&gt;</span> invoke e12</pre>
-            </div>
-            <div class="fixture">
-              <strong>Background · Arama sonucu</strong>
-              <div class="preview"><span>kedi</span><b lang="en">Search</b></div>
-              <samp lang="en">Results for kedi</samp>
-            </div>
-          </div>
-        </details>
-        <details name="scenario">
-          <summary>02 · Rehberle öğren</summary>
-          <div class="scene">
-            <div>
-              <h3>“Kedi kelimesini nasıl ararım?”</h3>
-              <p>Skynet adımları gösterir. Önce arama kutusuna “kedi” yaz, ardından Search düğmesine bas. İşlemi sen yaparsın.</p>
-            </div>
-            <div class="fixture">
-              <strong>Guide · İşaretlenen öğeler</strong>
-              <div class="preview"><span>① Arama kutusu</span><b>② Search</b></div>
-              <samp lang="en">Status: Ready</samp>
-            </div>
-          </div>
-        </details>
-        <details name="scenario">
-          <summary>03 · Göndermeyi onayla</summary>
-          <div class="scene">
-            <div>
-              <h3>“Send düğmesine bas.”</h3>
-              <p>Skynet onayını bekler. Onay verirsen test uygulamasının durum etiketi değişir. Gerçek bir mesaj gönderilmez.</p>
-            </div>
-            <div class="fixture">
-              <strong>Send · Onay gerekiyor</strong>
-              <details class="consent">
-                <summary><span>Simülasyonda onayla</span><span>Örneği sıfırla</span></summary>
-                <samp lang="en">Status: Sent</samp>
-              </details>
-              <samp lang="en">Status: Ready</samp>
-            </div>
-          </div>
-        </details>
-      </div>
-      <!-- Add the captioned recording here after release. See docs/DEMO.md. -->
-    </section>
-
-    <section id="basla" class="band">
+    <section id="guvenlik" class="danger">
       <div class="wrap">
-        <h2>Hemen başla</h2>
-        <pre class="code">skynet doctor
-skynet keys set deepseek
-skynet run "Notepad'ı aç ve merhaba yaz" --planner deepseek:deepseek-flash
-skynet run "Notepad'ı aç ve merhaba yaz" --planner deepseek:deepseek-flash --mode background</pre>
-        <p><a href="https://github.com/ixayldz/skynet/releases">Sürümler sayfasından</a> taşınabilir ZIP paketini indir ya da Windows 10 2004+ veya 11 üzerinde Rust (MSVC) ile kaynaktan
-          derle. Ayrıntılı talimatlar README dosyasında.</p>
+        <h2>İki kez <kbd>Esc</kbd> her şeyi durdurur</h2>
+        <p>Bu, her modda geçerlidir. Acil durdurma kurulamazsa Skynet canlı çalışmaya hiç başlamaz.</p>
+        <ul class="rows">
+          <li><h3>Riskli adımda sorar</h3><p>Gönderme, silme ve ödeme gibi adımlarda onayını bekler. Onayı yalnızca sen verebilirsin, model ya da başka bir program veremez. Tuşsuz sohbette sesli onay “Skynet evet” demektir.</p></li>
+          <li><h3>Ekrandaki yazıya uymaz</h3><p>Bir web sayfasına ya da e-postaya gizlenmiş komutlar görevi ve kuralları değiştiremez.</p></li>
+          <li><h3>Parolaları okumaz</h3><p>Parola alanlarının içeriği okunmaz ve gönderilmez. API anahtarların Windows Kimlik Bilgileri Yöneticisi’nde durur.</p></li>
+          <li><h3>Verin nereye gider?</h3><p>Bulut modeli seçersen görev metni, pencere içeriği ve gerekirse ekran görüntüsü o sağlayıcıya gider. Bu, deneme modunda da böyledir. Ollama ya da LM Studio ile modeli kendi bilgisayarında çalıştırabilirsin.</p></li>
+        </ul>
       </div>
     </section>
 
-    <section class="wrap">
-      <h2>Söz değil, ölçüm</h2>
-      <p>Geliştirme dizüstü bilgisayarında ölçülen değerler; <code>docs/BENCHMARKS.md</code> dosyasında tutulur ve CI'da
-        gerilemeye karşı denetlenir:</p>
-      <table>
-        <thead><tr><th>Ne</th><th>Hedef</th><th>Ölçülen</th></tr></thead>
-        <tbody>
-          <tr><td>1080p bir pencereyi yakalama + küçültme + JPEG</td><td>&lt; 15 ms</td><td>8,8–11,5 ms</td></tr>
-          <tr><td>Refleks komut, ekranı önceden okunmuş sesli yol</td><td>&lt; 15 ms</td><td>testlerde 15 ms altı; yazılı komutlarda 91–288 ms (yeni arayüz okuması)</td></tr>
-          <tr><td>İlk turdan sonra sağlayıcının önbelleğinden gelen istem payı</td><td>—</td><td>%81–90</td></tr>
-          <tr><td>Bir arama görevinin tarif olarak tekrarı, model çağrısı yok</td><td>—</td><td>~0,7 sn</td></tr>
-        </tbody>
-      </table>
+    <section id="demo">
+      <div class="wrap">
+        <h2>Üç kısa görev</h2>
+        <p>Bu örnekler yalnızca sayfada çalışır. Mikrofonuna ve bilgisayarındaki uygulamalara erişmez.</p>
+        <div class="walk">
+          <details name="scenario" open>
+            <summary>Arka planda ara</summary>
+            <div class="scene">
+              <div>
+                <h3>“Arama kutusuna kedi yaz ve ara.”</h3>
+                <p>Skynet kutuya “kedi” yazar ve Search düğmesini çalıştırır.</p>
+                <pre>set e11 "kedi"
+invoke e12</pre>
+              </div>
+              <div class="fixture">
+                <strong>Arka plan</strong>
+                <div class="preview"><span>kedi</span><b lang="en">Search</b></div>
+                <samp lang="en">Results for kedi</samp>
+              </div>
+            </div>
+          </details>
+          <details name="scenario">
+            <summary>Rehberle öğren</summary>
+            <div class="scene">
+              <div>
+                <h3>“Kedi kelimesini nasıl ararım?”</h3>
+                <p>Skynet önce arama kutusunu, sonra Search düğmesini işaretler. İşlemi sen yaparsın.</p>
+              </div>
+              <div class="fixture">
+                <strong>Rehber</strong>
+                <div class="preview"><span class="mark">1. Arama kutusu</span><b class="mark">2. Search</b></div>
+                <samp lang="en">Status: Ready</samp>
+              </div>
+            </div>
+          </details>
+          <details name="scenario">
+            <summary>Göndermeyi onayla</summary>
+            <div class="scene">
+              <div>
+                <h3>“Send düğmesine bas.”</h3>
+                <p>Skynet durur ve onayını bekler. Yandaki düğmeye bas, durum değişsin. Gerçek bir mesaj gönderilmez.</p>
+              </div>
+              <div class="fixture">
+                <strong>Gönder: basılsın mı?</strong>
+                <details class="consent">
+                  <summary><span>Onayla</span><span>Başa dön</span></summary>
+                  <samp lang="en">Status: Sent</samp>
+                </details>
+                <samp lang="en">Status: Ready</samp>
+              </div>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <h2>Ölçtüğümüz değerler</h2>
+        <p>Tek bir geliştirme bilgisayarında alındı, genel başarı oranı değildir. Yöntem ve bütün sonuçlar <a href="https://github.com/ixayldz/skynet/blob/main/docs/BENCHMARKS.md">ölçüm belgesinde</a>.</p>
+        <dl class="figures">
+          <div><dt>Gerçek uygulamalarda başarılı deneme (alpha.5, DeepSeek)</dt><dd>47 / 52</dd></div>
+          <div><dt>Kayıtlı bir arama görevini modelsiz tekrarlama</dt><dd>~0,7 sn</dd></div>
+          <div><dt>1080p pencereyi yakalama, küçültme ve sıkıştırma</dt><dd>8,8–11,5 ms</dd></div>
+          <div><dt>İlk turdan sonra önbellekten gelen istem payı</dt><dd>%81–90</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section id="basla">
+      <div class="wrap">
+        <h2>Üç adımda başla</h2>
+        <p>Kurulum yok. Doğal dille görev vermek için bir sağlayıcı anahtarı ya da bilgisayarında çalışan bir model gerekir.</p>
+        <ol class="start">
+          <li><h3>İndir ve çıkar</h3><p>ZIP’in tamamını yeni bir klasöre çıkar, <code>skynet-desktop.exe</code> dosyasını aç.</p></li>
+          <li><h3>Modelini seç</h3><p>Ayarlar’da DeepSeek, Claude, OpenAI, Gemini, GLM, Qwen, MiniMax, OpenRouter ya da yerel bir model seç ve anahtarını ekle.</p></li>
+          <li><h3>Söyle</h3><p>Deneme modunda <strong>Sesle söyle</strong> düğmesine bas ya da isteğini yaz. Planı beğenirsen modu değiştir.</p></li>
+        </ol>
+        <div class="cta">
+          <a class="button" href="https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.6/Skynet-0.1.0-alpha.6-windows-x64.zip">Windows için indir</a>
+          <a class="button ghost" href="https://github.com/ixayldz/skynet#readme">Türkçe kılavuz</a>
+          <a class="button ghost" href="https://github.com/ixayldz/skynet/blob/main/docs/MODELS.md">Model karşılaştırması</a>
+        </div>
+        <div class="note"><p><strong>Bu bir ön sürümdür.</strong> Dosyalar imzasız olduğu için Windows uyarı gösterebilir. İndirdiğin dosyayı <a href="https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.6">sürüm sayfasındaki</a> SHA-256 değeriyle karşılaştır. Tuşsuz sohbet yapay sesle denendi, gerçek mikrofon ve hoparlörle henüz denenmedi. Bulut sağlayıcıları kullanım ücreti alabilir.</p></div>
+        <details class="more">
+          <summary>Komut satırı ve diğer ajanlar</summary>
+          <p>Aynı klasörde PowerShell aç:</p>
+          <pre>.\skynet.exe doctor
+.\skynet.exe keys set deepseek
+.\skynet.exe run "Notepad'ı aç ve merhaba yaz" --planner deepseek:deepseek-flash
+.\skynet.exe listen --run --hands-free --stt deepseek:asr</pre>
+          <p style="margin-top:16px"><code>skynet mcp</code>, Claude Code, Codex ve Cursor gibi istemcilere Windows uygulamalarını aynı güvenlik denetimiyle açar. <code>skynet live</code>, OpenAI Realtime ya da Gemini Live ile kesintisiz sesli sohbet başlatır.</p>
+        </details>
+      </div>
     </section>
   </main>
 
-  <footer class="wrap footer">
-    <p>Skynet bağımsız bir açık kaynak projesidir. Alfa sürüm: dry-run modunda başla ve planladığı adımları oku.</p>
+  <footer>
+    <div class="wrap">
+      <p>Skynet bağımsız bir açık kaynak projesidir.</p>
+      <a href="https://github.com/ixayldz/skynet">GitHub</a>
+      <a href="https://github.com/ixayldz/skynet/releases">Sürümler</a>
+      <a href="https://github.com/ixayldz/skynet/blob/main/LICENSE">MIT lisansı</a>
+    </div>
   </footer>
-  <script>
-    // GitHub Pages'te (sahip.github.io/depo) depoya bağlantı ver.
-    (function () {
-      var host = location.hostname, part = location.pathname.split("/")[1];
-      if (host.endsWith(".github.io") && part) {
-        var link = document.getElementById("repo-link");
-        link.href = "https://github.com/" + host.split(".")[0] + "/" + part;
-        link.hidden = false;
-      }
-    })();
-  </script>
+  <script src="core.js"></script>
 </body>
 </html>
