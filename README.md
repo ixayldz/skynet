@@ -3,15 +3,19 @@
 **Windows’ta ekrandaki öğeleri anlayan, sesle veya yazıyla yönetilen açık kaynaklı masaüstü asistanı.**
 
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20%C2%B7%20x64-0078D4)](#kurulum)
-[![Sürüm](https://img.shields.io/badge/0.1.0-alpha.5-b45309)](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.5)
+[![Sürüm](https://img.shields.io/badge/0.1.0-alpha.6-b45309)](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.6)
 [![Lisans](https://img.shields.io/badge/lisans-MIT-16803c)](LICENSE)
 
-[**Windows için indir**](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.5/Skynet-0.1.0-alpha.5-windows-x64.zip) · [Hızlı başlangıç](#hızlı-başlangıç) · [Gizlilik](#gizlilik-ve-güvenlik) · [Geliştirici belgeleri](#geliştiriciler-için) · [English](README.en.md)
+[**Windows için indir**](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.6/Skynet-0.1.0-alpha.6-windows-x64.zip) · [Hızlı başlangıç](#hızlı-başlangıç) · [Gizlilik](#gizlilik-ve-güvenlik) · [Geliştirici belgeleri](#geliştiriciler-için) · [English](README.en.md)
 
-Skynet’e “Arama kutusuna kedi yaz ve ara” gibi bir görev verin. Skynet, Windows UI Automation üzerinden pencerenin düğmelerini ve metin alanlarını bulur. Seçtiğiniz modele ve çalışma moduna göre adımları gösterebilir, ekranda yol tarif edebilir veya desteklenen işlemleri sizin için yapabilir.
+Skynet’e “Arama kutusuna kedi yaz ve ara” gibi bir görev verin. Skynet, Windows UI Automation üzerinden pencerenin düğmelerini ve metin alanlarını bulur. Seçtiğiniz modele ve çalışma moduna göre adımları gösterebilir, ekranda yol tarif edebilir veya desteklenen işlemleri sizin için yapabilir. Önceki isteğinizi hatırlar: “Aynısını Mehmet için yap” diyebilirsiniz.
+
+<p>
+  <img src="docs/images/panel-tr.png" width="820" alt="Skynet paneli dinlerken: karanlık arayüz, canlı küre ve etkinlik listesi">
+</p>
 
 > [!IMPORTANT]
-> GitHub’daki **alpha.5** paketi Windows masaüstü panelini ve komut satırı araçlarını içerir. Varsayılan `dry-run` modu planlanan işlemleri gösterir. Canlı bir görevi durdurmak için **Esc tuşuna art arda iki kez** basın.
+> GitHub’daki **alpha.6** paketi Windows masaüstü panelini ve komut satırı araçlarını içerir. Varsayılan `dry-run` modu planlanan işlemleri gösterir. Canlı bir görevi durdurmak için **Esc tuşuna art arda iki kez** basın.
 
 ### Masaüstü paneli
 
@@ -20,7 +24,11 @@ Paketi çıkardıktan sonra `skynet-desktop.exe` dosyasını açın veya `.\skyn
 1. **Görev** sekmesinde isteğinizi yazın. Önce **Deneme** modunu seçin. Bulut modeli kullanıyorsanız bu modda da ekran verisi sağlayıcıya gidebilir.
 2. Görevi inceleyip ekran erişimini onaylayın. Üç saniye içinde hedef pencereye geçin.
 3. **Rutinler** bölümünde adımları düzenleyin. **Zamanlama** bölümünde tek seferlik veya tekrarlanan görev oluşturun. Zamanı gelen görev inceleme bekler. Uygulama kapalıyken kaçan görevler sonraki açılışta görünür.
-4. Görevi sesle de verebilirsiniz. **Görevi sesle ver** bölümünden başlatın, hedef pencereye tıklayın, **Ctrl + Boşluk** tuşlarını basılı tutup konuşun. Skynet bir şey sorarsa veya onay isterse cevabı da aynı tuşla söyleyin. Ses tanıma için OpenAI anahtarı gerekir. **Kontrol** modu ilk seçimde ne yaptığını açıklar ve buradan açılır.
+4. Görevi sesle de verebilirsiniz. **Sesle söyle** düğmesine basıp birini seçin. Sonra hedef pencereye tıklayıp konuşun.
+   - **Tuşla:** **Ctrl + Boşluk** tuşlarını basılı tutup konuşun. Sorulara ve onaylara da aynı tuşla cevap verin.
+   - **Tuşsuz sohbet:** Mikrofon oturum boyunca açık kalır. Söze “Skynet” diye başlayın. Skynet cevap verdikten sonra 30 saniye adını söylemeniz gerekmez. Riskli bir adımı sesle yalnızca “Skynet evet” onaylar.
+
+   Ses tanıma DeepSeek veya OpenAI anahtarıyla çalışır. **Ayarlar → Konuşma tanıma** bölümünden seçin. **Kontrol** modu ilk seçimde ne yaptığını açıklar ve buradan açılır.
 5. Skynet kaydettiği dosyaların yolunu Etkinlik listesinde gösterir. Dosya diskte istenen yerde değilse veya hiç yazılmadıysa görevi "tamamlandı" saymaz.
 6. Pencereyi kapatınca uygulama sistem tepsisinde kalır. Görevi durdurmak, modu değiştirmek veya çıkmak için tepsi simgesine sağ tıklayın.
 
@@ -43,7 +51,7 @@ Canlı görevlerde **Yeni çıktı dosyasını doğrula** alanına yeni bir dosy
 
 Windows 10 sürüm 2004 (derleme 19041) veya üzeri ya da Windows 11, **x64** gerekir. Taşınabilir sürümü kullanmak için Rust, Python veya Node.js kurmanız gerekmez.
 
-1. [Sürüm sayfasından](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.5) **Skynet-0.1.0-alpha.5-windows-x64.zip** dosyasını indirin. GitHub’ın otomatik hazırladığı *Source code* arşivleri kaynak kodunu içerir.
+1. [Sürüm sayfasından](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.6) **Skynet-0.1.0-alpha.6-windows-x64.zip** dosyasını indirin. GitHub’ın otomatik hazırladığı *Source code* arşivleri kaynak kodunu içerir.
 2. ZIP’in tamamını bir klasöre çıkartın. Masaüstü panelini açmak için `skynet-desktop.exe` dosyasını çalıştırın.
 3. Komut satırını kullanmak isterseniz aynı klasörde PowerShell açın ve aşağıdaki komutları çalıştırın.
 
@@ -56,10 +64,10 @@ Windows 10 sürüm 2004 (derleme 19041) veya üzeri ya da Windows 11, **x64** ge
 <details>
 <summary>Dosya doğrulama ve Windows bağımlılıkları</summary>
 
-Ön sürümdeki çalıştırılabilir dosyalar imzasızdır. ZIP’in bulunduğu klasörde aşağıdaki komutu çalıştırın. Çıktıyı sürümle birlikte yayımlanan [SHA-256 dosyasındaki](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.5/Skynet-0.1.0-alpha.5-windows-x64.zip.sha256) değerle karşılaştırın. Değerler farklıysa dosyayı çalıştırmayın.
+Ön sürümdeki çalıştırılabilir dosyalar imzasızdır. ZIP’in bulunduğu klasörde aşağıdaki komutu çalıştırın. Çıktıyı sürümle birlikte yayımlanan [SHA-256 dosyasındaki](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.6/Skynet-0.1.0-alpha.6-windows-x64.zip.sha256) değerle karşılaştırın. Değerler farklıysa dosyayı çalıştırmayın.
 
 ```powershell
-Get-FileHash .\Skynet-0.1.0-alpha.5-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\Skynet-0.1.0-alpha.6-windows-x64.zip -Algorithm SHA256
 ```
 
 Windows `VCRUNTIME140` veya `MSVCP140` eksik uyarısı verirse [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe) bileşenini kurun. ZIP kurulum gerektirmez. Ayarlar ve çalışma kayıtları Windows kullanıcı profilinde tutulur.
@@ -88,7 +96,7 @@ Doğal dil görevleri için bir sağlayıcı veya çalışan bir yerel model sun
 .\skynet.exe models deepseek
 ```
 
-Aşağıdaki örnek proje kataloğundaki `deepseek-flash` modelini kullanır. Hesabınızda farklı bir model varsa kimliği listeden seçin. OpenAI, Anthropic, Gemini, OpenRouter, GLM, MiniMax, Qwen ve OpenAI uyumlu sunucular için [model kataloğuna](crates/skynet-models/vendors.toml) bakın. Sağlayıcılar kullanım ücreti alabilir.
+Aşağıdaki örnek proje kataloğundaki `deepseek-flash` modelini kullanır. Hesabınızda farklı bir model varsa kimliği listeden seçin. OpenAI, Anthropic, Gemini, OpenRouter, GLM, MiniMax, Qwen ve OpenAI uyumlu sunucular için [model kataloğuna](crates/skynet-models/vendors.toml) bakın. Hangi modelin neye uygun olduğunu [model karşılaştırması](docs/MODELS.md) anlatır. Sağlayıcılar kullanım ücreti alabilir.
 
 ### 3. Önce planı inceleyin
 
@@ -117,7 +125,8 @@ Planı kontrol ettikten sonra görevi gerçekten çalıştırmak isterseniz aşa
 
 ## Ses, tarifler ve MCP
 
-- **Bas konuş** — `.\skynet.exe listen --lang tr` ile **Ctrl + Boşluk** tuşlarını basılı tutun, konuşun ve bırakın. Bu komut yalnızca çevriyazıyı gösterir. `--run` seçeneği metni göreve dönüştürür. Varsayılan ses tanıma için ayrı bir OpenAI anahtarı gerekir.
+- **Bas konuş** — `.\skynet.exe listen --lang tr` ile **Ctrl + Boşluk** tuşlarını basılı tutun, konuşun ve bırakın. Bu komut yalnızca çevriyazıyı gösterir. `--run` seçeneği metni göreve dönüştürür. Varsayılan ses tanıma OpenAI anahtarı ister. DeepSeek anahtarıyla kullanmak için `--stt deepseek:asr` ekleyin.
+- **Tuşsuz sohbet** — `.\skynet.exe listen --run --hands-free` mikrofonu açık tutar. “Skynet, …” diye konuşun, cevabını dinleyin, devam edin.
 - **Sesli yanıtlar** — `.\skynet.exe say "Merhaba"` yüklü Windows seslerini kullanır. Bulut üzerinden seslendirme isteğe bağlıdır.
 - **Canlı konuşma** — `.\skynet.exe live` OpenAI Realtime, `--provider gemini` ise Gemini Live kullanır. Canlı oturum boyunca mikrofon açık kalır. Kulaklıkla söz kesmek için `--barge-in` kullanılabilir.
 - **Tarifler** — `.\skynet.exe recipes list` kayıtlı görevleri listeler. Uygun bir tarif eşleştiğinde Skynet daha önce başarılı olan adımları yeniden kullanabilir.
@@ -125,7 +134,7 @@ Planı kontrol ettikten sonra görevi gerçekten çalıştırmak isterseniz aşa
 
 ## Gizlilik ve güvenlik
 
-**Deneme modu da bulut modeline veri gönderebilir.** Görev metni, pencerenin erişilebilirlik bilgileri ve ayarlarınıza bağlı olarak ekran görüntüleri sağlayıcıya iletilebilir. Bulut üzerinden ses tanımada ses verisi de iletilir. Hassas içerik bulunan pencereleri kapatın.
+**Deneme modu da bulut modeline veri gönderebilir.** Görev metni, pencerenin erişilebilirlik bilgileri ve ayarlarınıza bağlı olarak ekran görüntüleri sağlayıcıya iletilebilir. Bulut üzerinden ses tanımada ses verisi de iletilir. **Tuşsuz sohbette odadaki bütün konuşmalar, başkalarınınki de, ses tanıma hizmetine gider.** Hassas içerik bulunan pencereleri kapatın.
 
 İlk denemeleri yalnızca örnek uygulamayla sınırlamak için `%APPDATA%\Skynet\skynet.toml` dosyasındaki ilgili alanları aşağıdaki gibi ayarlayabilirsiniz. Aynı bölüm zaten varsa mevcut değerleri düzenleyin.
 
@@ -149,14 +158,14 @@ Bu örnek ekran görüntülerini kapatır. İzin verilen pencerenin metinleri mo
 
 [Ayarlar ve komutlar](docs/10-CONFIG.md) · [Güvenlik kuralları](docs/06-SAFETY.md) · [Jarvis profilinden geçiş](docs/10-CONFIG.md#profile-compatibility)
 
-## Masaüstü önizlemesi
+## Ekran görüntüleri
 
 <p>
-  <img src="docs/images/panel-tr.png" height="390" alt="Skynet Türkçe panel önizlemesi ve dört çalışma modu">
-  <img src="docs/images/models-tr.png" height="390" alt="Koyu temada sağlayıcı, bölge ve model seçimi">
+  <img src="docs/images/voice-tr.png" width="410" alt="Tuşsuz sohbet seçimi ve mikrofon izni">
+  <img src="docs/images/settings-tr.png" width="410" alt="Model ve konuşma tanıma ayarları">
 </p>
 
-Türkçe ve İngilizce önizlemeyi kaynak kodundan açmak için Node.js 24 kurulu bir bilgisayarda aşağıdaki komutları çalıştırın. Tarayıcı önizlemesi Windows’u yönetmez, mikrofonu açmaz ve ayarları kaydetmez.
+Görüntüler örnek metinlerle alınmıştır. Yapım aşamasındaki Tauri arayüzünün Türkçe ve İngilizce önizlemesini kaynak kodundan açmak için Node.js 24 kurulu bir bilgisayarda aşağıdaki komutları çalıştırın. Tarayıcı önizlemesi Windows’u yönetmez, mikrofonu açmaz ve ayarları kaydetmez.
 
 ```powershell
 node apps/skynet-desktop/build.mjs

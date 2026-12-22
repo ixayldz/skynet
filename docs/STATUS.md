@@ -79,7 +79,6 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
   merged; the fourth lost its connection (see T7.10). OpenAI and Gemini planners asked for the
   default `medium` reasoning; they now ask for `low`. Model catalog and [comparison](MODELS.md) updated from the vendors'
   pages. Still to check by hand: the panel during a real task, and voice with a real microphone and `deepseek:asr`.
-  README text and pictures still describe the published alpha.5; change them with the next release.
 - [m] T7.8 Spoken task end to end. Questions of the planner are shown, spoken and answered by the next sentence; a task
   with an answer is never saved as a routine. The confirmation pill and its buttons follow the language. File
   Explorer's rename box no longer counts as a password field. The talk key works from software keyboards while Skynet

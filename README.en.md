@@ -1,6 +1,6 @@
 # Skynet
 
-[Türkçe](README.md) · [Windows x64 portable alpha](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.5)
+[Türkçe](README.md) · [Windows x64 portable alpha](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.6)
 
 **Talk to your PC. It does the work.**
 A fast, open, model-agnostic voice + screen agent for Windows, written in Rust.
@@ -15,14 +15,19 @@ A fast, open, model-agnostic voice + screen agent for Windows, written in Rust.
   anything irreversible, screen text is treated as data (never as instructions), and **Esc twice stops everything**.
 - **Turkish and English** for voice, typing and replies.
 
+<img src="docs/images/panel-tr.png" width="820" alt="The Skynet panel while it listens (Turkish)">
+
 > **Status: alpha.** The CLI works end to end (text and push-to-talk tasks, overlay, guide mode, reflexes, recipes,
-> MCP server, live voice sessions, MSIX packaging). The alpha.5 ZIP includes the native Windows panel and CLI.
+> MCP server, live voice sessions, MSIX packaging). The alpha.6 ZIP includes the native Windows panel and CLI.
 > Local Whisper and the ONNX decision model are pending.
 
 Launch `skynet-desktop.exe` or `skynet.exe desktop`. Choose a planner and language in Settings, review a task in
 Dry run, then switch to its window within three seconds. Even simulations can send screen data to a cloud provider.
-The panel can also take spoken tasks: start **Speak a task**, click the target window, hold Ctrl+Space and
-talk (needs an OpenAI key for speech recognition). Answer its questions and confirmations the same way. Skynet lists
+The panel can also take spoken tasks: press **Speak**, choose a way, then click the target window and talk.
+**With the key**, hold Ctrl+Space to talk, answer questions and confirm. **Without a key**, the microphone stays on for the
+session: start with "Skynet, …"; for 30 seconds after an answer the name is not needed, and only "Skynet yes" approves a
+risky step by voice. All speech in the room then goes to the recognition service. Recognition works with a DeepSeek or
+an OpenAI key (Settings, Speech recognition). Skynet remembers your last request, so "the same for Mehmet" works. It lists
 the files it wrote and does not count a task as done while the file is missing or in another place. Drive mode explains itself and can be turned on when first chosen.
 Closing the window keeps the tray icon active. Right-click it to stop a task or quit. Routines supports editing
 UI Automation steps. Scheduled tasks queue for review, including missed occurrences at startup.
@@ -54,7 +59,7 @@ operate Windows, record audio, store keys or write settings. The release executa
 
 ## Install
 
-- **Portable ZIP** — Extract the Windows x64 archive from [Releases](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.5). Launch `skynet-desktop.exe` for the desktop panel. For the CLI, open PowerShell in the extracted folder and run `.\skynet.exe --help`. Use `.\skynet.exe` in place of `skynet` in the examples below unless the folder is on PATH. This alpha is unsigned. Check the published SHA-256 digest before running it. Microsoft Visual C++ Redistributable x64 may be required.
+- **Portable ZIP** — Extract the Windows x64 archive from [Releases](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.6). Launch `skynet-desktop.exe` for the desktop panel. For the CLI, open PowerShell in the extracted folder and run `.\skynet.exe --help`. Use `.\skynet.exe` in place of `skynet` in the examples below unless the folder is on PATH. This alpha is unsigned. Check the published SHA-256 digest before running it. Microsoft Visual C++ Redistributable x64 may be required.
 - **From source:** Windows 10 2004+ or Windows 11, Rust stable (MSVC), Visual Studio Build Tools with
   "Desktop development with C++":
   ```
@@ -74,10 +79,11 @@ skynet run "Notepad'ı aç ve merhaba yaz"                       # dry-run: show
 skynet run "Notepad'ı aç ve merhaba yaz" --mode background     # does it (asks first)
 skynet run "how do I turn on dark mode?" --mode guide          # shows you on screen, does not act
 skynet listen --run --mode background                          # hold Ctrl+Space and speak (needs an STT key)
+skynet listen --run --hands-free --stt deepseek:asr            # no key to hold: "Skynet, ..." (dry-run)
 ```
 
 The planner model comes from `skynet.toml` (`[models] planner`, default `anthropic:claude-sonnet-5-5`); set it to the
-vendor whose key you stored, e.g. `planner = "deepseek:deepseek-flash"`, or pass `--planner vendor:model` to a task. Configuration reference: [`docs/10-CONFIG.md`](docs/10-CONFIG.md).
+vendor whose key you stored, e.g. `planner = "deepseek:deepseek-flash"`, or pass `--planner vendor:model` to a task. [`docs/MODELS.md`](docs/MODELS.md) compares the current models. Configuration reference: [`docs/10-CONFIG.md`](docs/10-CONFIG.md).
 
 ## Modes
 

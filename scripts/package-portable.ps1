@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [ValidatePattern('\A[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?\z')]
-    [string]$Version = '0.1.0-alpha.5'
+    [string]$Version = '0.1.0-alpha.6'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -65,6 +65,10 @@ Skynet | Windows 10/11 x64 | Taşınabilir ön sürüm
 4. Model seçimi ve API anahtarı ayarları için README.md dosyasına bakın.
    Bulut modelleri deneme modunda bile ekran içeriğini alabilir ve ücretli olabilir.
    Canlı görevleri durdurmak için Esc tuşuna art arda iki kez basın.
+
+5. Konuşarak kullanmak için Görev sekmesinde "Sesle söyle" düğmesine basın.
+   Ses tanıma DeepSeek veya OpenAI anahtarıyla çalışır. Ayarlar > Konuşma
+   tanıma bölümünden seçin. Tuşsuz sohbette mikrofon oturum boyunca açıktır.
 
 skynet-fixture.exe test uygulamasıdır. Normal kullanımda açmanız gerekmez.
 '@ | Set-Content -LiteralPath $quickStart -Encoding UTF8

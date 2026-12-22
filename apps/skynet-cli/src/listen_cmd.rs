@@ -29,7 +29,7 @@ use crate::run_cmd::{
 };
 use crate::stt_cmd::{build_stt, check_stt_key};
 use crate::terminal::Terminal;
-use crate::{EnvironmentError, TaskStopped, UsageError};
+use crate::{EnvironmentError, TaskStopped};
 
 /// Options of `skynet listen`.
 pub struct ListenArgs<'a> {
@@ -281,7 +281,7 @@ fn microphone(device: &str) -> anyhow::Result<Arc<dyn AudioSource>> {
     #[cfg(debug_assertions)]
     if let Some(path) = std::env::var_os("SKYNET_MIC_WAV") {
         let (samples, _) = skynet_audio::decode_wav(&std::fs::read(path)?)
-            .map_err(|e| UsageError(e.to_string()))?;
+            .map_err(|e| crate::UsageError(e.to_string()))?;
         return Ok(Arc::new(Tape(Arc::new(samples))));
     }
     Ok(Arc::new(MicSource::new(device)))
