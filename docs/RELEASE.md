@@ -24,7 +24,8 @@ Portable installs update manually. App Installer applies only to users who insta
 
 ## Website
 
-<https://ixayldz.github.io/skynet/> serves the `gh-pages` branch, which holds only the content of `site/`. After a change to `site/` on `main`:
+<https://ixayldz.github.io/skynet/> serves the `gh-pages` branch, which holds only the content of `site/`. The page links to one release ZIP and
+shows copies of `docs/images/*-tr.png`; update both with every release. After a change to `site/` on `main`:
 
 ```powershell
 git push origin "$(git subtree split --prefix site HEAD):refs/heads/gh-pages"
