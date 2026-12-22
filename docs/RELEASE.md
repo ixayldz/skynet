@@ -22,6 +22,14 @@ The [alpha.6 prerelease](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-a
 Check for all three binaries (`skynet-desktop.exe`, `skynet.exe`, `skynet-fixture.exe`) and both licenses.
 Portable installs update manually. App Installer applies only to users who installed from the signed feed.
 
+## Website
+
+<https://ixayldz.github.io/skynet/> serves the `gh-pages` branch, which holds only the content of `site/`. After a change to `site/` on `main`:
+
+```powershell
+git push origin "$(git subtree split --prefix site HEAD):refs/heads/gh-pages"
+```
+
 ## Build a package
 
 ```

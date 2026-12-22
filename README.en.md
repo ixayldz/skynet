@@ -1,6 +1,6 @@
 # Skynet
 
-[Türkçe](README.md) · [Windows x64 portable alpha](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.6)
+[Türkçe](README.md) · [Website (Turkish)](https://ixayldz.github.io/skynet/) · [Windows x64 portable alpha](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.6)
 
 **Talk to your PC. It does the work.**
 A fast, open, model-agnostic voice + screen agent for Windows, written in Rust.
@@ -117,7 +117,7 @@ answers aloud, looks at the window you choose and acts through the same safety g
 ## Documentation
 
 - Users: this README, [`docs/10-CONFIG.md`](docs/10-CONFIG.md), [`docs/06-SAFETY.md`](docs/06-SAFETY.md),
-  [`docs/RELEASE.md`](docs/RELEASE.md). Website source: [`site/`](site/).
+  [`docs/RELEASE.md`](docs/RELEASE.md). [Website](https://ixayldz.github.io/skynet/), source in [`site/`](site/).
 - Contributors and coding agents: start with [`AGENTS.md`](AGENTS.md), then [`docs/00-VISION.md`](docs/00-VISION.md).
 
 ## License

@@ -6,7 +6,7 @@
 [![Sürüm](https://img.shields.io/badge/0.1.0-alpha.6-b45309)](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.6)
 [![Lisans](https://img.shields.io/badge/lisans-MIT-16803c)](LICENSE)
 
-[**Windows için indir**](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.6/Skynet-0.1.0-alpha.6-windows-x64.zip) · [Hızlı başlangıç](#hızlı-başlangıç) · [Gizlilik](#gizlilik-ve-güvenlik) · [Geliştirici belgeleri](#geliştiriciler-için) · [English](README.en.md)
+[**Windows için indir**](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.6/Skynet-0.1.0-alpha.6-windows-x64.zip) · [Web sitesi](https://ixayldz.github.io/skynet/) · [Hızlı başlangıç](#hızlı-başlangıç) · [Gizlilik](#gizlilik-ve-güvenlik) · [Geliştirici belgeleri](#geliştiriciler-için) · [English](README.en.md)
 
 Skynet’e “Arama kutusuna kedi yaz ve ara” gibi bir görev verin. Skynet, Windows UI Automation üzerinden pencerenin düğmelerini ve metin alanlarını bulur. Seçtiğiniz modele ve çalışma moduna göre adımları gösterebilir, ekranda yol tarif edebilir veya desteklenen işlemleri sizin için yapabilir. Önceki isteğinizi hatırlar: “Aynısını Mehmet için yap” diyebilirsiniz.
 
