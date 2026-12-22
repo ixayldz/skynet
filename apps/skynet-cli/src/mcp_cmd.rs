@@ -99,7 +99,7 @@ pub fn mcp(args: &McpArgs<'_>) -> anyhow::Result<()> {
         uia: Uia::spawn()?,
         killed: Arc::clone(&killed),
         confirm,
-        voice_answers: false,
+        voice_answers: crate::confirm::VoiceAnswers::Off,
         // Unconfirmed recipes would ask on the terminal, which is the protocol channel here.
         use_recipes: false,
         no_model: false,

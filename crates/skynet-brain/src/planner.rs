@@ -124,6 +124,10 @@ pub trait Speaker: Send + Sync {
     fn speak(&self, text: &str);
     /// Stops speaking at once (barge-in, kill switch).
     fn stop(&self);
+    /// Something is being spoken or about to be; a hands-free session does not listen then.
+    fn is_speaking(&self) -> bool {
+        false
+    }
 }
 
 /// Planner configuration (`[brain]`, `[settle]`).

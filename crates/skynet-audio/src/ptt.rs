@@ -195,32 +195,42 @@ impl PushToTalk {
             Ok(Err(err)) => return VoiceEvent::Failed(err.to_string()),
             Err(err) => return VoiceEvent::Failed(format!("VAD task failed: {err}")),
         };
-        #[allow(clippy::cast_precision_loss)]
-        let seconds = speech.len() as f32 / SAMPLE_RATE as f32;
-        let _ = events.send(VoiceEvent::Transcribing { seconds }).await;
-        let mut session = match self.stt.start(self.lang).await {
-            Ok(session) => session,
-            Err(err) => return VoiceEvent::Failed(err.to_string()),
-        };
-        if session.audio_tx.send(speech).await.is_err() {
-            return VoiceEvent::Failed("speech recognition stopped".to_owned());
-        }
-        drop(session.audio_tx);
-        while let Some(event) = session.events.recv().await {
-            match event {
-                SttEvent::Partial(text) => {
-                    // Best-effort, like STT partials: never block the final transcript.
-                    let _ = events.try_send(VoiceEvent::Partial(text));
-                }
-                SttEvent::Final { text, lang, .. } => {
-                    if text.trim().is_empty() {
-                        return VoiceEvent::NoSpeech;
-                    }
-                    return VoiceEvent::Transcript { text, lang };
-                }
-                SttEvent::Error(message) => return VoiceEvent::Failed(message),
-            }
-        }
-        VoiceEvent::Failed("speech recognition ended without a result".to_owned())
+        transcribe(self.stt.as_ref(), self.lang, speech, events).await
     }
+}
+
+/// Sends one utterance to `stt` and returns how that ended; progress goes to `events`.
+pub(crate) async fn transcribe(
+    stt: &dyn Stt,
+    lang: LangHint,
+    speech: Vec<f32>,
+    events: &mpsc::Sender<VoiceEvent>,
+) -> VoiceEvent {
+    #[allow(clippy::cast_precision_loss)]
+    let seconds = speech.len() as f32 / SAMPLE_RATE as f32;
+    let _ = events.send(VoiceEvent::Transcribing { seconds }).await;
+    let mut session = match stt.start(lang).await {
+        Ok(session) => session,
+        Err(err) => return VoiceEvent::Failed(err.to_string()),
+    };
+    if session.audio_tx.send(speech).await.is_err() {
+        return VoiceEvent::Failed("speech recognition stopped".to_owned());
+    }
+    drop(session.audio_tx);
+    while let Some(event) = session.events.recv().await {
+        match event {
+            SttEvent::Partial(text) => {
+                // Best-effort, like STT partials: never block the final transcript.
+                let _ = events.try_send(VoiceEvent::Partial(text));
+            }
+            SttEvent::Final { text, lang, .. } => {
+                if text.trim().is_empty() {
+                    return VoiceEvent::NoSpeech;
+                }
+                return VoiceEvent::Transcript { text, lang };
+            }
+            SttEvent::Error(message) => return VoiceEvent::Failed(message),
+        }
+    }
+    VoiceEvent::Failed("speech recognition ended without a result".to_owned())
 }

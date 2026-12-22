@@ -57,6 +57,13 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
   (before: 5 of 6 failures said done). The eval runner now waits for closed windows before the next attempt.
   Final checks on Windows: formatting, workspace Clippy with denied warnings, 704 tests passed (703 + 1 doc), 0 failed,
   17 ignored. Committed together with T7.8 because both change the planner and the voice session.
+- [m] T7.11 Hands-free conversation (`08-AUDIO.md` §5). Tried end to end with synthetic Turkish speech played into a debug
+  build, DeepSeek for speech and planning, dry run on the fixture window: a greeting, "Skynet, not alanına Ayşe yaz" and
+  "Aynısını Mehmet için yap" ran in a row; "Yarın sinemaya gidelim mi" 40 s later was dropped. The first try found two
+  mistakes, both fixed: any sentence counted as an answer for 60 s, and "SkyNet,not" hid the name. To check by hand
+  (panel › Sesle söyle › Tuşsuz sohbet): a real microphone and room noise, spoken answers through the speakers without
+  Skynet hearing itself, a risky step approved with "Skynet evet" and not with "evet", and Esc twice closing the
+  microphone.
 - [m] T7.10 Natural conversation (`07-BRAIN.md` §10). The session memory of the spec did not exist: every request started
   from nothing. The planner now gets the last request and its result for ten minutes, answers small talk and questions
   with `done "<answer>"`, and a voice session shows and speaks that answer (before, the panel only wrote "Finished").

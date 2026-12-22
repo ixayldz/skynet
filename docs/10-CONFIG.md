@@ -152,7 +152,7 @@ Raw input, launching apps, and pixel fallbacks are unavailable while private mod
 | `skynet act "<line>" [--mode m]` | snapshot foreground window, run one IR line through gate + executor | 0/1 |
 | `skynet guard test` | shows hook events live; Esc×2 prints KILL | 0 |
 | `skynet run "<task>" [--mode dry-run\|background\|drive\|guide] [--planner p] [--decider d] [--hwnd H] [--no-overlay] [--no-reflex]` | run a task; short commands ("aşağı kaydır", "yeni sekme", "dur") run as reflexes without a model (`--no-reflex` sends everything to the planner) | 1/4 |
-| `skynet listen [--run] [--mode m] [--planner p] [--stt s] [--lang auto\|tr\|en] [--hwnd H]` | push-to-talk: hold `[hotkeys] push_to_talk`, speak, release → transcript (and a task with `--run`); replaces the planned `run --voice` | 2 |
+| `skynet listen [--run [--hands-free]] [--mode m] [--planner p] [--stt s] [--lang auto\|tr\|en] [--hwnd H]` | push-to-talk: hold `[hotkeys] push_to_talk`, speak, release → transcript (and a task with `--run`); `--hands-free` keeps the microphone open instead (`08-AUDIO.md` §5); replaces the planned `run --voice` | 2 |
 | `skynet stt <file.wav> [--stt s] [--lang l] [--no-trim]` | transcribe a recording (VAD-trimmed) | 2 |
 | `skynet say "<text>" [--lang tr\|en\|auto] [--stop-after ms]` / `skynet say --voices` | speak with a Windows voice / list voices; `--stop-after` prints how fast playback stops | 2 |
 | `skynet mic list` / `skynet mic record [--seconds n] [--out f.wav] [--device d]` | list microphones / record a 16 kHz WAV | 2 |

@@ -72,6 +72,15 @@ impl Panel {
         theme::card(theme::tint(Phase::Listening)).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(RichText::new(t("Speak a task", "Görevi sesle ver")).size(18.));
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut self.hands_free, false, t("With the key", "Tuşla"));
+                ui.selectable_value(&mut self.hands_free, true, t("Without a key", "Tuşsuz sohbet"));
+            });
+            if self.hands_free {
+                hands_free_text(ui, self.tr, &service);
+                self.voice_buttons(ui);
+                return;
+            }
             ui.label(if self.tr {
                 format!("{hotkey} tuşunu basılı tutup konuşun, bırakınca görev seçili modda öndeki pencerede başlar.")
             } else {
@@ -82,18 +91,23 @@ impl Panel {
             } else {
                 format!("The microphone is on only while the key is held. The recording is sent to {service} to be transcribed. Each spoken task starts without another question, risky steps still ask. Press Esc twice to end.")
             });
-            ui.horizontal_wrapped(|ui| {
-                let start = t(
-                    "Allow microphone and screen, start",
-                    "Mikrofona ve ekrana izin ver, başlat",
-                );
-                if theme::primary(ui, !self.drive_blocked(), start).clicked() {
-                    self.launch_voice(ui.ctx());
-                }
-                if ui.button(t("Cancel", "İptal")).clicked() {
-                    self.voice = false;
-                }
-            });
+            self.voice_buttons(ui);
+        });
+    }
+
+    fn voice_buttons(&mut self, ui: &mut Ui) {
+        let t = translate(self.tr);
+        ui.horizontal_wrapped(|ui| {
+            let start = t(
+                "Allow microphone and screen, start",
+                "Mikrofona ve ekrana izin ver, başlat",
+            );
+            if theme::primary(ui, !self.drive_blocked(), start).clicked() {
+                self.launch_voice(ui.ctx());
+            }
+            if ui.button(t("Cancel", "İptal")).clicked() {
+                self.voice = false;
+            }
         });
     }
 
@@ -114,6 +128,7 @@ impl Panel {
         };
         let lang = if self.tr { "tr" } else { "en" };
         let mode = self.mode;
+        let hands_free = self.hands_free;
         let repaint = ctx.clone();
         // The window stays open: it shows what was heard and what is being done.
         let worker = thread::spawn(move || {
@@ -128,6 +143,7 @@ impl Panel {
                     hwnd: None,
                     yes: false,
                     no_overlay: false,
+                    hands_free,
                 },
                 host,
             );
@@ -139,6 +155,26 @@ impl Panel {
             updates,
             worker,
             voice: true,
+            hands_free,
         });
     }
+}
+
+/// What an open microphone means, before the person allows it.
+fn hands_free_text(ui: &mut Ui, tr: bool, service: &str) {
+    ui.label(if tr {
+        "Konuşun, Skynet yapsın ve cevap versin. Söze \"Skynet\" diye başlayın; cevabından sonra 30 saniye adını söylemeniz gerekmez."
+    } else {
+        "Speak, and Skynet acts and answers. Start with \"Skynet\"; for 30 seconds after its answer the name is not needed."
+    });
+    ui.label(if tr {
+        format!("Mikrofon oturum bitene kadar açık kalır. Odada duyulan her konuşma, başkalarınınki de, yazıya çevrilmek için {service} adresine gönderilir. Skynet konuşurken dinlemez.")
+    } else {
+        format!("The microphone stays on until the session ends. All speech in the room, other people's too, is sent to {service} to be transcribed. Skynet does not listen while it speaks.")
+    });
+    ui.label(if tr {
+        "Görevler ayrıca sorulmadan başlar. Riskli adımları yalnızca \"Skynet evet\" ya da tıklama onaylar. Bitirmek için iki kez Esc'e basın."
+    } else {
+        "Tasks start without another question. Only \"Skynet yes\" or a click approves a risky step. Press Esc twice to end."
+    });
 }

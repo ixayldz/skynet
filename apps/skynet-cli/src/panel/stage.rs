@@ -137,11 +137,15 @@ impl Panel {
                 .layout(Layout::top_down(Align::Center)),
         );
         text.spacing_mut().item_spacing.y = 4.;
-        let voice_ready = self.job.as_ref().is_some_and(|job| job.voice) && phase == Phase::Idle;
-        let title = if voice_ready {
-            translate(self.tr)("Hold the key and speak", "Tuşu basılı tutup konuşun")
-        } else {
-            line(phase, self.tr)
+        let t = translate(self.tr);
+        let title = match &self.job {
+            Some(job) if job.hands_free && phase == Phase::Idle => {
+                t("Speak to me", "Konuşabilirsin")
+            }
+            Some(job) if job.voice && phase == Phase::Idle => {
+                t("Hold the key and speak", "Tuşu basılı tutup konuşun")
+            }
+            _ => line(phase, self.tr),
         };
         text.label(
             RichText::new(title)

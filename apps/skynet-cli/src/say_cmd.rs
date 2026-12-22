@@ -79,6 +79,8 @@ pub(crate) struct TtsSpeaker {
     runtime: tokio::runtime::Handle,
     parent: CancellationToken,
     current: Mutex<CancellationToken>,
+    /// Lines being spoken; a replaced line may still be ending.
+    active: Arc<()>,
 }
 
 impl TtsSpeaker {
@@ -94,6 +96,7 @@ impl TtsSpeaker {
             runtime,
             current: Mutex::new(parent.child_token()),
             parent,
+            active: Arc::new(()),
         }
     }
 
@@ -114,7 +117,10 @@ impl Speaker for TtsSpeaker {
         let tts = Arc::clone(&self.tts);
         let text = text.to_owned();
         let lang = self.lang;
+        // Counted before the task starts, dropped with it however it ends.
+        let active = Arc::clone(&self.active);
         self.runtime.spawn(async move {
+            let _active = active;
             if let Err(err) = tts.speak(&text, lang, cancel).await {
                 eprintln!("skynet: cannot speak: {err}");
             }
@@ -126,6 +132,10 @@ impl Speaker for TtsSpeaker {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .cancel();
+    }
+
+    fn is_speaking(&self) -> bool {
+        Arc::strong_count(&self.active) > 1
     }
 }
 
@@ -255,7 +265,9 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn stop_silences_within_150_ms() {
         let (speaker, mut cancelled) = speaker(&CancellationToken::new());
+        assert!(!speaker.is_speaking());
         speaker.speak("Uzun bir cevap okunuyor.");
+        assert!(speaker.is_speaking());
         tokio::time::sleep(Duration::from_millis(50)).await;
         let asked = Instant::now();
         speaker.stop();

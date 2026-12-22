@@ -89,14 +89,40 @@ pub(crate) fn parse_yes_no(text: &str) -> Option<bool> {
     }
 }
 
+/// How a spoken yes/no reaches an open confirmation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VoiceAnswers {
+    /// Nothing listens.
+    Off,
+    /// While the talk key is held.
+    Key,
+    /// Hands-free: a yes needs Skynet's name, because anyone in the room can be heard.
+    Named,
+}
+
+impl VoiceAnswers {
+    /// How to answer, for the terminal prompt.
+    pub(crate) const fn hint(self) -> &'static str {
+        match self {
+            Self::Off => "y/N or the pill",
+            Self::Key => "y/N, the pill, or hold the talk key and say yes/no",
+            Self::Named => "y/N, the pill, or say \"Skynet yes\" / no",
+        }
+    }
+}
+
 /// The question Skynet speaks when TTS is on. It asks for a spoken answer only when
 /// something is listening (`skynet listen`); otherwise it points to the pill or terminal.
-fn spoken_question(language: Language, voice_answers: bool) -> &'static str {
+fn spoken_question(language: Language, voice_answers: VoiceAnswers) -> &'static str {
     match (language, voice_answers) {
-        (Language::En, true) => "Should I do it? Hold the talk key and say yes or no.",
-        (Language::En, false) => "Should I do it? Click Now or Cancel.",
-        (_, true) => "Onaylıyor musun? Konuşma tuşunu basılı tutup evet ya da hayır de.",
-        (_, false) => "Onaylıyor musun? Şimdi ya da İptal'e tıkla.",
+        (Language::En, VoiceAnswers::Named) => "Should I do it? Say Skynet yes, or no.",
+        (Language::En, VoiceAnswers::Key) => "Should I do it? Hold the talk key and say yes or no.",
+        (Language::En, VoiceAnswers::Off) => "Should I do it? Click Now or Cancel.",
+        (_, VoiceAnswers::Named) => "Onaylıyor musun? Skynet evet ya da hayır de.",
+        (_, VoiceAnswers::Key) => {
+            "Onaylıyor musun? Konuşma tuşunu basılı tutup evet ya da hayır de."
+        }
+        (_, VoiceAnswers::Off) => "Onaylıyor musun? Şimdi ya da İptal'e tıkla.",
     }
 }
 
@@ -106,7 +132,7 @@ pub(crate) struct HubConfirmer {
     terminal: Arc<Terminal>,
     speaker: Option<Arc<dyn Speaker>>,
     language: Language,
-    voice_answers: bool,
+    voice_answers: VoiceAnswers,
     timeout: Option<Duration>,
 }
 
@@ -117,7 +143,7 @@ impl HubConfirmer {
         terminal: Arc<Terminal>,
         speaker: Option<Arc<dyn Speaker>>,
         language: Language,
-        voice_answers: bool,
+        voice_answers: VoiceAnswers,
         timeout: Duration,
     ) -> Self {
         Self {
@@ -143,7 +169,7 @@ pub(crate) async fn ask_with_hub(
     terminal: &Terminal,
     speaker: Option<&Arc<dyn Speaker>>,
     language: Language,
-    voice_answers: bool,
+    voice_answers: VoiceAnswers,
     timeout: Option<Duration>,
     cancel: Option<&CancellationToken>,
     prompt: &str,
@@ -185,11 +211,7 @@ pub(crate) async fn ask_with_hub(
 impl Confirmer for HubConfirmer {
     async fn confirm(&self, gated: &GatedAction) -> bool {
         let line = serialize_line(gated.action());
-        let how = if self.voice_answers {
-            "y/N, the pill, or hold the talk key and say yes/no"
-        } else {
-            "y/N or the pill"
-        };
+        let how = self.voice_answers.hint();
         let prompt = format!("confirm `{line}`: {} ({how})", gated.verdict().reason);
         let approved = ask_with_hub(
             &self.hub,
@@ -228,9 +250,10 @@ mod tests {
 
     #[test]
     fn the_spoken_question_asks_for_voice_only_when_listening() {
-        assert!(spoken_question(Language::Tr, true).contains("evet"));
-        assert!(!spoken_question(Language::Tr, false).contains("evet"));
-        assert!(!spoken_question(Language::En, false).contains("yes"));
+        assert!(spoken_question(Language::Tr, VoiceAnswers::Key).contains("evet"));
+        assert!(!spoken_question(Language::Tr, VoiceAnswers::Off).contains("evet"));
+        assert!(!spoken_question(Language::En, VoiceAnswers::Off).contains("yes"));
+        assert!(spoken_question(Language::Tr, VoiceAnswers::Named).contains("Skynet evet"));
     }
 
     #[tokio::test]
@@ -255,7 +278,7 @@ mod tests {
             &terminal,
             None,
             Language::En,
-            false,
+            VoiceAnswers::Off,
             Some(Duration::from_secs(5)),
             None,
             "run?",
@@ -280,7 +303,7 @@ mod tests {
             &terminal,
             None,
             Language::En,
-            false,
+            VoiceAnswers::Off,
             Some(Duration::from_millis(20)),
             None,
             "run?",
@@ -301,7 +324,7 @@ mod tests {
             &terminal,
             None,
             Language::En,
-            false,
+            VoiceAnswers::Off,
             None,
             Some(&cancel),
             "run?",

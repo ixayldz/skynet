@@ -71,6 +71,19 @@ If the hold is shorter than 250 ms, treat it as a tap: toggle the panel instead 
 Where a transcript goes, in this order: a yes/no answer while a confirmation waits, a stop command, the answer to an
 open question of the planner, and only then a new task.
 
+### Hands-free session (T7.11, `skynet listen --run --hands-free`, panel: Sesle söyle › Tuşsuz sohbet)
+- Off by default and chosen for each session. The panel says that the microphone stays on and that all speech in the room
+  goes to the recognition service. The microphone sign stays on the overlay for the whole session.
+- `HandsFree` (`hands_free.rs`) reads the microphone every 100 ms and cuts sentences with the VAD: at least 192 ms of
+  speech, ended by 800 ms of silence, 25 s at most. The 500 ms of §2 cut people off while they were thinking.
+- While Skynet speaks and 400 ms after, the input is thrown away. So a voice cannot interrupt it here; the talk key does.
+- `conversation.rs` decides who is meant. A sentence counts when it has the name ("Skynet, …", "… Skynet"), or when it
+  begins within 30 s after the session start, an answer, a question of Skynet, or a press of the talk key. Everything
+  else is dropped without being shown or logged. While a task runs only the name, "dur" and an answer to its question
+  count. The name alone is answered with "Efendim?".
+- Recognition writes the name in several ways ("SkyNet,not", "Sky Net", "Merhabas Kaynet"); the known ones are a list.
+- Debug builds play the file in `SKYNET_MIC_WAV` instead of the microphone, to try a whole session without a person.
+
 ## 6. Live session (`skynet live`, Phase 5, T5.5)
 - `skynet live [--provider openai[:model]|gemini[:model]] [--mode M] [--hwnd H] [--voice V] [--barge-in] [--images]`.
   Asks before starting (`--yes` skips), needs the Esc×2 guard in every mode (it listens and may act), shows the mic

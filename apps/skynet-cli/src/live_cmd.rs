@@ -132,7 +132,7 @@ pub fn live(args: &LiveArgs<'_>) -> anyhow::Result<()> {
         killed,
         speaker: None,
         confirm,
-        voice_answers: false,
+        voice_answers: crate::confirm::VoiceAnswers::Off,
         use_recipes: false,
         no_model: false,
         terminal_answers: true,

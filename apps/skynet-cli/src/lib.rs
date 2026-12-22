@@ -21,6 +21,7 @@ mod artifact;
 mod asking;
 mod compare;
 mod confirm;
+mod conversation;
 mod desktop;
 mod doctor;
 mod eval_cmd;
@@ -235,6 +236,9 @@ enum Command {
         /// Do not draw highlights and toasts on screen.
         #[arg(long)]
         no_overlay: bool,
+        /// Keep the microphone open: say "Skynet, …" instead of holding the talk key.
+        #[arg(long, requires = "run")]
+        hands_free: bool,
     },
     /// Speak text with a Windows voice.
     Say {
@@ -542,6 +546,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             hwnd,
             yes,
             no_overlay,
+            hands_free,
         }) => listen_cmd::listen(&listen_cmd::ListenArgs {
             run,
             mode,
@@ -552,6 +557,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             hwnd,
             yes,
             no_overlay,
+            hands_free,
         }),
         Some(Command::Say {
             text,

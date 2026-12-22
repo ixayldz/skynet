@@ -368,7 +368,7 @@ pub(crate) struct TaskContext {
     /// Pending confirmations, answered by the pill, the terminal or voice.
     pub confirm: Arc<ConfirmHub>,
     /// Whether spoken yes/no answers are heard (`skynet listen`).
-    pub voice_answers: bool,
+    pub voice_answers: crate::confirm::VoiceAnswers,
     /// Match saved recipes before asking the planner (`--no-recipe` turns it off).
     pub use_recipes: bool,
     pub no_model: bool,
@@ -458,11 +458,7 @@ impl TaskContext {
                 .first()
                 .map_or(recipe.id.as_str(), String::as_str);
             let question = format!("Run the saved routine `{example}` (no model call)?");
-            let how = if self.voice_answers {
-                "y/N, the pill, or hold the talk key and say yes/no"
-            } else {
-                "y/N or the pill"
-            };
+            let how = self.voice_answers.hint();
             let timeout = Duration::from_secs(15);
             let overlay = self.overlay();
             let pointer = crate::desktop::cursor_pos().unwrap_or(Point::new(0, 0));
@@ -597,6 +593,7 @@ impl TaskContext {
                 speaker: self.speaker.clone(),
                 updates: self.updates.clone(),
                 turkish: crate::desktop::is_turkish(self.config.language),
+                hands_free: self.voice_answers == crate::confirm::VoiceAnswers::Named,
                 wait: crate::asking::ANSWER_WAIT,
             }) as Arc<dyn skynet_runtime::UserResponder>
         } else if self.terminal_answers {
@@ -934,7 +931,7 @@ fn run_controlled(
         screen,
         speaker,
         confirm,
-        voice_answers: false,
+        voice_answers: crate::confirm::VoiceAnswers::Off,
         use_recipes: !args.no_recipe && expected.is_none(),
         no_model: args.no_model,
         terminal_answers: !panel,

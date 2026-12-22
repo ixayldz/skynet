@@ -50,6 +50,8 @@ struct Job {
     worker: thread::JoinHandle<anyhow::Result<()>>,
     /// A push-to-talk session rather than one typed task.
     voice: bool,
+    /// The microphone stays open instead of following the talk key.
+    hands_free: bool,
 }
 
 struct Panel {
@@ -65,6 +67,8 @@ struct Panel {
     confirm: bool,
     /// The voice session's permission question is open.
     voice: bool,
+    /// The microphone stays open instead of following the talk key.
+    hands_free: bool,
     job: Option<Job>,
     progress: Vec<String>,
     quitting: bool,
@@ -134,6 +138,7 @@ pub fn open() -> anyhow::Result<()> {
                 mode,
                 confirm: false,
                 voice: false,
+                hands_free: false,
                 job: None,
                 progress: Vec::new(),
                 quitting: false,
@@ -223,6 +228,8 @@ impl Panel {
         }
         self.task = "Notun sonuna adımı yaz ve kaydet".to_owned();
         self.confirm = parts.contains(&"review");
+        self.voice = parts.contains(&"voice");
+        self.hands_free = self.voice;
     }
 
     /// Time to the next frame. The core moves only while someone can see it; otherwise the
@@ -309,6 +316,7 @@ impl Panel {
             updates,
             worker,
             voice: false,
+            hands_free: false,
         });
     }
 }

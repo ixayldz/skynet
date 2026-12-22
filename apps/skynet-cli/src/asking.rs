@@ -17,6 +17,7 @@ pub(crate) const ANSWER_WAIT: Duration = Duration::from_secs(60);
 #[derive(Default)]
 pub(crate) struct AskHub {
     pending: Mutex<Option<oneshot::Sender<String>>>,
+    asked_at: Mutex<Option<std::time::Instant>>,
 }
 
 impl AskHub {
@@ -32,6 +33,12 @@ impl AskHub {
         self.slot().as_ref().is_some_and(|open| !open.is_closed())
     }
 
+    /// When the open question was asked.
+    pub(crate) fn waiting_since(&self) -> Option<std::time::Instant> {
+        let at = *self.asked_at.lock().unwrap_or_else(PoisonError::into_inner);
+        at.filter(|_| self.is_waiting())
+    }
+
     /// Answers the open question; `false` when there is none.
     pub(crate) fn answer(&self, text: &str) -> bool {
         let open = self.slot().take();
@@ -41,6 +48,8 @@ impl AskHub {
     fn open(&self) -> oneshot::Receiver<String> {
         let (tx, rx) = oneshot::channel();
         *self.slot() = Some(tx);
+        *self.asked_at.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(std::time::Instant::now());
         rx
     }
 }
@@ -55,6 +64,8 @@ pub(crate) struct SpokenResponder {
     /// The panel's activity list.
     pub updates: Option<std::sync::mpsc::Sender<String>>,
     pub turkish: bool,
+    /// The microphone is open, so no key is needed to answer.
+    pub hands_free: bool,
     pub wait: Duration,
 }
 
@@ -70,11 +81,14 @@ impl UserResponder for SpokenResponder {
             speaker.speak(question);
         }
         if let Some(updates) = &self.updates {
-            let _ = updates.send(if self.turkish {
-                format!("Soru: {question}\nYanıt için konuşma tuşunu basılı tutup söyleyin.")
-            } else {
-                format!("Question: {question}\nHold the talk key and say the answer.")
-            });
+            let how = match (self.turkish, self.hands_free) {
+                (true, true) => "Yanıtı söyleyin.",
+                (true, false) => "Yanıt için konuşma tuşunu basılı tutup söyleyin.",
+                (false, true) => "Say the answer.",
+                (false, false) => "Hold the talk key and say the answer.",
+            };
+            let title = if self.turkish { "Soru" } else { "Question" };
+            let _ = updates.send(format!("{title}: {question}\n{how}"));
         }
         let typed = async {
             match &self.terminal {
@@ -114,6 +128,7 @@ mod tests {
             speaker: None,
             updates: None,
             turkish: true,
+            hands_free: false,
             wait,
         }
     }

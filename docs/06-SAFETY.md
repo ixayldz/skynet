@@ -128,7 +128,9 @@ refused without one or after the window moved.
 ## 4. Confirmation flow
 1. Gate returns `Confirm` → executor pauses the action queue (later lines keep being parsed and gated but not run).
 2. Overlay shows a pill at the target: "Press **Send**? Cancels in 10 s — Cancel / Now". Voice: "Gönderiyorum, onaylıyor
-   musun?" if TTS on. User answers by click, Enter/Esc, or voice "evet/hayır/yes/no".
+   musun?" if TTS on. User answers by click, Enter/Esc, or voice "evet/hayır/yes/no" while the talk key is held.
+   In a hands-free session anyone in the room can be heard, so a spoken yes only counts with the name ("Skynet evet");
+   a spoken no always counts.
 3. Timeout → **cancel** (safe default). Cancel → the planner gets `notes: user cancelled "<line>"` and must replan or ask.
 4. Every decision is written to the audit log.
 

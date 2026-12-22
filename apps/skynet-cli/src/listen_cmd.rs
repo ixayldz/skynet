@@ -3,7 +3,11 @@
 
 use std::sync::Arc;
 
-use skynet_audio::{LangHint, MicSource, PttSignal, PushToTalk, SileroVad, VoiceEvent};
+#[cfg(debug_assertions)]
+use skynet_audio::Recording;
+use skynet_audio::{
+    AudioSource, HandsFree, LangHint, MicSource, PttSignal, PushToTalk, SileroVad, VoiceEvent,
+};
 use skynet_brain::{Reflex, ReflexGrammar, Speaker, TaskOutcome, first_observe_request};
 use skynet_core::config::Language;
 use skynet_core::ir::Point;
@@ -16,7 +20,8 @@ use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::asking::AskHub;
-use crate::confirm::{ConfirmHub, parse_yes_no};
+use crate::confirm::{ConfirmHub, VoiceAnswers, parse_yes_no};
+use crate::conversation::{self, Conversation, Verdict};
 use crate::prefetch::{Partials, Prefetcher};
 use crate::run_cmd::{
     Prepared, TaskContext, check_drive_allowed, prepare, prepare_model_free, report_outcome,
@@ -24,7 +29,7 @@ use crate::run_cmd::{
 };
 use crate::stt_cmd::{build_stt, check_stt_key};
 use crate::terminal::Terminal;
-use crate::{EnvironmentError, TaskStopped};
+use crate::{EnvironmentError, TaskStopped, UsageError};
 
 /// Options of `skynet listen`.
 pub struct ListenArgs<'a> {
@@ -37,6 +42,8 @@ pub struct ListenArgs<'a> {
     pub hwnd: Option<isize>,
     pub yes: bool,
     pub no_overlay: bool,
+    /// The microphone stays open and the talk key is not needed.
+    pub hands_free: bool,
 }
 
 /// The desktop panel hosting a voice session instead of a terminal.
@@ -56,7 +63,11 @@ enum Note<'a> {
     Ready {
         hotkey: &'a str,
         run: bool,
+        hands_free: bool,
     },
+    /// Only the name was said.
+    Called,
+    YesNeedsName,
     Listening,
     Tap,
     NoSpeech,
@@ -86,6 +97,17 @@ impl Note<'_> {
     fn panel_text(&self, tr: bool) -> Option<String> {
         let t = |en: &str, turkish: &str| Some(if tr { turkish } else { en }.to_owned());
         match self {
+            Self::Ready {
+                hands_free: true, ..
+            } => t(
+                "Listening. Click the target window and speak. Later, start with \"Skynet\".",
+                "Dinliyorum. Hedef pencereye tıklayıp konuşun. Sonra söze \"Skynet\" diye başlayın.",
+            ),
+            Self::Called => t("Yes?", "Efendim?"),
+            Self::YesNeedsName => t(
+                "To approve, say \"Skynet yes\".",
+                "Onaylamak için \"Skynet evet\" deyin.",
+            ),
             Self::Ready { hotkey, .. } => Some(if tr {
                 format!("Hazır. Hedef pencereye tıklayın, {hotkey} tuşunu basılı tutup konuşun.")
             } else {
@@ -126,7 +148,14 @@ impl Note<'_> {
 
     fn print(&self) {
         match self {
-            Self::Ready { hotkey, run } => eprintln!(
+            Self::Ready {
+                hands_free: true, ..
+            } => eprintln!(
+                "listening; start with \"Skynet\" unless it just answered. Esc twice stops."
+            ),
+            Self::Called => eprintln!("yes?"),
+            Self::YesNeedsName => eprintln!("say \"Skynet yes\" to approve"),
+            Self::Ready { hotkey, run, .. } => eprintln!(
                 "hold {hotkey} and speak; release to {}. Esc twice stops.",
                 if *run {
                     "run the task"
@@ -246,6 +275,49 @@ pub(crate) fn listen_in_panel(args: &ListenArgs<'_>, panel: PanelVoice) -> anyho
     session(args, Some(&panel))
 }
 
+/// The microphone. Debug builds can play a WAV file instead (`SKYNET_MIC_WAV`), to try a
+/// whole session without a person.
+fn microphone(device: &str) -> anyhow::Result<Arc<dyn AudioSource>> {
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os("SKYNET_MIC_WAV") {
+        let (samples, _) = skynet_audio::decode_wav(&std::fs::read(path)?)
+            .map_err(|e| UsageError(e.to_string()))?;
+        return Ok(Arc::new(Tape(Arc::new(samples))));
+    }
+    Ok(Arc::new(MicSource::new(device)))
+}
+
+/// Plays 16 kHz samples in real time from the moment it is opened, then silence.
+#[cfg(debug_assertions)]
+struct Tape(Arc<Vec<f32>>);
+#[cfg(debug_assertions)]
+struct Playing(Arc<Vec<f32>>, std::time::Instant);
+
+#[cfg(debug_assertions)]
+impl AudioSource for Tape {
+    fn open(&self) -> Result<Box<dyn Recording>, skynet_audio::MicError> {
+        Ok(Box::new(Playing(
+            Arc::clone(&self.0),
+            std::time::Instant::now(),
+        )))
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Recording for Playing {
+    fn position(&self) -> u64 {
+        u64::try_from(self.1.elapsed().as_millis()).unwrap_or(0) * 16
+    }
+
+    fn read_since(&self, from: u64) -> (Vec<f32>, u64) {
+        let sample = |i| usize::try_from(i).ok().and_then(|i| self.0.get(i));
+        let samples = (from..self.position())
+            .map(|i| sample(i).copied().unwrap_or(0.0))
+            .collect();
+        (samples, 0)
+    }
+}
+
 fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<()> {
     let no_model = panel.is_some_and(|panel| panel.no_model);
     let Prepared {
@@ -270,7 +342,7 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
     let stt = build_stt(stt_provider, &catalog)?;
     let lang = lang_hint(args.lang, config.language);
     let vad = SileroVad::new().map_err(|e| EnvironmentError(e.to_string()))?;
-    let source = Arc::new(MicSource::new(&config.audio.input_device));
+    let source = microphone(&config.audio.input_device)?;
     let hotkey = config.hotkeys.push_to_talk.clone();
 
     let terminal = if panel.is_some() {
@@ -309,7 +381,8 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
     };
     // Only spoken tasks need the speculative observation (nothing is observed otherwise).
     let uia = Uia::spawn()?;
-    let prefetch = args.run.then(|| {
+    // Without the key there is no moment to start it: every sound would read the screen.
+    let prefetch = (args.run && !args.hands_free).then(|| {
         Arc::new(Prefetcher::new(
             Arc::new(WindowsPerceiver::new(
                 uia.clone(),
@@ -327,8 +400,19 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
         speaker.clone(),
         prefetch.clone(),
     ));
-    let ptt = PushToTalk::new(source, Arc::new(stt), Box::new(vad), lang);
-    runtime.spawn(async move { ptt.run(signals, events_tx).await });
+    let stt = Arc::new(stt);
+    let mut key = None;
+    if args.hands_free {
+        let mouth = speaker.clone();
+        let speaking = Arc::new(move || mouth.as_ref().is_some_and(|s| s.is_speaking()));
+        let flow = HandsFree::new(source, stt, Box::new(vad), lang);
+        runtime.spawn(flow.run(speaking, events_tx));
+        // The key still silences Skynet, and what follows is meant for it.
+        key = Some(signals);
+    } else {
+        let ptt = PushToTalk::new(source, stt, Box::new(vad), lang);
+        runtime.spawn(async move { ptt.run(signals, events_tx).await });
+    }
 
     let confirm = ConfirmHub::new();
     let (tools, mcp_allow) = if args.run && !no_model {
@@ -354,7 +438,11 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
         screen,
         speaker,
         confirm,
-        voice_answers: true,
+        voice_answers: if args.hands_free {
+            VoiceAnswers::Named
+        } else {
+            VoiceAnswers::Key
+        },
         terminal_answers: panel.is_none(),
         tools,
         mcp_allow,
@@ -371,7 +459,21 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
     tell(&Note::Ready {
         hotkey: &hotkey,
         run: args.run,
+        hands_free: args.hands_free,
     });
+    let idle = || OverlayCmd::Companion {
+        at: Point::new(0, 0),
+        state: CompanionState::Idle,
+    };
+    // A hands-free session listens all the time, so its microphone sign never goes out.
+    let mic_off = || {
+        if !args.hands_free {
+            overlay.show(OverlayCmd::MicIndicator { on: false });
+        }
+    };
+    if args.hands_free {
+        overlay.show(OverlayCmd::MicIndicator { on: true });
+    }
 
     let result: anyhow::Result<()> = runtime.block_on(async {
         // The running task; voice events keep flowing meanwhile, so a spoken yes/no can
@@ -384,6 +486,11 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
             && context.decider.is_some()
             && std::env::var("SKYNET_SPECULATIVE_START").as_deref() == Ok("1");
         let mut partials = Partials::default();
+        let mut talk = args
+            .hands_free
+            .then(|| Conversation::new(std::time::Instant::now()));
+        // Whether the sentence being said is shown; other people's words are not.
+        let mut shown = true;
         loop {
             let event = tokio::select! {
                 () = stop.cancelled() => return Err(TaskStopped.into()),
@@ -412,6 +519,7 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                         }
                         Ok(outcome) => report_outcome(outcome),
                     };
+                    let mut reading = std::time::Duration::ZERO;
                     if let Some(speaker) = &context.speaker {
                         // A question was already spoken when it was asked.
                         let spoken = match (&reply, &result) {
@@ -420,8 +528,12 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                             _ => None,
                         };
                         if let Some(text) = spoken {
+                            reading = conversation::reading_time(&text);
                             speaker.speak(&text);
                         }
+                    }
+                    if let Some(talk) = &mut talk {
+                        talk.keep_open(std::time::Instant::now() + reading);
                     }
                     tell(&Note::Finished {
                         reply: reply.as_deref(),
@@ -430,14 +542,37 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                     });
                     continue;
                 }
+                pressed = async {
+                    match key.as_mut() {
+                        Some(key) => key.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    match (pressed, &mut talk) {
+                        (Some(PttSignal::Down), Some(talk)) => {
+                            talk.keep_open(std::time::Instant::now());
+                        }
+                        (None, _) => key = None,
+                        _ => {}
+                    }
+                    continue;
+                }
                 event = events.recv() => event,
             };
             let Some(event) = event else {
-                return Err(EnvironmentError("the push-to-talk flow stopped".to_owned()).into());
+                return Err(EnvironmentError("the microphone stopped".to_owned()).into());
             };
             match event {
                 VoiceEvent::Listening => {
                     partials = Partials::default();
+                    if let Some(talk) = &mut talk {
+                        let asked = ask.waiting_since();
+                        let expected = talk.speech_began(std::time::Instant::now(), asked);
+                        shown = expected && (running.is_none() || asked.is_some());
+                        if !shown {
+                            continue;
+                        }
+                    }
                     overlay.show(OverlayCmd::Companion {
                         at: Point::new(0, 0),
                         state: CompanionState::Listening,
@@ -446,25 +581,25 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                     tell(&Note::Listening);
                 }
                 VoiceEvent::Tap => {
-                    overlay.show(OverlayCmd::MicIndicator { on: false });
-                    overlay.show(OverlayCmd::Companion {
-                        at: Point::new(0, 0),
-                        state: CompanionState::Idle,
-                    });
+                    mic_off();
+                    overlay.show(idle());
                     tell(&Note::Tap);
                 }
                 VoiceEvent::NoSpeech => {
                     partials = Partials::default();
-                    overlay.show(OverlayCmd::MicIndicator { on: false });
-                    overlay.show(OverlayCmd::Companion {
-                        at: Point::new(0, 0),
-                        state: CompanionState::Idle,
-                    });
-                    tell(&Note::NoSpeech);
+                    mic_off();
+                    if !args.hands_free {
+                        overlay.show(idle());
+                        tell(&Note::NoSpeech);
+                    } else if shown && running.is_none() {
+                        overlay.show(idle());
+                    }
                 }
                 VoiceEvent::Transcribing { seconds } => {
-                    overlay.show(OverlayCmd::MicIndicator { on: false });
-                    tell(&Note::Transcribing(seconds));
+                    mic_off();
+                    if shown {
+                        tell(&Note::Transcribing(seconds));
+                    }
                 }
                 VoiceEvent::Partial(text) => {
                     if speculate
@@ -474,11 +609,13 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                     {
                         partials.push(&text, prefetch, &context, &stop);
                     }
-                    tell(&Note::Partial(&text));
+                    if shown {
+                        tell(&Note::Partial(&text));
+                    }
                 }
                 VoiceEvent::Failed(message) => {
                     partials = Partials::default();
-                    overlay.show(OverlayCmd::MicIndicator { on: false });
+                    mic_off();
                     tell(&Note::Failed(&message));
                     overlay.show(OverlayCmd::Toast {
                         text: message.clone(),
@@ -487,6 +624,45 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                 }
                 VoiceEvent::Transcript { text, lang } => {
                     let candidate = std::mem::take(&mut partials);
+                    let mut text = text;
+                    if let Some(talk) = &mut talk {
+                        let words = conversation::strip_name(&text);
+                        // Its own grammar: this look must not count as a repeated command.
+                        let stop = ReflexGrammar::new()
+                            .match_text(&words.text, std::time::Instant::now())
+                            == Some(Reflex::Kill);
+                        let verdict = talk.judge(
+                            &words,
+                            conversation::Now {
+                                confirming: context.confirm.is_waiting(),
+                                asking: ask.is_waiting(),
+                                running: running.is_some(),
+                                stop,
+                            },
+                        );
+                        match verdict {
+                            Verdict::ForSkynet => text = words.text,
+                            Verdict::YesNeedsName => {
+                                tell(&Note::YesNeedsName);
+                                continue;
+                            }
+                            Verdict::Called | Verdict::Ignore => {
+                                if running.is_none() {
+                                    overlay.show(idle());
+                                }
+                                if verdict == Verdict::Called {
+                                    tell(&Note::Called);
+                                    if let Some(speaker) = &context.speaker {
+                                        let tr =
+                                            crate::desktop::is_turkish(context.config.language);
+                                        speaker.speak(if tr { "Efendim?" } else { "Yes?" });
+                                    }
+                                    talk.keep_open(std::time::Instant::now());
+                                }
+                                continue;
+                            }
+                        }
+                    }
                     tell(&Note::Heard {
                         text: &text,
                         lang: &lang,
@@ -591,6 +767,7 @@ mod tests {
         let ready = Note::Ready {
             hotkey: "ctrl+space",
             run: true,
+            hands_free: false,
         };
         assert!(
             ready
