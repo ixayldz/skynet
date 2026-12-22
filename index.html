@@ -58,7 +58,7 @@ done: Search kutusuna 'kedi' yazdım ve aradım.</pre>
       <div class="wrap">
         <h2>Nasıl çalışır</h2>
         <ol class="steps">
-          <li><strong>Duyar:</strong> bas-konuş sesini yerel bir ses algılayıcı kırpar, seçtiğin servis yazıya çevirir.</li>
+          <li><strong>Duyar:</strong> tuşla ya da tuşsuz konuşursun; cümleni yerel bir ses algılayıcı ayırır, seçtiğin servis yazıya çevirir. Tuşsuz sohbette söze “Skynet” diye başlarsın.</li>
           <li><strong>Yönlendirir:</strong> refleks komutlar (“aşağı kaydır”) anında çalışır, kayıtlı tarifler tekrar oynatılır, gerisi planlayıcı modele gider.</li>
           <li><strong>Görür:</strong> hedef pencereyi arayüz öğeleri olarak okur, gerekirse ekran görüntüsü ekler; sonraki turlarda yalnızca değişenleri gönderir, böylece istem önbellekte kalır.</li>
           <li><strong>Yapar:</strong> her eylem satırı önce güvenlik kapısından geçer, sonra UI Automation ya da klavye/fare ile uygulanır ve ekran durulana kadar beklenir.</li>
@@ -82,7 +82,7 @@ done: Search kutusuna 'kedi' yazdım ve aradım.</pre>
         <p><code>skynet mcp</code> bir MCP sunucusudur: Claude Code, Codex, Cursor ve diğer istemciler Windows
           uygulamalarını aynı güvenlik kapısından geçerek okuyup kullanabilir.</p>
         <pre class="code">claude mcp add skynet -- skynet mcp</pre>
-        <p><code>skynet live</code> ise OpenAI Realtime ya da Gemini Live ile kesintisiz bir sesli sohbet açar.</p>
+        <p><code>skynet live</code> ise OpenAI Realtime ya da Gemini Live ile kesintisiz bir sesli sohbet açar. Skynet önceki isteğini hatırlar: “Aynısını Mehmet için yap.”</p>
       </article>
     </section>
 
@@ -162,7 +162,7 @@ done: Search kutusuna 'kedi' yazdım ve aradım.</pre>
 skynet keys set deepseek
 skynet run "Notepad'ı aç ve merhaba yaz" --planner deepseek:deepseek-flash
 skynet run "Notepad'ı aç ve merhaba yaz" --planner deepseek:deepseek-flash --mode background</pre>
-        <p>İmzalı MSIX paketini bir sürümden kur ya da Windows 10 2004+ veya 11 üzerinde Rust (MSVC) ile kaynaktan
+        <p><a href="https://github.com/ixayldz/skynet/releases">Sürümler sayfasından</a> taşınabilir ZIP paketini indir ya da Windows 10 2004+ veya 11 üzerinde Rust (MSVC) ile kaynaktan
           derle. Ayrıntılı talimatlar README dosyasında.</p>
       </div>
     </section>
