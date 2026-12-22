@@ -57,6 +57,22 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
   (before: 5 of 6 failures said done). The eval runner now waits for closed windows before the next attempt.
   Final checks on Windows: formatting, workspace Clippy with denied warnings, 704 tests passed (703 + 1 doc), 0 failed,
   17 ignored. Committed together with T7.8 because both change the planner and the voice session.
+- [m] T7.10 Natural conversation (`07-BRAIN.md` §10). The session memory of the spec did not exist: every request started
+  from nothing. The planner now gets the last request and its result for ten minutes, answers small talk and questions
+  with `done "<answer>"`, and a voice session shows and speaks that answer (before, the panel only wrote "Finished").
+  Checked against DeepSeek with an invented screen: "the same for Mehmet at 16:00", an answer to an earlier question, a
+  question about the list, greetings and an ordinary command all came back right. Lost connections: `api.deepseek.com`
+  cuts part of the TLS handshakes on this network (7 of 40; four other providers 0 of 40), so all adapters and speech
+  recognition now reopen a cut connection up to three times (then 24 of 24 real speech requests succeeded). Limits: a task that ran with the memory is not saved as a
+  routine; an answer cuts off a `say` still being spoken; the talk key must still be held. To check by hand: three
+  connected requests in one voice session with a real microphone.
+- [m] T7.9 New look for the panel and the overlay (`09-UI.md` §2 Look): own window frame, the core that shows the real
+  state, console, activity column, own tray icon. All former functions are kept. Speech recognition with the DeepSeek
+  key (`deepseek:asr`), tried live with synthetic Turkish speech: three of four sentences came back, one had two words
+  merged; the fourth lost its connection (see T7.10). OpenAI and Gemini planners asked for the
+  default `medium` reasoning; they now ask for `low`. Model catalog and [comparison](MODELS.md) updated from the vendors'
+  pages. Still to check by hand: the panel during a real task, and voice with a real microphone and `deepseek:asr`.
+  README text and pictures still describe the published alpha.5; change them with the next release.
 - [m] T7.8 Spoken task end to end. Questions of the planner are shown, spoken and answered by the next sentence; a task
   with an answer is never saved as a routine. The confirmation pill and its buttons follow the language. File
   Explorer's rename box no longer counts as a password field. The talk key works from software keyboards while Skynet

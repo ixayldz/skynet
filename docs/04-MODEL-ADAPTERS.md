@@ -193,11 +193,15 @@ detected capabilities.
   `safety_decision` of `require_confirmation` becomes an `ask` line for the person.
 
 ### 4.3 `OpenAiResponses`
+- `reasoning: {"effort": "low"}` for `gpt-5*` and `gpt-6*` (all accept it, checked 2026-12-22). The default `medium` is
+  slow and its tokens count toward `max_output_tokens`.
 - `POST {base}/responses`, `stream: true`. Events include `response.output_text.delta`,
   `response.function_call_arguments.delta`, `response.completed`, `error`.
 - Images: input item `{"type":"input_image","image_url":"data:image/jpeg;base64,..."}`.
 
 ### 4.4 `Gemini`
+- `generationConfig.thinkingConfig.thinkingLevel: "low"` for Gemini 3 and 4 except the Lite models, which default to
+  `minimal` already (3.8 Flash rejects `minimal`, checked 2026-12-22).
 - `POST {base}/models/{model}:streamGenerateContent?alt=sse`.
 - `contents[].parts[]` with `text` or `inline_data {mime_type, data}`; tools via `function_declarations`.
 - System prompt via `system_instruction`.
@@ -208,6 +212,9 @@ detected capabilities.
 
 ## 5. Retries, timeouts, cancellation
 - Connect timeout 5 s; first-token timeout 20 s (configurable); total per turn 120 s.
+- A connection that is cut within a second while it is being opened (TLS reset) is opened again at once, up to three
+  times. The service has not seen the request then. Measured 2026-12-22 on one home network: `api.deepseek.com` cut 7 of
+  40 handshakes, four other providers none.
 - Retry **once** on `Network`, `Overloaded`, `RateLimited` (wait `retry_after` or 1 s, max 10 s) **only if no action of
   this turn has been dispatched**.
 - The planner asks **once more** when the model stays silent (`Timeout` before any text of the turn arrived): nothing of

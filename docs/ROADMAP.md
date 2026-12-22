@@ -271,4 +271,6 @@ The [Turkish competition plan](REKABET-PLANI.md) defines the benchmark, release 
 | T7.6 Real application suite | 11-TESTING-EVAL §3 | Run 20–30 TR/EN tasks in installed programs with independent checks and publish the results |
 | T7.7 Evidence for "done" | 05-WINDOWS-PLATFORM §3a, 07-BRAIN §7 | Refuse `done` when the files on disk contradict it, tell the user where a file went, and re-measure the application suite |
 | T7.8 Spoken task end to end | 07-BRAIN §7, 08-AUDIO §5, 09-UI §1 | Answer questions and confirmations of a running task by voice, show the confirmation in the user's language, and try it with a real microphone |
+| T7.9 New look and speech with the DeepSeek key | 09-UI §2, 08-AUDIO §3 | The panel and overlay share one dark look, the core shows the real state, all functions stay reachable, and `deepseek:asr` transcribes Turkish |
+| T7.10 Natural conversation | 07-BRAIN §10 | A request can refer to the one before, questions and small talk get a spoken answer, and nothing from an earlier task counts as approval |
 | T7.3 Matched Windows trials | 08-AUDIO, 11-TESTING-EVAL, RELEASE | Report voice interruption, safety, time and costs with comparable coverage and repeat trials on Windows 10 and 11 |

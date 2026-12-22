@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use skynet_audio::{LangHint, MicSource, PttSignal, PushToTalk, SileroVad, VoiceEvent};
-use skynet_brain::{Reflex, ReflexGrammar, Speaker, first_observe_request};
+use skynet_brain::{Reflex, ReflexGrammar, Speaker, TaskOutcome, first_observe_request};
 use skynet_core::config::Language;
 use skynet_core::ir::Point;
 use skynet_core::mode::Mode;
@@ -74,6 +74,8 @@ enum Note<'a> {
     /// Skynet's own window is in front, so there is nothing to work in.
     NoTarget,
     Finished {
+        /// The planner's own closing words, shown and spoken.
+        reply: Option<&'a str>,
         error: Option<&'a anyhow::Error>,
         hotkey: &'a str,
     },
@@ -110,6 +112,11 @@ impl Note<'_> {
                 "Click the window to work in first, then speak.",
                 "Önce çalışılacak pencereye tıklayın, sonra konuşun.",
             ),
+            Self::Finished {
+                error: None,
+                reply: Some(reply),
+                ..
+            } => Some((*reply).to_owned()),
             Self::Finished { error: None, .. } => t("Finished", "Tamamlandı"),
             Self::Finished {
                 error: Some(error), ..
@@ -143,13 +150,28 @@ impl Note<'_> {
                 eprintln!("a task is still running; wait, or press Esc twice to stop it");
             }
             Self::NoTarget => eprintln!("click the window to work in first"),
-            Self::Finished { error, hotkey } => {
+            Self::Finished { error, hotkey, .. } => {
                 if let Some(error) = error {
                     eprintln!("{error}");
                 }
                 eprintln!("hold {hotkey} for the next task");
             }
         }
+    }
+}
+
+/// What the person hears and reads when a task ended well. An unverified result has none:
+/// its error text says so instead.
+fn reply(outcome: &TaskOutcome, mode: Mode, tr: bool) -> Option<String> {
+    let TaskOutcome::Done { summary, verified } = outcome else {
+        return None;
+    };
+    let summary = skynet_core::redact::redact(summary);
+    match mode {
+        _ if summary.trim().is_empty() => None,
+        Mode::DryRun if tr => Some(format!("Deneme: {summary}")),
+        Mode::DryRun => Some(format!("Simulated: {summary}")),
+        _ => verified.then_some(summary),
     }
 }
 
@@ -342,6 +364,7 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
         model_notes,
         ask: Some(Arc::clone(&ask)),
         direct: Default::default(),
+        conversation: true,
     };
     let overlay = context.overlay();
     let tell = |note: &Note<'_>| tell(panel, note);
@@ -374,11 +397,14 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                     if killed() {
                         return Err(TaskStopped.into());
                     }
+                    let tr = crate::desktop::is_turkish(context.config.language);
+                    let reply = outcome.as_ref().ok().and_then(|o| reply(o, args.mode, tr));
                     // One failed task does not end a session in the panel.
+                    let asked = matches!(outcome, Ok(TaskOutcome::NeedsUser { .. }));
                     let result = match outcome {
                         Err(err) if panel.is_none() => return Err(err),
                         Err(err) => Err(err),
-                        Ok(skynet_brain::TaskOutcome::Done { summary, .. })
+                        Ok(TaskOutcome::Done { summary, .. })
                             if args.mode == Mode::DryRun =>
                         {
                             eprintln!("simulated (dry run): {summary}");
@@ -386,7 +412,19 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                         }
                         Ok(outcome) => report_outcome(outcome),
                     };
+                    if let Some(speaker) = &context.speaker {
+                        // A question was already spoken when it was asked.
+                        let spoken = match (&reply, &result) {
+                            (Some(reply), _) => Some(reply.clone()),
+                            (None, Err(error)) if !asked => Some(crate::panel::explain(error, tr)),
+                            _ => None,
+                        };
+                        if let Some(text) = spoken {
+                            speaker.speak(&text);
+                        }
+                    }
                     tell(&Note::Finished {
+                        reply: reply.as_deref(),
                         error: result.as_ref().err(),
                         hotkey: &hotkey,
                     });
@@ -524,6 +562,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_reply_never_claims_more_than_happened() {
+        let done = |verified| TaskOutcome::Done {
+            summary: "Mehmet'e de yazdım.".to_owned(),
+            verified,
+        };
+        let live = Mode::Background;
+        assert_eq!(
+            reply(&done(true), live, true).unwrap(),
+            "Mehmet'e de yazdım."
+        );
+        assert_eq!(reply(&done(false), live, true), None);
+        assert!(
+            reply(&done(true), Mode::DryRun, true)
+                .unwrap()
+                .starts_with("Deneme:")
+        );
+        assert_eq!(reply(&TaskOutcome::Stopped, live, true), None);
+    }
+
+    #[test]
     fn panel_notes_are_localized_and_explain_failures() {
         let heard = Note::Heard {
             text: "aşağı kaydır",
@@ -543,6 +601,7 @@ mod tests {
         assert!(ready.panel_text(false).unwrap().contains("hold ctrl+space"));
         let error = anyhow::anyhow!("failed: the model did not answer in time");
         let finished = Note::Finished {
+            reply: None,
             error: Some(&error),
             hotkey: "ctrl+space",
         };

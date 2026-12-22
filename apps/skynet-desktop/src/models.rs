@@ -7,6 +7,9 @@ const LIMIT: Duration = Duration::from_secs(15);
 const KEY: &str = "Credential unavailable";
 const FAILED: &str = "Model request failed";
 
+/// `DeepSeek`'s speech recognition; it has no model choice.
+pub const DEEPSEEK_STT: &str = "deepseek:asr";
+
 pub(super) fn validate_audio(value: &str) -> Result<()> {
     let p: ProviderString = value.parse().map_err(|_| INVALID)?;
     if !p
@@ -50,6 +53,14 @@ impl<S: SecretStore> Desktop<S> {
             })
             .await
             .map_err(|_| FAILED)?;
+        }
+        if role == "stt" && provider == DEEPSEEK_STT {
+            let vendor = self.catalog.vendor("deepseek").ok_or(INVALID)?;
+            let base = vendor.base_url(None).ok_or(INVALID)?;
+            let stt = OpenAiCompatibleStt::deepseek(base, self.key(vendor)?).map_err(|_| FAILED)?;
+            let silence = vec![0.0; SAMPLE_RATE as usize];
+            let heard = tokio::time::timeout(LIMIT, stt.transcribe(&silence, LangHint::Auto));
+            return Ok(matches!(heard.await, Ok(Ok(SttEvent::Final { .. }))));
         }
         validate_text(provider)?;
         validate_audio(provider)?;

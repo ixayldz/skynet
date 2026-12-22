@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 use crate::b64;
 use crate::openai_compat::act_tool_schema;
 use crate::transport::{
-    FIRST_TOKEN_TIMEOUT, SseParser, http_client, http_error, network_error, send_with_retry,
+    FIRST_TOKEN_TIMEOUT, SseParser, http_client, http_error, send_connected, send_with_retry,
     turn_stream,
 };
 
@@ -98,6 +98,9 @@ impl Gemini {
         if !req.stop.is_empty() {
             generation["stopSequences"] = json!(req.stop);
         }
+        if thinks_by_default(&self.model) {
+            generation["thinkingConfig"] = json!({ "thinkingLevel": "low" });
+        }
         let mut body = json!({ "contents": contents, "generationConfig": generation });
         let system: Vec<Value> = req
             .system
@@ -128,17 +131,15 @@ impl Gemini {
     }
 
     async fn send(&self, body: &Value) -> Result<reqwest::Response, ModelError> {
-        let response = self
+        let request = self
             .client
             .post(format!(
                 "{}/models/{}:streamGenerateContent?alt=sse",
                 self.base_url, self.model
             ))
             .header("x-goog-api-key", &self.api_key)
-            .json(body)
-            .send()
-            .await
-            .map_err(|err| network_error(&err))?;
+            .json(body);
+        let response = send_connected(request).await?;
         if response.status().is_success() {
             Ok(response)
         } else {
@@ -407,9 +408,29 @@ fn last_image_size(req: &ChatRequest) -> Option<(u32, u32)> {
     })
 }
 
+/// Gemini 3 and 4 think at `medium` or `high` unless told otherwise. `low` is the lowest
+/// level all of them accept (3.8 Flash rejects `minimal`); the Lite models already default to
+/// `minimal`, and 2.5 models predate the setting (docs, 2026-12).
+fn thinks_by_default(model: &str) -> bool {
+    ["gemini-3", "gemini-4", "gemini-helium"]
+        .iter()
+        .any(|p| model.starts_with(p))
+        && !model.contains("lite")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thinking_is_lowered_only_where_it_is_high_by_default() {
+        for model in ["gemini-3.8-flash", "gemini-4-carbon", "gemini-helium"] {
+            assert!(thinks_by_default(model), "{model}");
+        }
+        for model in ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-x"] {
+            assert!(!thinks_by_default(model), "{model}");
+        }
+    }
     use bytes::Bytes;
     use skynet_core::model::Message;
 

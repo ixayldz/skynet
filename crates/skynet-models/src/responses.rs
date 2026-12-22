@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 use crate::b64;
 use crate::openai_compat::act_tool_schema;
 use crate::transport::{
-    FIRST_TOKEN_TIMEOUT, SseParser, http_client, http_error, network_error, send_with_retry,
+    FIRST_TOKEN_TIMEOUT, SseParser, http_client, http_error, send_connected, send_with_retry,
     turn_stream,
 };
 
@@ -97,6 +97,10 @@ impl OpenAiResponses {
         if let Some(t) = req.temperature {
             body["temperature"] = json!(t);
         }
+        if reasons(&self.model) {
+            // The default is `medium`: slow, and reasoning counts toward `max_output_tokens`.
+            body["reasoning"] = json!({ "effort": "low" });
+        }
         if req.tools == ToolMode::ActTool {
             body["tools"] = json!([{
                 "type": "function",
@@ -115,15 +119,13 @@ impl OpenAiResponses {
     }
 
     async fn send(&self, body: &Value) -> Result<reqwest::Response, ModelError> {
-        let response = self
+        let request = self
             .client
             .post(format!("{}/responses", self.base_url))
             .bearer_auth(&self.api_key)
             .header("accept", "text/event-stream")
-            .json(body)
-            .send()
-            .await
-            .map_err(|err| network_error(&err))?;
+            .json(body);
+        let response = send_connected(request).await?;
         if response.status().is_success() {
             Ok(response)
         } else {
@@ -379,9 +381,23 @@ impl ModelAdapter for OpenAiResponses {
     }
 }
 
+/// GPT-5 and GPT-6 models reason; all of them accept `effort: low` (docs, 2026-12). Older
+/// models reject the field.
+fn reasons(model: &str) -> bool {
+    ["gpt-5", "gpt-6"].iter().any(|p| model.starts_with(p))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reasoning_models_get_low_effort() {
+        for model in ["gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini"] {
+            assert!(reasons(model), "{model}");
+        }
+        assert!(!reasons("gpt-4.1"));
+    }
     use skynet_core::model::Message;
 
     #[test]

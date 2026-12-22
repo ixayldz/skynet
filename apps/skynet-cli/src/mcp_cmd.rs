@@ -112,6 +112,7 @@ pub fn mcp(args: &McpArgs<'_>) -> anyhow::Result<()> {
         model_notes,
         ask: None,
         direct: Default::default(),
+        conversation: false,
     };
     if context.adapter.id().to_string().starts_with("reflex:") {
         eprintln!(

@@ -35,10 +35,15 @@ pub(crate) fn check_stt_key(text: &str, catalog: &Catalog) -> anyhow::Result<()>
 }
 
 /// Builds the STT adapter for a provider string such as
-/// `openai-compatible:whisper-1@https://api.openai.com/v1` or `openai:gpt-4o-mini-transcribe`.
+/// `openai-compatible:whisper-1@https://api.openai.com/v1`, `openai:gpt-transcribe` or
+/// `deepseek:asr`.
 pub(crate) fn build_stt(text: &str, catalog: &Catalog) -> anyhow::Result<OpenAiCompatibleStt> {
     let (base, key_vendor, model) = stt_service(text, catalog)?;
     let key = resolve_key(catalog, &key_vendor, &KeyringStore)?;
+    if key_vendor == "deepseek" {
+        return OpenAiCompatibleStt::deepseek(&base, key)
+            .map_err(|e| UsageError(e.to_string()).into());
+    }
     OpenAiCompatibleStt::new(&base, &model, key).map_err(|e| UsageError(e.to_string()).into())
 }
 
@@ -159,6 +164,7 @@ mod tests {
         assert!(build_stt("local:base", &catalog).is_err());
         assert!(build_stt("nosuchvendor:x", &catalog).is_err());
         assert!(build_stt("openai:gpt-4o-mini-transcribe", &catalog).is_ok());
+        assert!(build_stt("deepseek:asr", &catalog).is_ok());
         for vendor in ["openai", "deepseek"] {
             assert!(
                 build_stt(

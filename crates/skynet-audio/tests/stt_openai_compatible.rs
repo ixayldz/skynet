@@ -288,3 +288,31 @@ fn unsafe_transcription_bases_are_rejected_without_echoing_the_url() {
         assert!(!err.to_string().contains("private"));
     }
 }
+
+#[tokio::test]
+async fn deepseek_gets_only_the_file_at_its_own_path() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/tools/asr"))
+        .and(NoFormField("language"))
+        .and(NoFormField("model"))
+        .and(NoFormField("stream"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "request_id": "r", "text": "Not defterini aç.", "duration_ms": 1500
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let stt = OpenAiCompatibleStt::deepseek(&server.uri(), Some("sk-x".to_owned())).unwrap();
+    let mut session = stt.start(LangHint::Tr).await.unwrap();
+    session.audio_tx.send(fixture_speech()).await.unwrap();
+    drop(session.audio_tx);
+    assert_eq!(
+        session.events.recv().await,
+        Some(SttEvent::Final {
+            text: "Not defterini aç.".to_owned(),
+            lang: "tr".to_owned(),
+            confidence: 1.0
+        })
+    );
+}

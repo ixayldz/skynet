@@ -1,17 +1,21 @@
 //! Native control panel. Only an explicit confirmation starts a worker.
+mod chrome;
+mod core;
 pub(crate) mod preferences;
 mod problem;
 mod routines;
 mod runner;
 mod schedule;
+mod settings;
+pub(crate) mod signal;
+mod stage;
+mod theme;
 mod tray;
 mod voice;
 
 use eframe::egui::{self, Context, Ui, ViewportCommand as Window};
-use skynet_core::{
-    Mode,
-    config::{ImagePolicy, Language},
-};
+use signal::Phase;
+use skynet_core::{Mode, config::Language};
 use skynet_desktop::{Desktop, Snapshot};
 use std::{
     sync::mpsc,
@@ -22,6 +26,9 @@ use tokio_util::sync::CancellationToken;
 
 /// Most activity lines kept on screen; a voice session can run for a long time.
 const PROGRESS_MAX: usize = 200;
+
+/// The core rests after this long without input, so an open panel costs next to nothing.
+const REST_AFTER: f64 = 30.;
 
 /// Why something failed, in the panel's language.
 pub(crate) fn explain(error: &anyhow::Error, tr: bool) -> String {
@@ -41,6 +48,8 @@ struct Job {
     stop: CancellationToken,
     updates: mpsc::Receiver<String>,
     worker: thread::JoinHandle<anyhow::Result<()>>,
+    /// A push-to-talk session rather than one typed task.
+    voice: bool,
 }
 
 struct Panel {
@@ -70,6 +79,14 @@ struct Panel {
     provider: String,
     key: String,
     notice: String,
+    core: core::Core,
+    console_height: f32,
+    /// How the last job ended, until the next one starts.
+    ended: Phase,
+    /// When the person last touched the panel (egui time).
+    touched: f64,
+    /// Windows allows animations.
+    motion: bool,
 }
 
 pub fn open() -> anyhow::Result<()> {
@@ -86,17 +103,26 @@ pub fn open() -> anyhow::Result<()> {
     };
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([580., 660.])
-            .with_min_inner_size([390., 460.]),
+            .with_inner_size([1080., 720.])
+            .with_min_inner_size([420., 500.])
+            .with_decorations(false)
+            .with_icon(egui::IconData {
+                rgba: theme::icon(64),
+                width: 64,
+                height: 64,
+            }),
+        centered: true,
         ..Default::default()
     };
     eframe::run_native(
         "Skynet",
         native,
         Box::new(move |cc| {
+            theme::install(&cc.egui_ctx);
             let (sender, events) = mpsc::channel();
             let tray = tray::Tray::start(sender, cc.egui_ctx.clone(), tr)?;
-            Ok(Box::new(Panel {
+            #[allow(unused_mut)]
+            let mut panel = Panel {
                 desktop,
                 options,
                 tr,
@@ -122,7 +148,15 @@ pub fn open() -> anyhow::Result<()> {
                 provider: String::new(),
                 key: String::new(),
                 notice: String::new(),
-            }))
+                core: core::Core::default(),
+                console_height: 180.,
+                ended: Phase::Idle,
+                touched: 0.,
+                motion: theme::motion_allowed(),
+            };
+            #[cfg(debug_assertions)]
+            panel.preview();
+            Ok(Box::new(panel))
         }),
     )
     .map_err(|e| anyhow::anyhow!("Skynet panel: {e}"))
@@ -151,6 +185,68 @@ fn show(ctx: &Context) {
 }
 
 impl Panel {
+    /// `SKYNET_PANEL_PREVIEW=<phase number>[,<page number>[,review]]` opens a debug build in a
+    /// given state with sample text, to look at the design. Nothing runs.
+    #[cfg(debug_assertions)]
+    fn preview(&mut self) {
+        let Ok(value) = std::env::var("SKYNET_PANEL_PREVIEW") else {
+            return;
+        };
+        let parts: Vec<&str> = value.split(',').collect();
+        let number = |i: usize| {
+            parts
+                .get(i)
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0)
+        };
+        self.tr = true;
+        self.ended = signal::ALL.get(number(0)).copied().unwrap_or(Phase::Idle);
+        let pages = [
+            Tab::Task,
+            Tab::Routines,
+            Tab::Schedule,
+            Tab::History,
+            Tab::Settings,
+        ];
+        self.select(pages.get(number(1)).copied().unwrap_or(Tab::Task));
+        if self.ended != Phase::Idle {
+            self.progress = [
+                "\"Notun sonuna adımı yaz ve kaydet\"",
+                "1.1  focus e4 · ok",
+                "1.2  keys ctrl+end · ok",
+                "1.3  type \"Deniz\" · ok",
+                "2.1  keys ctrl+s · ok",
+                "Diskteki dosya: C:\\Notlar\\liste.txt",
+            ]
+            .map(str::to_owned)
+            .to_vec();
+        }
+        self.task = "Notun sonuna adımı yaz ve kaydet".to_owned();
+        self.confirm = parts.contains(&"review");
+    }
+
+    /// Time to the next frame. The core moves only while someone can see it; otherwise the
+    /// panel wakes up just for job updates and the schedule.
+    fn frame_time(&self, ctx: &Context) -> Duration {
+        let (hidden, focused, time) = ctx.input(|i| {
+            let v = i.viewport();
+            (
+                v.minimized.unwrap_or(false) || v.occluded.unwrap_or(false),
+                i.focused,
+                i.time,
+            )
+        });
+        let working = self.job.is_some();
+        let awake = working || (focused && time - self.touched < REST_AFTER);
+        if self.motion && awake && !hidden && self.tab == Tab::Task {
+            Duration::from_millis(if working { 16 } else { 33 })
+        } else if working || self.quitting {
+            Duration::from_millis(150)
+        } else {
+            Duration::from_secs(1)
+        }
+    }
+
     fn select(&mut self, tab: Tab) {
         if self.tab == Tab::Settings {
             self.prefs = preferences::Preferences::load();
@@ -197,6 +293,7 @@ impl Panel {
         let expected = (matches!(mode, Mode::Background | Mode::Drive)
             && !self.expected.trim().is_empty())
         .then(|| std::mem::take(&mut self.expected));
+        signal::set(Phase::Thinking);
         let stop = CancellationToken::new();
         let token = stop.clone();
         let (sender, updates) = mpsc::channel();
@@ -211,274 +308,8 @@ impl Panel {
             stop,
             updates,
             worker,
+            voice: false,
         });
-    }
-
-    fn task_ui(&mut self, ui: &mut Ui) {
-        let t = translate(self.tr);
-        let idle = self.job.is_none() && !self.quitting;
-        ui.heading(t("What should I do?", "Ne yapayım?"));
-        ui.add_enabled_ui(idle && !self.confirm && !self.voice, |ui| {
-            ui.add(
-                egui::TextEdit::multiline(&mut self.task)
-                    .desired_rows(4)
-                    .desired_width(f32::INFINITY)
-                    .hint_text(t(
-                        "Describe a task for the target window",
-                        "Hedef penceredeki görevi yazın",
-                    )),
-            );
-            ui.horizontal_wrapped(|ui| {
-                for (mode, label) in [
-                    (Mode::Guide, t("Guide", "Rehber")),
-                    (Mode::DryRun, t("Dry run", "Deneme")),
-                    (Mode::Background, t("Background", "Arka plan")),
-                    (Mode::Drive, t("Drive", "Kontrol")),
-                ] {
-                    ui.selectable_value(&mut self.mode, mode, label);
-                }
-            });
-            ui.checkbox(&mut self.no_model, t("No model · quick commands and saved routines", "Modelsiz · hızlı komutlar ve kayıtlı tarifler"));
-            if matches!(self.mode, Mode::Background | Mode::Drive) {
-                ui.label(t("Verify a new output file (optional)", "Yeni çıktı dosyasını doğrula (isteğe bağlı)"));
-                ui.add(egui::TextEdit::singleline(&mut self.expected).desired_width(f32::INFINITY)
-                    .hint_text(r"C:\Reports\report.xlsx"));
-                if !self.expected.is_empty() {
-                    ui.small(t("Use an unused local path. Checks creation and size only. Recipes are disabled.",
-                        "Kullanılmayan yerel bir yol girin. Yalnızca oluşum ve boyut kontrol edilir. Tarifler kapatılır."));
-                }
-            } else {
-                self.expected.clear();
-            }
-        });
-        ui.label(match self.mode {
-            Mode::Drive => t(
-                "Can use your mouse and keyboard.",
-                "Fare ve klavyenizi kullanabilir.",
-            ),
-            Mode::Background => t(
-                "Can change the target app in the background.",
-                "Hedef uygulamada arka planda değişiklik yapabilir.",
-            ),
-            Mode::DryRun => t(
-                "Simulates actions without input.",
-                "Girdi göndermeden eylemleri simüle eder.",
-            ),
-            Mode::Guide => t(
-                "Shows guidance without input.",
-                "Girdi göndermeden yol gösterir.",
-            ),
-        });
-        if idle && self.drive_blocked() {
-            self.drive_setting(ui);
-        }
-        ui.group(|ui|{
-            ui.strong(t("Screen privacy","Ekran gizliliği"));
-            if self.no_model {
-                ui.label(t("Skynet uses local controls only. No model, voice service or MCP. Target apps may still use the network.",
-                    "Skynet yalnızca yerel denetimleri kullanır. Model, ses hizmeti ve MCP kapalıdır. Hedef uygulama internete erişebilir."));
-            } else {
-            ui.label(t("Your task, screen images and app text may be sent to the configured models. Hide sensitive content first.",
-                "Görev, ekran görüntüleri ve uygulama metni yapılandırılan modellere gönderilebilir. Önce hassas içeriği gizleyin."));
-            ui.small(format!("{} · {}",self.options.settings.planner,self.options.settings.decider));
-            }
-            ui.label(t("After starting, switch to the target window within 3 seconds. Press Esc twice to stop.",
-                "Başlattıktan sonra 3 saniye içinde hedef pencereye geçin. Durdurmak için iki kez Esc tuşuna basın."));
-        });
-        if self.confirm {
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .button(t(
-                        "Allow screen access and start",
-                        "Ekran erişimine izin ver ve başlat",
-                    ))
-                    .clicked()
-                {
-                    self.launch(ui.ctx());
-                }
-                if ui.button(t("Cancel", "İptal")).clicked() {
-                    self.confirm = false;
-                }
-            });
-        } else if ui
-            .add_enabled(
-                idle && !self.voice && !self.drive_blocked() && !self.task.trim().is_empty(),
-                egui::Button::new(t("Review task", "Görevi incele")),
-            )
-            .clicked()
-        {
-            self.confirm = true;
-        }
-        if idle {
-            self.voice_ui(ui);
-        }
-        if !self.progress.is_empty() {
-            ui.separator();
-            ui.strong(t("Activity", "Etkinlik"));
-            for line in self.progress.iter().rev() {
-                ui.label(line);
-            }
-        }
-    }
-
-    fn settings(&mut self, ui: &mut Ui) {
-        let t = translate(self.tr);
-        ui.heading(t("Preferences", "Tercihler"));
-        ui.checkbox(
-            &mut self.prefs.economy,
-            t(
-                "Use lower-cost models from the same provider",
-                "Aynı sağlayıcının daha ekonomik modellerini kullan",
-            ),
-        );
-        if self.prefs.economy {
-            ui.label(t(
-                "Optional model ID from this provider, without a provider prefix",
-                "Bu sağlayıcıdan isteğe bağlı model kimliği, sağlayıcı öneki olmadan",
-            ));
-            ui.add(
-                egui::TextEdit::singleline(&mut self.prefs.economy_model).hint_text(t(
-                    "Automatic selection from catalog",
-                    "Katalogdan otomatik seçim",
-                )),
-            );
-        }
-        ui.checkbox(
-            &mut self.prefs.remember_mode,
-            t(
-                "Remember Guide or Dry run",
-                "Rehber veya Deneme modunu hatırla",
-            ),
-        );
-        ui.heading(t("Planner", "Planlayıcı"));
-        ui.label(&self.options.settings.planner);
-        for v in &self.options.vendors {
-            ui.collapsing(&v.name, |ui| {
-                for model in &v.models {
-                    for (region, id) in &model.providers {
-                        if ui
-                            .selectable_label(
-                                *id == self.options.settings.planner,
-                                format!("{} · {region}", model.label),
-                            )
-                            .clicked()
-                        {
-                            self.options.settings.planner.clone_from(id);
-                            self.provider.clone_from(&v.id);
-                            self.key.clear();
-                            self.notice.clear();
-                        }
-                    }
-                }
-            });
-        }
-        self.drive_setting(ui);
-        let s = &mut self.options.settings;
-        ui.collapsing(t("Privacy and limits", "Gizlilik ve sınırlar"), |ui| {
-            if s.confirmations {
-                ui.label(t(
-                    "Risky actions require confirmation.",
-                    "Riskli işlemler onay gerektirir.",
-                ));
-            } else {
-                ui.checkbox(
-                    &mut s.confirmations,
-                    t("Ask before risky actions", "Riskli işlemlerden önce sor"),
-                );
-            }
-            ui.label(t("Include screenshots", "Ekran görüntüsü ekle"));
-            ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut s.image_policy, ImagePolicy::Never, t("Never", "Asla"));
-                ui.selectable_value(
-                    &mut s.image_policy,
-                    ImagePolicy::Auto,
-                    t("When needed", "Gerektiğinde"),
-                );
-                ui.selectable_value(
-                    &mut s.image_policy,
-                    ImagePolicy::Always,
-                    t("Always", "Her zaman"),
-                );
-            });
-            ui.label(t(
-                "Window text can still be included.",
-                "Pencere metni yine de gönderilebilir.",
-            ));
-            ui.horizontal(|ui| {
-                ui.label(t("Maximum turns", "En fazla tur"));
-                ui.add(egui::DragValue::new(&mut s.max_turns).range(1..=1000));
-            });
-            ui.horizontal(|ui| {
-                ui.label(t("Maximum actions", "En fazla işlem"));
-                ui.add(egui::DragValue::new(&mut s.max_actions).range(1..=10000));
-            });
-            ui.checkbox(
-                &mut s.tts_enabled,
-                t("Speak replies", "Yanıtları seslendir"),
-            );
-        });
-        if ui
-            .button(t("Save settings and language", "Ayarları ve dili kaydet"))
-            .clicked()
-        {
-            let saved = self.desktop.get_settings().and_then(|snapshot| {
-                let mut s = snapshot.settings;
-                s.language = if self.tr { Language::Tr } else { Language::En };
-                s.planner.clone_from(&self.options.settings.planner);
-                s.confirmations = self.options.settings.confirmations;
-                s.image_policy = self.options.settings.image_policy;
-                s.max_turns = self.options.settings.max_turns;
-                s.max_actions = self.options.settings.max_actions;
-                s.tts_enabled = self.options.settings.tts_enabled;
-                self.desktop.save_settings(s)
-            });
-            self.prefs.tr = Some(self.tr);
-            self.prefs.guide = self.mode == Mode::Guide;
-            self.notice = if saved.is_err() {
-                t("Settings rejected", "Ayarlar kaydedilemedi")
-            } else if self.prefs.save() {
-                t("Settings saved", "Ayarlar kaydedildi")
-            } else {
-                t("Preferences could not be saved", "Tercihler kaydedilemedi")
-            }
-            .into();
-        }
-        ui.separator();
-        ui.heading(t("Credential Manager", "Kimlik Bilgisi Yöneticisi"));
-        egui::ComboBox::from_label(t("Provider", "Sağlayıcı"))
-            .selected_text(&self.provider)
-            .show_ui(ui, |ui| {
-                for v in self.options.vendors.iter().filter(|v| v.needs_key) {
-                    if ui
-                        .selectable_value(&mut self.provider, v.id.clone(), &v.name)
-                        .changed()
-                    {
-                        self.key.clear();
-                    }
-                }
-            });
-        ui.add(
-            egui::TextEdit::singleline(&mut self.key)
-                .password(true)
-                .hint_text(t("API key", "API anahtarı"))
-                .id_salt(&self.provider),
-        );
-        if ui
-            .add_enabled(
-                !self.provider.is_empty() && !self.key.trim().is_empty(),
-                egui::Button::new(t("Save key", "Anahtarı kaydet")),
-            )
-            .clicked()
-        {
-            self.notice = if self.desktop.save_key(&self.provider, &self.key).is_ok() {
-                t("Key saved", "Anahtar kaydedildi")
-            } else {
-                t("Could not save key", "Anahtar kaydedilemedi")
-            }
-            .into();
-            self.key.clear();
-        }
-        ui.label(&self.notice);
     }
 }
 
@@ -528,6 +359,7 @@ impl eframe::App for Panel {
         {
             let result = job.worker.join();
             self.progress.extend(job.updates.try_iter());
+            self.ended = ended(job.stop.is_cancelled(), &result);
             let line: String = if job.stop.is_cancelled() {
                 t("Stopped", "Durduruldu")
             } else if matches!(result, Ok(Ok(()))) {
@@ -580,53 +412,38 @@ impl eframe::App for Panel {
                 }
             }
         }
-        ctx.request_repaint_after(if self.job.is_some() || self.quitting {
-            Duration::from_millis(150)
-        } else {
-            Duration::from_secs(1)
-        });
+        ctx.request_repaint_after(self.frame_time(ctx));
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        theme::VOID.to_normalized_gamma_f32()
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(8., 9.);
-            ui.spacing_mut().interact_size.y = 30.;
+        let now = ui.input(|i| {
+            if !i.events.is_empty() {
+                self.touched = i.time;
+            }
+            i.stable_dt
+        });
+        if self.motion {
+            self.core.advance(self.phase(), now);
+        } else {
+            self.core.settle(self.phase());
+        }
+        let frame = egui::Frame::new().fill(theme::VOID);
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             let t = translate(self.tr);
-            ui.horizontal_wrapped(|ui| {
-                ui.heading("Skynet");
-                if self.job.is_some() {
-                    ui.spinner();
-                    if ui.button(t("Stop", "Durdur")).clicked() {
-                        self.stop();
-                    }
-                } else {
-                    ui.weak(t("Ready", "Hazır"));
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(t("Hide to tray", "Tepsiye gizle")).clicked() {
-                        ui.ctx().send_viewport_cmd(Window::Visible(false));
-                    }
-                    if ui.button(t("TR", "EN")).clicked() {
-                        self.tr = !self.tr;
-                        self.tray.set_language(self.tr);
-                    }
-                });
-            });
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                for (tab, label) in [
-                    (Tab::Task, t("Task", "Görev")),
-                    (Tab::Routines, t("Routines", "Rutinler")),
-                    (Tab::Schedule, t("Schedule", "Zamanlama")),
-                    (Tab::History, t("History", "Geçmiş")),
-                    (Tab::Settings, t("Settings", "Ayarlar")),
-                ] {
-                    if ui.selectable_label(self.tab == tab, label).clicked() {
-                        self.select(tab);
-                    }
-                }
-            });
-            ui.separator();
+            self.title_ui(ui);
+            let body = ui.available_rect_before_wrap().shrink2(egui::vec2(20., 0.));
+            let mut inner = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(body.with_max_y(body.bottom() - 18.))
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            let ui = &mut inner;
+            self.tabs_ui(ui);
+            ui.add_space(6.);
             if self.pending.is_some()
                 && self.job.is_none()
                 && ui
@@ -645,12 +462,16 @@ impl eframe::App for Panel {
                 self.expected.clear();
                 self.task = self.pending.take().unwrap_or_default();
             }
+            if self.tab == Tab::Task {
+                self.task_ui(ui);
+                return;
+            }
             egui::ScrollArea::vertical()
                 .id_salt(self.tab as u8)
                 .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
+                    ui.set_width(ui.available_width().min(760.));
                     match self.tab {
-                        Tab::Task => self.task_ui(ui),
+                        Tab::Task => {}
                         Tab::Settings => {
                             ui.add_enabled_ui(self.job.is_none(), |ui| self.settings(ui));
                         }
@@ -707,6 +528,25 @@ impl eframe::App for Panel {
                     }
                 });
         });
+        let edge = ui.ctx().content_rect();
+        ui.painter().rect_stroke(
+            edge,
+            0.,
+            egui::Stroke::new(1., theme::LINE),
+            egui::StrokeKind::Inside,
+        );
+        chrome::resize_edges(ui.ctx());
+    }
+}
+
+/// How the panel shows a finished job.
+fn ended(cancelled: bool, result: &thread::Result<anyhow::Result<()>>) -> Phase {
+    match result {
+        _ if cancelled => Phase::Paused,
+        Ok(Ok(())) => Phase::Done,
+        Ok(Err(error)) if error.is::<crate::TaskStopped>() => Phase::Paused,
+        Ok(Err(error)) if error.is::<crate::run_cmd::Unverified>() => Phase::Paused,
+        _ => Phase::Error,
     }
 }
 

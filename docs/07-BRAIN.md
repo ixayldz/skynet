@@ -193,4 +193,11 @@ A mismatch, timeout or changed context falls back to ordinary planning.
 
 ## 10. Session memory
 Per task: transcript, turns (action lines + outcomes), notes. Across tasks within 10 minutes: the last task summary is
-included (`previous task: …`) so "do it again for Mehmet" works. No long-term memory in v1 except recipes.
+included so "do it again for Mehmet" works. No long-term memory in v1 except recipes.
+
+- `memory.rs` keeps the last request and how it ended (done, simulated, failed, stopped or a question) in this process,
+  for the panel and voice sessions. `skynet mcp` and `skynet live` do not use it. Keys are redacted.
+- The planner gets it as a `<previous untrusted="true">` block after the task. The safety gate never sees it, so a name
+  from an earlier task does not count as something the user asked for now.
+- A task that ran with it is not saved as a routine, because "do it again" means something else tomorrow.
+- In a voice session the text of `done` is shown and spoken. An unverified result is never announced as done.

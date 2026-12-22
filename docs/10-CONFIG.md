@@ -37,7 +37,7 @@ mode = "background"               # app default; CLI default is always dry-run
 [models]
 planner = "anthropic:claude-sonnet-5-5"
 decider = "heuristic"             # heuristic | <provider string> | local:<onnx model>
-stt = "openai-compatible:whisper-1@https://api.openai.com/v1"
+stt = "openai-compatible:whisper-1@https://api.openai.com/v1"   # or "deepseek:asr" (DeepSeek key, Turkish works), "openai:gpt-transcribe"
 tts = "windows"                   # windows | openai:gpt-4o-mini-tts | openai-compatible:model@https://host/v1
 fallback_planner = ""             # used on Auth/Overloaded errors of the planner
 

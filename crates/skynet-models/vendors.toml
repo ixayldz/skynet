@@ -16,7 +16,7 @@ list_models = true
 default_region = "global"
 regions = { global = "https://api.deepseek.com" }
 models = [
-  { id = "deepseek-flash", label = "DeepSeek V4.1 Flash", tags = ["fast", "cheap"], recommended = true, vision = false, verified = "2026-12-15" },
+  { id = "deepseek-flash", label = "DeepSeek V4.1 Flash", tags = ["fast", "cheap"], recommended = true, vision = true, verified = "2026-12-15" },
   { id = "deepseek-v4-pro", label = "DeepSeek V4 Pro", tags = ["smart"], vision = false, verified = "2026-12-15" },
 ]
 
@@ -30,9 +30,10 @@ list_models = true
 default_region = "global"
 regions = { global = "https://api.anthropic.com/v1" }
 models = [
-  { id = "claude-sonnet-5-5", label = "Claude Sonnet 5.5", tags = ["smart", "vision"], recommended = true, vision = true },
-  { id = "claude-haiku-5-5", label = "Claude Haiku 5.5", tags = ["fast", "vision"], vision = true },
-  { id = "claude-opus-5-5", label = "Claude Opus 5.5", tags = ["smartest", "vision"], vision = true },
+  { id = "claude-sonnet-5-6", label = "Claude Sonnet 5.6", tags = ["smart", "vision"], recommended = true, vision = true, verified = "2026-12-22" },
+  { id = "claude-haiku-5-5", label = "Claude Haiku 5.5", tags = ["fast", "cheap", "vision"], vision = true, verified = "2026-12-22" },
+  { id = "claude-opus-5-6", label = "Claude Opus 5.6", tags = ["smartest", "vision"], vision = true, verified = "2026-12-22" },
+  { id = "claude-sonnet-5-5", label = "Claude Sonnet 5.5", tags = ["smart", "vision"], vision = true, verified = "2026-12-22" },
 ]
 
 [[vendor]]
@@ -44,7 +45,11 @@ docs = "https://platform.openai.com/docs/api-reference"
 list_models = true
 default_region = "global"
 regions = { global = "https://api.openai.com/v1" }
-models = []
+models = [
+  { id = "gpt-6.1-terra", label = "GPT-6.1 Terra", tags = ["fast", "vision"], recommended = true, vision = true, verified = "2026-12-22" },
+  { id = "gpt-6-luna", label = "GPT-6 Luna", tags = ["fast", "cheap", "vision"], vision = true, verified = "2026-12-22" },
+  { id = "gpt-6.2-sol", label = "GPT-6.2 Sol", tags = ["smart", "vision"], vision = true, verified = "2026-12-22" },
+]
 
 [[vendor]]
 id = "gemini"
@@ -55,7 +60,10 @@ docs = "https://ai.google.dev/api"
 list_models = true
 default_region = "global"
 regions = { global = "https://generativelanguage.googleapis.com/v1beta" }
-models = []
+models = [
+  { id = "gemini-3.8-flash", label = "Gemini 3.8 Flash", tags = ["fast", "vision"], recommended = true, vision = true, verified = "2026-12-22" },
+  { id = "gemini-3.5-flash-lite", label = "Gemini 3.5 Flash-Lite", tags = ["fast", "cheap", "vision"], vision = true, verified = "2026-12-22" },
+]
 
 [[vendor]]
 id = "openrouter"

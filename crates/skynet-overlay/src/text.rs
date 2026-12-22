@@ -3,8 +3,8 @@
 
 use std::path::PathBuf;
 
-/// Fonts tried in order (Segoe UI Semibold, Segoe UI, Arial).
-const FONT_FILES: [&str; 3] = ["seguisb.ttf", "segoeui.ttf", "arial.ttf"];
+/// Fonts tried in order (Bahnschrift like the panel, Segoe UI Semibold, Segoe UI, Arial).
+const FONT_FILES: [&str; 4] = ["bahnschrift.ttf", "seguisb.ttf", "segoeui.ttf", "arial.ttf"];
 
 /// A loaded font.
 pub struct TextFont {

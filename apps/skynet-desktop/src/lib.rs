@@ -8,6 +8,7 @@ mod recipes;
 pub use recipes::{RecipeDraft, RecipeEntry};
 mod models;
 pub use history::{Row, Run};
+pub use models::DEEPSEEK_STT;
 use serde::{Deserialize, Serialize};
 use skynet_core::{
     config::{Config, ImagePolicy, Language, PointerTolerance},
@@ -239,7 +240,7 @@ impl<S: SecretStore> Desktop<S> {
         {
             return Err(INVALID);
         }
-        if s.stt != current.models.stt {
+        if s.stt != current.models.stt && s.stt != DEEPSEEK_STT {
             models::validate_audio(&s.stt)?;
         }
         if s.tts != current.models.tts && s.tts != "windows" {

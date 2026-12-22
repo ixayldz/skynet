@@ -93,7 +93,8 @@ fn run(
     tr: bool,
 ) -> Result<()> {
     // SAFETY: The class and window live on this thread until dispatch ends.
-    // Both strings are static and the shared system icon needs no DestroyIcon.
+    // Both strings are static. The drawn icon is copied from two live buffers and destroyed
+    // after its tray entry is gone; the shared fallback icon needs no DestroyIcon.
     unsafe {
         let instance = GetModuleHandleW(None)?.into();
         let restart = RegisterWindowMessageW(w!("TaskbarCreated"));
@@ -101,7 +102,27 @@ fn run(
             restart != 0,
             "Cannot register Explorer restart notification"
         );
-        let icon = LoadIconW(None, IDI_APPLICATION)?;
+        let size = GetSystemMetrics(SM_CXSMICON).clamp(16, 64);
+        let mut mark = super::theme::icon(size as u32);
+        for px in mark.as_chunks_mut::<4>().0 {
+            px.swap(0, 2);
+        }
+        // With 32-bit colour the alpha channel decides; the empty mask is ignored.
+        let mask = vec![0_u8; (size * size / 8 + size * 2) as usize];
+        let own = CreateIcon(
+            Some(instance),
+            size,
+            size,
+            1,
+            32,
+            mask.as_ptr(),
+            mark.as_ptr(),
+        )
+        .ok();
+        let icon = match own {
+            Some(icon) => icon,
+            None => LoadIconW(None, IDI_APPLICATION)?,
+        };
         let class = WNDCLASSW {
             hInstance: instance,
             lpfnWndProc: Some(procedure),
@@ -162,6 +183,9 @@ fn run(
             let _ = DestroyWindow(hwnd);
             Ok(())
         });
+        if let Some(icon) = own {
+            let _ = DestroyIcon(icon);
+        }
         let _ = UnregisterClassW(CLASS, Some(instance));
         result
     }

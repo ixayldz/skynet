@@ -38,6 +38,37 @@ pub(crate) fn http_client() -> Result<reqwest::Client, ModelError> {
         .map_err(|err| ModelError::other(&format!("cannot build HTTP client: {err}")))
 }
 
+/// Most tries to open a connection, and how quickly a try must fail to be repeated.
+const CONNECT_TRIES: u32 = 4;
+const QUICK_FAILURE: Duration = Duration::from_secs(1);
+
+/// Sends `request`. A connection that is cut while it is being opened is opened again at
+/// once: the service has not seen the request yet. Slow failures (no route, a local server
+/// that is not running) are reported as they are.
+pub(crate) async fn send_connected(
+    request: reqwest::RequestBuilder,
+) -> Result<reqwest::Response, ModelError> {
+    let mut tries = 1;
+    loop {
+        let again = request.try_clone();
+        let started = Instant::now();
+        let Some(this) = again else {
+            return request.send().await.map_err(|err| network_error(&err));
+        };
+        match this.send().await {
+            Err(err)
+                if err.is_connect()
+                    && tries < CONNECT_TRIES
+                    && started.elapsed() < QUICK_FAILURE =>
+            {
+                tracing::debug!(tries, "the connection was cut while opening; trying again");
+                tries += 1;
+            }
+            result => return result.map_err(|err| network_error(&err)),
+        }
+    }
+}
+
 pub(crate) fn network_error(err: &reqwest::Error) -> ModelError {
     // A connection that was never made is a network problem and safe to retry; a model that
     // took the request and stays silent is not.
@@ -222,5 +253,33 @@ where
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Cuts the first `cut` connections during the TLS handshake and counts them all.
+    #[tokio::test]
+    async fn a_connection_cut_while_opening_is_opened_again() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://{}/", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let count = std::sync::Arc::clone(&seen);
+        let server = tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                drop(socket);
+            }
+        });
+        let request = http_client().unwrap().post(url).body("x");
+        let error = send_connected(request).await.unwrap_err();
+        assert!(matches!(error, ModelError::Network(_)), "{error:?}");
+        assert_eq!(
+            seen.load(std::sync::atomic::Ordering::SeqCst),
+            CONNECT_TRIES
+        );
+        server.abort();
     }
 }

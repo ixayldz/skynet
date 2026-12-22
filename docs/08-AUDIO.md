@@ -32,6 +32,10 @@ Implementations (in order):
    `transcript.text.delta` events become `SttEvent::Partial` and `transcript.text.done` the `Final`
    transcript. `whisper-1`, plain JSON replies and servers that reject streaming (400/422/501) fall back
    to the final-only JSON response; partials are best-effort and never block the final result.
+   A connection that is cut while it is being opened is opened again, up to three times.
+   `deepseek:asr` uses DeepSeek's own tool instead (`POST https://api.deepseek.com/v1/tools/asr`, multipart `file`
+   only, checked 2026-12-22): 16-bit WAV up to 8 MiB and 120 s, language detected from 21 languages including
+   Turkish, no partials. It needs only the DeepSeek key. Choose it in Settings › Speech recognition.
 2. `WhisperLocalStt` (P1) — `whisper-rs` (whisper.cpp), model file chosen in settings (`base`/`small`/`large-v3-turbo`
    class); partials by re-decoding the growing buffer every 500 ms on GPU builds.
 3. `StreamingCloudStt` (P2) — realtime transcription over WebSocket (provider-specific).

@@ -30,6 +30,7 @@ Full doc map (for reference):
 | `docs/12-CODING-STANDARDS.md` | Rust rules, dependencies, errors, logging, unsafe, commits |
 | `docs/RELEASE.md` | MSIX packaging, signing, CI release, install |
 | `docs/DEMO.md` | Demo video recording script |
+| `docs/MODELS.md` | Model comparison and recommendation, with dates |
 | `docs/ROADMAP.md` | Phases and numbered tasks with acceptance criteria |
 | `docs/STATUS.md` | Progress tracker you keep updated |
 | `docs/DECISIONS.md` | Architecture decision records (why things are the way they are) |

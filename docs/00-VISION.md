@@ -41,7 +41,7 @@ or "reply to Ayşe's last mail and say I'll be there at 5", or "how do I add a p
 - Mobile.
 - Controlling games or apps with anti-cheat.
 - Running tasks while the PC is locked or on another desktop.
-- Being a general chatbot. Skynet answers questions only in Guide mode or as part of a task.
+- Being a general chatbot. Skynet understands everyday speech and answers a short question, but its job is the computer.
 
 ## Success at v1.0
 - A user installs one signed installer, picks a model, and completes 20 everyday tasks by voice with no setup help.

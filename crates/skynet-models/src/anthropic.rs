@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 use crate::b64;
 use crate::openai_compat::act_tool_schema;
 use crate::transport::{
-    FIRST_TOKEN_TIMEOUT, SseParser, http_client, http_error, network_error, send_with_retry,
+    FIRST_TOKEN_TIMEOUT, SseParser, http_client, http_error, send_connected, send_with_retry,
     turn_stream,
 };
 
@@ -192,11 +192,7 @@ impl AnthropicMessages {
         } else {
             response
         };
-        let response = response
-            .json(body)
-            .send()
-            .await
-            .map_err(|err| network_error(&err))?;
+        let response = send_connected(response.json(body)).await?;
         if response.status().is_success() {
             Ok(response)
         } else {
@@ -216,8 +212,10 @@ fn uses_fallbacks(model: &str) -> bool {
         "claude-fable-5-1",
         "claude-mythos-5-2",
         "claude-mythos-5-1",
+        "claude-opus-5-6",
         "claude-opus-5-5",
         "claude-opus-5",
+        "claude-sonnet-5-6",
         "claude-sonnet-5-5",
     ]
     .contains(&model)

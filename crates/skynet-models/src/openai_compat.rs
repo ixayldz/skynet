@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::b64;
 use crate::transport::{
-    FIRST_TOKEN_TIMEOUT, SseParser, http_client, http_error, network_error, send_with_retry,
+    FIRST_TOKEN_TIMEOUT, SseParser, http_client, http_error, send_connected, send_with_retry,
     turn_stream,
 };
 
@@ -152,7 +152,7 @@ impl OpenAiCompatible {
         if let Some(key) = &self.api_key {
             request = request.bearer_auth(key);
         }
-        let response = request.send().await.map_err(|err| network_error(&err))?;
+        let response = send_connected(request).await?;
         if response.status().is_success() {
             return Ok(response);
         }
@@ -445,7 +445,7 @@ async fn list_models_with(
     if let Some(key) = api_key.filter(|k| !k.is_empty()) {
         request = request.bearer_auth(key);
     }
-    let response = request.send().await.map_err(|err| network_error(&err))?;
+    let response = send_connected(request).await?;
     if !response.status().is_success() {
         return Err(http_error(response).await);
     }

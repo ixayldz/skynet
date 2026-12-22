@@ -142,6 +142,7 @@ pub fn live(args: &LiveArgs<'_>) -> anyhow::Result<()> {
         model_notes: None,
         ask: None,
         direct: Default::default(),
+        conversation: false,
     };
     let result = runtime.block_on(session(&context, vendor, &model, &key, args, &cancel));
     drop(guard);

@@ -1,6 +1,8 @@
 //! Speech to text (`docs/08-AUDIO.md` §3): the [`Stt`] trait and the OpenAI-compatible
 //! adapter (`POST {base}/audio/transcriptions` with a WAV of the utterance; streaming
-//! partials via `stream=true` when the service supports them).
+//! partials via `stream=true` when the service supports them). `DeepSeek`'s speech tool
+//! (`POST {base}/v1/tools/asr`, checked 2026-12-22) takes the same WAV but no model or
+//! language: it detects the language itself.
 
 use std::time::Duration;
 
@@ -101,6 +103,8 @@ pub struct OpenAiCompatibleStt {
     base_url: String,
     model: String,
     key: Option<String>,
+    /// `DeepSeek`'s own endpoint and form instead of the `OpenAI` ones.
+    deepseek: bool,
 }
 
 impl std::fmt::Debug for OpenAiCompatibleStt {
@@ -159,6 +163,18 @@ impl OpenAiCompatibleStt {
             base_url,
             model: model.trim().to_owned(),
             key: key.filter(|k| !k.trim().is_empty()),
+            deepseek: false,
+        })
+    }
+
+    /// `DeepSeek`'s speech recognition at `base_url` (`https://api.deepseek.com`).
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub fn deepseek(base_url: &str, key: Option<String>) -> Result<Self, SttError> {
+        Ok(Self {
+            deepseek: true,
+            ..Self::new(base_url, "asr", key)?
         })
     }
 
@@ -172,6 +188,9 @@ impl OpenAiCompatibleStt {
             .file_name("utterance.wav")
             .mime_str("audio/wav")
             .map_err(|e| e.to_string())?;
+        if self.deepseek {
+            return Ok(reqwest::multipart::Form::new().part("file", file));
+        }
         let mut form = reqwest::multipart::Form::new()
             .part("file", file)
             .text("model", self.model.clone())
@@ -188,12 +207,42 @@ impl OpenAiCompatibleStt {
     fn post(&self, form: reqwest::multipart::Form) -> reqwest::RequestBuilder {
         let mut request = self
             .client
-            .post(format!("{}/audio/transcriptions", self.base_url))
+            .post(format!(
+                "{}/{}",
+                self.base_url,
+                if self.deepseek {
+                    "v1/tools/asr"
+                } else {
+                    "audio/transcriptions"
+                }
+            ))
             .multipart(form);
         if let Some(key) = &self.key {
             request = request.bearer_auth(key);
         }
         request
+    }
+
+    /// Sends the recording. A connection that is cut while it is being opened is opened again,
+    /// up to three times, so a network hiccup does not lose the sentence; nothing was uploaded yet.
+    async fn send(
+        &self,
+        samples: &[f32],
+        lang: LangHint,
+        stream: bool,
+    ) -> Result<reqwest::Response, String> {
+        let wav = encode_wav(samples, SAMPLE_RATE);
+        let mut again = 3;
+        loop {
+            let started = std::time::Instant::now();
+            let form = self.form(wav.clone(), lang, stream)?;
+            match self.post(form).send().await {
+                Err(e) if e.is_connect() && again > 0 && started.elapsed().as_secs() < 1 => {
+                    again -= 1;
+                }
+                reply => return reply.map_err(|e| request_failed(&e)),
+            }
+        }
     }
 
     /// Transcribes one finished utterance without streaming (`whisper-1` and servers
@@ -205,13 +254,7 @@ impl OpenAiCompatibleStt {
         if samples.is_empty() {
             return Err("no audio was recorded".to_owned());
         }
-        let wav = encode_wav(samples, SAMPLE_RATE);
-        let form = self.form(wav, lang, false)?;
-        let response = self
-            .post(form)
-            .send()
-            .await
-            .map_err(|e| request_failed(&e))?;
+        let response = self.send(samples, lang, false).await?;
         let status = response.status();
         if !status.is_success() {
             return Err(reply_error(status));
@@ -222,7 +265,7 @@ impl OpenAiCompatibleStt {
     /// Whether `stream=true` can return SSE transcription events for this model.
     /// `whisper-1` is final-only on `OpenAI`.
     fn supports_streaming(&self) -> bool {
-        !self.model.eq_ignore_ascii_case("whisper-1")
+        !self.deepseek && !self.model.eq_ignore_ascii_case("whisper-1")
     }
 
     /// Transcribes with `stream=true`, forwarding `SttEvent::Partial` on `partials` and
@@ -237,13 +280,7 @@ impl OpenAiCompatibleStt {
         if samples.is_empty() {
             return Err("no audio was recorded".to_owned());
         }
-        let wav = encode_wav(samples, SAMPLE_RATE);
-        let form = self.form(wav, lang, true)?;
-        let response = self
-            .post(form)
-            .send()
-            .await
-            .map_err(|e| request_failed(&e))?;
+        let response = self.send(samples, lang, true).await?;
         let status = response.status();
         if matches!(status.as_u16(), 400 | 422 | 501) {
             return self.transcribe(samples, lang).await;

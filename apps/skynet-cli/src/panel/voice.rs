@@ -1,8 +1,12 @@
 //! Task page parts for spoken tasks and for turning Drive mode on.
 
-use super::{Job, Panel, translate};
+use super::{
+    Job, Panel,
+    signal::{self, Phase},
+    theme, translate,
+};
 use crate::listen_cmd::{ListenArgs, PanelVoice, listen_in_panel};
-use eframe::egui::{self, Context, Ui};
+use eframe::egui::{Context, RichText, Ui};
 use skynet_core::Mode;
 use std::{sync::mpsc, thread};
 use tokio_util::sync::CancellationToken;
@@ -17,7 +21,8 @@ impl Panel {
     pub(super) fn drive_setting(&mut self, ui: &mut Ui) {
         let t = translate(self.tr);
         let allowed = self.options.drive_allowed;
-        ui.group(|ui| {
+        theme::card(theme::LINE).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.strong(if allowed {
                 t("Drive mode is on", "Kontrol modu açık")
             } else {
@@ -43,7 +48,8 @@ impl Panel {
         });
     }
 
-    pub(super) fn voice_ui(&mut self, ui: &mut Ui) {
+    /// Asks for the microphone and the screen before a push-to-talk session.
+    pub(super) fn voice_question(&mut self, ui: &mut Ui) {
         let t = translate(self.tr);
         let hotkey = self.options.settings.push_to_talk.clone();
         let service = self
@@ -51,41 +57,37 @@ impl Panel {
             .settings
             .stt
             .rsplit_once('@')
-            .map_or(self.options.settings.stt.as_str(), |(_, url)| url)
+            .map_or_else(
+                || {
+                    let vendor = self.options.settings.stt.split(':').next();
+                    match vendor.unwrap_or_default() {
+                        "deepseek" => "api.deepseek.com",
+                        "openai" => "api.openai.com",
+                        other => other,
+                    }
+                },
+                |(_, url)| url,
+            )
             .to_owned();
-        ui.separator();
-        ui.strong(t("Speak a task", "Görevi sesle ver"));
-        ui.label(if self.tr {
-            format!("{hotkey} tuşunu basılı tutup konuşun, bırakınca görev seçili modda öndeki pencerede başlar.")
-        } else {
-            format!("Hold {hotkey} and speak. When you release it, the task starts in the chosen mode in the window in front.")
-        });
-        if !self.voice {
-            if ui
-                .add_enabled(
-                    !self.confirm && !self.drive_blocked(),
-                    egui::Button::new(t("Start voice", "Sesli kullanımı başlat")),
-                )
-                .clicked()
-            {
-                self.voice = true;
-            }
-            return;
-        }
-        ui.group(|ui| {
+        theme::card(theme::tint(Phase::Listening)).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(RichText::new(t("Speak a task", "Görevi sesle ver")).size(18.));
+            ui.label(if self.tr {
+                format!("{hotkey} tuşunu basılı tutup konuşun, bırakınca görev seçili modda öndeki pencerede başlar.")
+            } else {
+                format!("Hold {hotkey} and speak. When you release it, the task starts in the chosen mode in the window in front.")
+            });
             ui.label(if self.tr {
                 format!("Mikrofon yalnızca tuş basılıyken açıktır. Kayıt yazıya çevrilmek için {service} adresine gönderilir. Her sesli görev ayrıca sorulmadan başlar, riskli adımlar yine onay ister. Bitirmek için iki kez Esc'e basın.")
             } else {
                 format!("The microphone is on only while the key is held. The recording is sent to {service} to be transcribed. Each spoken task starts without another question, risky steps still ask. Press Esc twice to end.")
             });
             ui.horizontal_wrapped(|ui| {
-                if ui
-                    .button(t(
-                        "Allow microphone and screen, start",
-                        "Mikrofona ve ekrana izin ver, başlat",
-                    ))
-                    .clicked()
-                {
+                let start = t(
+                    "Allow microphone and screen, start",
+                    "Mikrofona ve ekrana izin ver, başlat",
+                );
+                if theme::primary(ui, !self.drive_blocked(), start).clicked() {
                     self.launch_voice(ui.ctx());
                 }
                 if ui.button(t("Cancel", "İptal")).clicked() {
@@ -101,6 +103,7 @@ impl Panel {
             return;
         }
         self.progress.clear();
+        signal::set(Phase::Idle);
         let stop = CancellationToken::new();
         let (sender, updates) = mpsc::channel();
         let host = PanelVoice {
@@ -135,6 +138,7 @@ impl Panel {
             stop,
             updates,
             worker,
+            voice: true,
         });
     }
 }

@@ -140,6 +140,7 @@ impl TerminalOverlay {
 
 impl Overlay for TerminalOverlay {
     fn show(&self, cmd: OverlayCmd) {
+        crate::panel::signal::note(&cmd);
         if let OverlayCmd::Toast { text, .. } = &cmd {
             eprintln!("skynet: {text}");
         }

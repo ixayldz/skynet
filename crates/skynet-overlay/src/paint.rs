@@ -1,7 +1,7 @@
 //! Anti-aliased drawing of a [`Scene`] with `tiny-skia` into premultiplied pixels.
 //! Everything here is pure, so tests check pixels directly.
 
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 use std::time::Instant;
 
 use skynet_core::ir::{Point, Rect};
@@ -13,11 +13,13 @@ use crate::scene::{Confirm, DONE_TTL, FADE, InkShape, SHAKE, Scene};
 use crate::text::TextFont;
 
 /// Overlay colors (RGB).
-const ACCENT: (u8, u8, u8) = (0, 168, 255);
-const AMBER: (u8, u8, u8) = (255, 176, 0);
-const RED: (u8, u8, u8) = (230, 57, 70);
-const GREEN: (u8, u8, u8) = (46, 204, 113);
-const DARK: (u8, u8, u8) = (32, 36, 44);
+const ACCENT: (u8, u8, u8) = (255, 92, 51);
+const ICE: (u8, u8, u8) = (98, 214, 255);
+const AMBER: (u8, u8, u8) = (255, 176, 32);
+const WARM: (u8, u8, u8) = (255, 226, 190);
+const RED: (u8, u8, u8) = (255, 48, 84);
+const GREEN: (u8, u8, u8) = (110, 231, 176);
+const DARK: (u8, u8, u8) = (11, 15, 19);
 const WHITE: (u8, u8, u8) = (255, 255, 255);
 
 /// Base sizes at 96 DPI.
@@ -200,16 +202,7 @@ pub fn paint(scene: &Scene, area: Rect, font: Option<&TextFont>, now: Instant) -
     if let Some((rect, label, until)) = &scene.target {
         let alpha = fade(now, *until);
         let inset = (PAD + BORDER / 2.0) * s;
-        rounded_rect(
-            &mut pixmap,
-            shift,
-            *rect,
-            inset,
-            8.0 * s,
-            BORDER * s,
-            ACCENT,
-            alpha,
-        );
+        reticle(&mut pixmap, shift, *rect, inset, s, alpha);
         if let (Some(label), Some(font)) = (label, font) {
             let (w, h) = label_size(Some(font), label, s);
             #[allow(clippy::cast_possible_truncation)]
@@ -234,32 +227,16 @@ pub fn paint(scene: &Scene, area: Rect, font: Option<&TextFont>, now: Instant) -
     }
     if let Some((text, kind, until)) = &scene.toast {
         let rect = toast_box(scene, font, text);
-        let fill = match kind {
-            ToastKind::Info => DARK,
+        let edge = match kind {
+            ToastKind::Info => ICE,
             ToastKind::Success => GREEN,
             ToastKind::Warning => AMBER,
             ToastKind::Error => RED,
         };
+        let alpha = fade(now, *until);
+        plate(&mut pixmap, shift, rect, edge, s, alpha);
         if let Some(font) = font {
-            text_box(
-                &mut pixmap,
-                shift,
-                font,
-                text,
-                rect,
-                fill,
-                fade(now, *until) * 0.92,
-                s,
-            );
-        } else {
-            fill_round(
-                &mut pixmap,
-                shift,
-                rect,
-                10.0 * s,
-                fill,
-                fade(now, *until) * 0.92,
-            );
+            center_text(&mut pixmap, shift, font, text, rect, WHITE, alpha, s);
         }
     }
     if let Some(companion) = &scene.companion {
@@ -346,11 +323,48 @@ fn text_box(
     font: &TextFont,
     text: &str,
     rect: Rect,
-    fill: (u8, u8, u8),
+    edge: (u8, u8, u8),
     alpha: f32,
     scale: f32,
 ) {
-    fill_round(pixmap, shift, rect, 6.0 * scale, fill, alpha);
+    plate(pixmap, shift, rect, edge, scale, alpha);
+    center_text(pixmap, shift, font, text, rect, WHITE, alpha, scale);
+}
+
+/// A near-black plate with a thin edge in the colour of its meaning.
+fn plate(
+    pixmap: &mut Pixmap,
+    shift: Transform,
+    rect: Rect,
+    edge: (u8, u8, u8),
+    scale: f32,
+    alpha: f32,
+) {
+    fill_round(pixmap, shift, rect, 4.0 * scale, DARK, alpha * 0.94);
+    let width = 1.5 * scale;
+    rounded_rect(
+        pixmap,
+        shift,
+        rect,
+        -width / 2.0,
+        4.0 * scale,
+        width,
+        edge,
+        alpha,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn center_text(
+    pixmap: &mut Pixmap,
+    shift: Transform,
+    font: &TextFont,
+    text: &str,
+    rect: Rect,
+    ink: (u8, u8, u8),
+    alpha: f32,
+    scale: f32,
+) {
     let mask = font.render(text, FONT_PX * scale);
     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
     let (x, y) = (
@@ -363,7 +377,7 @@ fn text_box(
         &mask,
         x + shift.tx as i32,
         y + shift.ty as i32,
-        WHITE,
+        ink,
         alpha,
     );
 }
@@ -547,6 +561,88 @@ fn arrow(
     line(pixmap, shift, &[left, to, right], BORDER * s, ACCENT, alpha);
 }
 
+/// Corner brackets around the element about to be used, with a hairline between them.
+#[allow(clippy::many_single_char_names)] // l/t/r/b are the edges
+fn reticle(pixmap: &mut Pixmap, shift: Transform, rect: Rect, inset: f32, s: f32, alpha: f32) {
+    let (l, t) = (f(rect.x) - inset, f(rect.y) - inset);
+    let (r, b) = (f(rect.x + rect.w) + inset, f(rect.y + rect.h) + inset);
+    line(
+        pixmap,
+        shift,
+        &[(l, t), (r, t), (r, b), (l, b), (l, t)],
+        2.5 * s,
+        ACCENT,
+        alpha * 0.9,
+    );
+    let arm = (14.0 * s).min((r - l) / 3.0).min((b - t) / 2.0);
+    for (x, y, dx, dy) in [
+        (l, t, arm, arm),
+        (r, t, -arm, arm),
+        (r, b, -arm, -arm),
+        (l, b, arm, -arm),
+    ] {
+        line(
+            pixmap,
+            shift,
+            &[(x + dx, y), (x, y), (x, y + dy)],
+            BORDER * s,
+            ACCENT,
+            alpha,
+        );
+    }
+}
+
+/// Part of a circle from `start`, `sweep` radians long.
+#[allow(clippy::too_many_arguments)]
+fn arc(
+    pixmap: &mut Pixmap,
+    shift: Transform,
+    center: (f32, f32),
+    radius: f32,
+    (start, sweep): (f32, f32),
+    width: f32,
+    rgb: (u8, u8, u8),
+    alpha: f32,
+) {
+    let points: Vec<(f32, f32)> = (0..=16u8)
+        .map(|i| {
+            let a = start + sweep * f32::from(i) / 16.0;
+            (center.0 + radius * a.cos(), center.1 + radius * a.sin())
+        })
+        .collect();
+    line(pixmap, shift, &points, width, rgb, alpha);
+}
+
+/// The small core that travels over the desktop: a bright centre in a broken ring.
+fn small_core(
+    pixmap: &mut Pixmap,
+    shift: Transform,
+    center: (f32, f32),
+    r: f32,
+    turn: f32,
+    rgb: (u8, u8, u8),
+    alpha: f32,
+) {
+    // The dark disc keeps it readable on white windows.
+    circle(pixmap, shift, center, r * 2.0, DARK, alpha * 0.82);
+    circle(pixmap, shift, center, r * 1.25, rgb, alpha * 0.22);
+    circle(pixmap, shift, center, r * 0.72, rgb, alpha);
+    circle(pixmap, shift, center, r * 0.3, WHITE, alpha);
+    for k in 0..3u8 {
+        let start = turn + f32::from(k) * TAU / 3.0;
+        arc(
+            pixmap,
+            shift,
+            center,
+            r * 1.65,
+            (start, TAU / 3.0 - 0.55),
+            r * 0.2,
+            rgb,
+            alpha,
+        );
+    }
+}
+
 fn draw_companion(
     pixmap: &mut Pixmap,
     shift: Transform,
@@ -571,7 +667,7 @@ fn draw_companion(
         );
     }
     match companion.state {
-        CompanionState::Idle => circle(pixmap, shift, center, r * 0.8, ACCENT, 0.35),
+        CompanionState::Idle => small_core(pixmap, shift, center, r * 0.8, 0.0, ICE, 0.4),
         CompanionState::Listening => {
             for k in 0..2u8 {
                 let phase = (age * 1.4 + f32::from(k) * 0.5).fract();
@@ -579,38 +675,33 @@ fn draw_companion(
                     pixmap,
                     shift,
                     center,
-                    r * (1.2 + 1.6 * phase),
+                    r * (1.8 + 1.4 * phase),
                     2.0 * s,
-                    ACCENT,
-                    0.7 * (1.0 - phase),
+                    ICE,
+                    0.8 * (1.0 - phase),
                 );
             }
-            circle(pixmap, shift, center, r, ACCENT, 0.95);
+            small_core(pixmap, shift, center, r, age, ICE, 1.0);
         }
         CompanionState::Thinking => {
-            circle(pixmap, shift, center, r, ACCENT, 0.85);
-            let start = age * TAU * 0.8;
-            let points: Vec<(f32, f32)> = (0..=12)
-                .map(|i| {
-                    let a = start + f32::from(u8::try_from(i).unwrap_or(0)) * (PI * 0.6 / 12.0);
-                    (center.0 + 1.7 * r * a.cos(), center.1 + 1.7 * r * a.sin())
-                })
-                .collect();
-            line(pixmap, shift, &points, 2.5 * s, WHITE, 0.9);
+            small_core(pixmap, shift, center, r, age * TAU * 0.6, WARM, 1.0);
         }
-        CompanionState::Working => circle(pixmap, shift, center, r, ACCENT, 1.0),
-        CompanionState::Paused => circle(pixmap, shift, center, r, AMBER, 1.0),
+        CompanionState::Working => {
+            small_core(pixmap, shift, center, r, age * TAU * 0.9, ACCENT, 1.0);
+        }
+        CompanionState::Paused => small_core(pixmap, shift, center, r, 0.0, AMBER, 1.0),
         CompanionState::Error => {
             let shake = SHAKE.as_secs_f32();
             if age < shake {
                 center.0 += 4.0 * s * (age * 50.0).sin() * (1.0 - age / shake);
             }
-            circle(pixmap, shift, center, r, RED, 1.0);
+            small_core(pixmap, shift, center, r, 0.4, RED, 1.0);
         }
         CompanionState::Done => {
             let left = DONE_TTL.as_secs_f32() - age;
             let alpha = (left / FADE.as_secs_f32()).clamp(0.0, 1.0);
-            circle(pixmap, shift, center, r * 1.2, GREEN, alpha);
+            circle(pixmap, shift, center, r * 1.9, DARK, alpha * 0.9);
+            ring(pixmap, shift, center, r * 1.65, 1.8 * s, GREEN, alpha);
             let k = r * 0.55;
             line(
                 pixmap,
@@ -620,8 +711,8 @@ fn draw_companion(
                     (center.0 - k * 0.2, center.1 + k * 0.7),
                     (center.0 + k, center.1 - k * 0.6),
                 ],
-                2.2 * s,
-                WHITE,
+                2.4 * s,
+                GREEN,
                 alpha,
             );
         }
@@ -709,13 +800,13 @@ pub fn paint_pill(
     #[allow(clippy::cast_sign_loss)]
     let mut pixmap = Pixmap::new(layout.window.w.max(1) as u32, layout.window.h.max(1) as u32)?;
     let id = Transform::identity();
-    fill_round(
+    plate(
         &mut pixmap,
         id,
         Rect::new(0, 0, layout.window.w, layout.window.h),
-        f(layout.window.h) / 2.0,
-        DARK,
-        0.95,
+        AMBER,
+        scale,
+        1.0,
     );
     if let Some(font) = font {
         let (cancel_text, now_text) = pill_buttons(confirm);
@@ -737,17 +828,18 @@ pub fn paint_pill(
             font,
             cancel_text,
             layout.cancel,
-            RED,
+            WHITE,
             1.0,
             scale,
         );
-        text_box(
+        fill_round(&mut pixmap, id, layout.now, 4.0 * scale, ACCENT, 1.0);
+        center_text(
             &mut pixmap,
             id,
             font,
             now_text,
             layout.now,
-            ACCENT,
+            DARK,
             1.0,
             scale,
         );
@@ -974,5 +1066,83 @@ mod tests {
             intersect(Rect::new(0, 0, 10, 10), Rect::new(5, 5, 10, 10)),
             Some(Rect::new(5, 5, 5, 5))
         );
+    }
+
+    /// `SKYNET_TEST_OVERLAY=<file>` writes the picture (width, height, RGBA) to look at it.
+    #[test]
+    fn every_state_is_readable_on_a_white_window() {
+        use skynet_core::traits::CompanionState as S;
+        let start = Instant::now();
+        let now = start + Duration::from_millis(500);
+        let screen = Rect::new(0, 0, 760, 330);
+        let mut sheet = Pixmap::new(760, 330).unwrap();
+        sheet.fill(Color::WHITE);
+        let half = tiny_skia::Rect::from_xywh(0.0, 165.0, 760.0, 165.0).unwrap();
+        let mut grey = Paint::default();
+        grey.set_color_rgba8(38, 44, 50, 255);
+        sheet.fill_rect(half, &grey, Transform::identity(), None);
+        let font = crate::text::TextFont::system();
+        let states = [
+            S::Idle,
+            S::Listening,
+            S::Thinking,
+            S::Working,
+            S::Paused,
+            S::Error,
+            S::Done,
+        ];
+        let mut lay = |scene: &Scene| {
+            let layer = paint(scene, screen, font.as_ref(), now).unwrap();
+            let all = tiny_skia::PixmapPaint::default();
+            sheet.draw_pixmap(0, 0, layer.as_ref(), &all, Transform::identity(), None);
+        };
+        for (row, y) in [60, 225].into_iter().enumerate() {
+            for (at, state) in (60..).step_by(70).zip(states) {
+                let mut scene = Scene::new(1.6);
+                scene.work_area = screen;
+                scene.pointer = Point::new(at, y);
+                scene.apply(
+                    OverlayCmd::Companion {
+                        at: Point::new(at, y),
+                        state,
+                    },
+                    start,
+                );
+                if let Some(companion) = &mut scene.companion {
+                    companion.pos = (f(at), f(y));
+                }
+                lay(&scene);
+            }
+            let mut scene = Scene::new(1.3);
+            scene.work_area = Rect::new(0, 0, 760, if row == 0 { 175 } else { 340 });
+            let rect = Rect::new(590, y - 10, 120, 32);
+            scene.apply(
+                OverlayCmd::Target {
+                    rect,
+                    label: Some("Gönder".to_owned()),
+                },
+                now,
+            );
+            let text = "Notun sonuna yazıldı".to_owned();
+            scene.apply(
+                OverlayCmd::Toast {
+                    text,
+                    kind: ToastKind::Success,
+                },
+                now,
+            );
+            lay(&scene);
+        }
+        let dark = sheet.pixel(60 + 70 * 3, 60 + 25).unwrap();
+        assert!(
+            dark.red() < 90,
+            "the dark disc separates the core from white: {dark:?}"
+        );
+        if let Ok(path) = std::env::var("SKYNET_TEST_OVERLAY") {
+            let mut raw = sheet.width().to_le_bytes().to_vec();
+            raw.extend(sheet.height().to_le_bytes());
+            raw.extend(sheet.data());
+            std::fs::write(path, raw).unwrap();
+        }
     }
 }

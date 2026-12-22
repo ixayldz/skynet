@@ -146,6 +146,8 @@ pub struct PlannerConfig {
     pub review_done: bool,
     /// Language of the confirmation pill.
     pub language: Language,
+    /// How the task before this one ended, so the request can refer to it.
+    pub previous: Option<String>,
 }
 
 impl Default for PlannerConfig {
@@ -159,6 +161,7 @@ impl Default for PlannerConfig {
             image_policy: ImagePolicy::Auto,
             review_done: false,
             language: Language::En,
+            previous: None,
         }
     }
 }
@@ -681,8 +684,9 @@ impl Planner {
     pub fn recipe_for(&self, outcome: &TaskOutcome, created: &str) -> Option<Recipe> {
         let verified = matches!(outcome, TaskOutcome::Done { verified: true, .. });
         let acting = matches!(self.machine.mode(), Mode::Background | Mode::Drive);
-        // An answer belongs to this one time. A routine would repeat it without asking.
-        if !verified || !acting || self.answered {
+        // An answer or an earlier task belongs to this one time. A routine would repeat it
+        // without asking ("do it again" means something else tomorrow).
+        if !verified || !acting || self.answered || self.config.previous.is_some() {
             return None;
         }
         record(
@@ -961,6 +965,7 @@ impl Planner {
         let prompt = PromptBuilder::new()
             .with_system(system)
             .with_model_notes(self.config.model_notes.clone())
+            .with_previous(self.config.previous.clone())
             .with_image_policy(self.config.image_policy);
         self.machine = TaskMachine::new(
             task,

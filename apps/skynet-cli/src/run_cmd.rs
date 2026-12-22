@@ -387,6 +387,8 @@ pub(crate) struct TaskContext {
     pub ask: Option<Arc<crate::asking::AskHub>>,
     /// Gate and picture shared by all direct action lines (`skynet mcp`, `skynet live`).
     pub direct: crate::line_exec::DirectSession,
+    /// Requests of one person that may refer to the one before (`memory.rs`).
+    pub conversation: bool,
 }
 
 impl TaskContext {
@@ -513,8 +515,14 @@ impl TaskContext {
         voice: Option<VoiceStart>,
         reflex: Option<(Reflex, Option<Point>)>,
     ) -> anyhow::Result<TaskOutcome> {
+        let planned = reflex.is_none() && !self.no_model;
+        let previous = (self.conversation && planned)
+            .then(crate::memory::recall)
+            .flatten();
+        // A speculative answer was asked for without the previous task.
         let adapter = voice
             .as_ref()
+            .filter(|_| previous.is_none())
             .and_then(|v| v.speculative.clone())
             .unwrap_or_else(|| Arc::clone(&self.adapter));
         let (prefetched, clocks) = match voice {
@@ -554,6 +562,7 @@ impl TaskContext {
             model_notes: self.model_notes.clone(),
             review_done: self.decider.is_none(),
             language: crate::desktop::text_language(self.config.language),
+            previous,
             ..PlannerConfig::default()
         };
         // Reflexes skip the highlight lead: they aim at < 15 ms to the OS event (NFR-1).
@@ -706,6 +715,9 @@ impl TaskContext {
             eprintln!("reflex: first successful live dispatch {ms} ms after the command");
         }
         eprintln!("run log: {}", self.paths.run_file(&session).display());
+        if self.conversation && planned {
+            crate::memory::remember(task, mode, &outcome);
+        }
         Ok(outcome)
     }
 }
@@ -934,6 +946,7 @@ fn run_controlled(
         model_notes,
         ask: None,
         direct: Default::default(),
+        conversation: true,
     };
     if panel && !args.no_wait {
         // This is an explicit user target-selection period, not a UI settle wait.
