@@ -57,6 +57,13 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
   (before: 5 of 6 failures said done). The eval runner now waits for closed windows before the next attempt.
   Final checks on Windows: formatting, workspace Clippy with denied warnings, 704 tests passed (703 + 1 doc), 0 failed,
   17 ignored. Committed together with T7.8 because both change the planner and the voice session.
+- [m] T7.12 Faster hands-free answers (`08-AUDIO.md` §5), after reading the FlashCUA post (CMU, 2026-12-22): its speed comes
+  from a data-centre GPU, while most of our wait was before the planner. Recognition now starts at the first 250 ms pause
+  and the connections open while the person speaks. Old and new debug build side by side on one synthetic recording,
+  DeepSeek, dry run: last word to text 1.90 s before (median of 4, the first sentence 2.69 s) and 1.37 s after (median of
+  5, all 1.35–1.40 s); to the answer 3.4 s and 2.7 s, which depends on what the model says. Tried and not used: sending
+  the sound while it is spoken (DeepSeek refuses a WAV without its final length). The fixture has no "Not" field, so the
+  planner asked which field to use in both builds. To check by hand: a real microphone with thinking pauses.
 - [m] T7.11 Hands-free conversation (`08-AUDIO.md` §5). Tried end to end with synthetic Turkish speech played into a debug
   build, DeepSeek for speech and planning, dry run on the fixture window: a greeting, "Skynet, not alanına Ayşe yaz" and
   "Aynısını Mehmet için yap" ran in a row; "Yarın sinemaya gidelim mi" 40 s later was dropped. The first try found two

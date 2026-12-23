@@ -74,8 +74,13 @@ open question of the planner, and only then a new task.
 ### Hands-free session (T7.11, `skynet listen --run --hands-free`, panel: Sesle söyle › Tuşsuz sohbet)
 - Off by default and chosen for each session. The panel says that the microphone stays on and that all speech in the room
   goes to the recognition service. The microphone sign stays on the overlay for the whole session.
-- `HandsFree` (`hands_free.rs`) reads the microphone every 100 ms and cuts sentences with the VAD: at least 192 ms of
+- `HandsFree` (`hands_free.rs`) reads the microphone every 50 ms and cuts sentences with the VAD: at least 192 ms of
   speech, ended by 800 ms of silence, 25 s at most. The 500 ms of §2 cut people off while they were thinking.
+- Recognition does not wait for those 800 ms (T7.12). It starts at the first 250 ms of silence with the sentence so far.
+  If the person goes on, that draft is cancelled and the next pause sends the whole sentence again. Nothing of a draft is
+  shown, logged or acted on before the sentence is over. Cost: the service may bill each pause of a sentence as well.
+- `Stt::warm` opens the connection when speech starts (`GET {base}/models`, no audio), also for the talk key. The planner
+  connection is opened then too. The window is read ahead only for a sentence Skynet expects; other sounds never read it.
 - While Skynet speaks and 400 ms after, the input is thrown away. So a voice cannot interrupt it here; the talk key does.
 - `conversation.rs` decides who is meant. A sentence counts when it has the name ("Skynet, …", "… Skynet"), or when it
   begins within 30 s after the session start, an answer, a question of Skynet, or a press of the talk key. Everything

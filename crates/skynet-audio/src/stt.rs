@@ -94,6 +94,10 @@ pub trait Stt: Send + Sync {
     /// # Errors
     /// Fails when the adapter cannot start (for example a bad configuration).
     async fn start(&self, lang: LangHint) -> Result<SttSession, SttError>;
+
+    /// Opens the connection ahead of time, while the person is still speaking. Best effort:
+    /// a failure shows up in [`Self::start`].
+    async fn warm(&self) {}
 }
 
 /// `POST {base}/audio/transcriptions` (`OpenAI`, Groq, local `faster-whisper` servers, …).
@@ -505,12 +509,19 @@ impl Stt for OpenAiCompatibleStt {
                 let room = cap.saturating_sub(samples.len());
                 samples.extend_from_slice(&chunk[..chunk.len().min(room)]);
             }
-            let result = if adapter.supports_streaming() {
-                adapter
-                    .transcribe_streaming(&samples, lang, &events_tx)
-                    .await
-            } else {
-                adapter.transcribe(&samples, lang).await
+            let work = async {
+                if adapter.supports_streaming() {
+                    adapter
+                        .transcribe_streaming(&samples, lang, &events_tx)
+                        .await
+                } else {
+                    adapter.transcribe(&samples, lang).await
+                }
+            };
+            let result = tokio::select! {
+                result = work => result,
+                // Nobody waits for the text any more (the person went on speaking).
+                () = events_tx.closed() => return,
             };
             let event = match result {
                 Ok(event) => event,
@@ -519,6 +530,24 @@ impl Stt for OpenAiCompatibleStt {
             let _ = events_tx.send(event).await;
         });
         Ok(SttSession { audio_tx, events })
+    }
+
+    async fn warm(&self) {
+        let mut request = self
+            .client
+            .get(format!("{}/models", self.base_url))
+            .timeout(std::time::Duration::from_secs(5));
+        if let Some(key) = &self.key {
+            request = request.bearer_auth(key);
+        }
+        // Reading the reply to its end gives the connection back for the recording.
+        let ready = match request.send().await {
+            Ok(response) => response.bytes().await.map(|_| ()),
+            Err(err) => Err(err),
+        };
+        if let Err(err) = ready {
+            tracing::debug!(err = %without_url(&err), "speech service warm-up failed");
+        }
     }
 }
 

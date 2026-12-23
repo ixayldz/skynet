@@ -53,13 +53,7 @@ impl Prefetcher {
 
     /// Key down: start observing and warming in the background.
     pub(crate) fn key_down(&self) {
-        let generation = {
-            let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
-            slot.generation += 1;
-            slot.observation = None;
-            slot.generation
-        };
-        self.speech_end_at.store(0, Ordering::Relaxed);
+        let generation = self.warm();
         let perceiver = Arc::clone(&self.perceiver);
         let request = self.request.clone();
         let slot = Arc::clone(&self.slot);
@@ -74,12 +68,25 @@ impl Prefetcher {
                 Err(err) => tracing::debug!(%err, "speculative observation failed"),
             }
         });
+    }
+
+    /// Somebody speaks, perhaps not to Skynet: only the connection is opened, the screen is
+    /// not read, and what was read for an earlier sentence is dropped.
+    pub(crate) fn warm(&self) -> u64 {
+        let generation = {
+            let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+            slot.generation += 1;
+            slot.observation = None;
+            slot.generation
+        };
+        self.speech_end_at.store(0, Ordering::Relaxed);
         let adapter = Arc::clone(&self.adapter);
         self.runtime.spawn(async move {
             if let Err(err) = adapter.warm().await {
                 tracing::debug!(%err, "model warm-up failed");
             }
         });
+        generation
     }
 
     /// Key up: the user stopped speaking.
@@ -186,5 +193,18 @@ mod tests {
         let start = prefetcher.take();
         assert!(start.prefetched.is_none());
         assert!(start.clocks.speech_end_at.is_none(), "no key-up yet");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn speech_not_meant_for_skynet_never_reads_the_screen() {
+        let prefetcher = prefetcher(2);
+        prefetcher.warm();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(prefetcher.take().prefetched.is_none());
+        // What was read for an expected sentence does not serve a later one.
+        prefetcher.key_down();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        prefetcher.warm();
+        assert!(prefetcher.take().prefetched.is_none());
     }
 }

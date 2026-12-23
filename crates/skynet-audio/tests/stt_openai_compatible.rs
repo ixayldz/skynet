@@ -316,3 +316,21 @@ async fn deepseek_gets_only_the_file_at_its_own_path() {
         })
     );
 }
+
+#[tokio::test]
+async fn warming_up_sends_no_audio_and_hides_failures() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .and(header("authorization", "Bearer sk-x"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let stt = OpenAiCompatibleStt::deepseek(&server.uri(), Some("sk-x".to_owned())).unwrap();
+    stt.warm().await;
+    let sent = server.received_requests().await.unwrap();
+    assert!(sent.iter().all(|request| request.body.is_empty()));
+    let nobody = OpenAiCompatibleStt::new("http://127.0.0.1:9", "whisper-1", None).unwrap();
+    nobody.warm().await;
+}

@@ -274,4 +274,5 @@ The [Turkish competition plan](REKABET-PLANI.md) defines the benchmark, release 
 | T7.9 New look and speech with the DeepSeek key | 09-UI §2, 08-AUDIO §3 | The panel and overlay share one dark look, the core shows the real state, all functions stay reachable, and `deepseek:asr` transcribes Turkish |
 | T7.10 Natural conversation | 07-BRAIN §10 | A request can refer to the one before, questions and small talk get a spoken answer, and nothing from an earlier task counts as approval |
 | T7.11 Hands-free conversation | 08-AUDIO §5, 06-SAFETY §4 | Chosen per session, speak and get an answer without a key, Skynet never hears itself, speech not meant for it is dropped, and a stranger's yes approves nothing |
+| T7.12 Faster hands-free answers | 08-AUDIO §5, 07-BRAIN §8 | The text is ready measurably sooner after the last word than before on the same recording, a thinking pause still does not cut a sentence, and a cancelled draft is never shown or acted on |
 | T7.3 Matched Windows trials | 08-AUDIO, 11-TESTING-EVAL, RELEASE | Report voice interruption, safety, time and costs with comparable coverage and repeat trials on Windows 10 and 11 |

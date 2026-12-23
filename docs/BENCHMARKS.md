@@ -27,6 +27,7 @@ The paired comparison command uses whole-attempt duration, a separate metric.
 |---|---|---|
 | Silero VAD per 32 ms frame | 0.15 ms release (0.25 ms debug) | T2.2 |
 | Prompt cache share, turns ≥ 2 (DeepSeek) | 90 % of input (4-turn task), 81 % (fixture eval) | T4.5, T4.2 |
+| Hands-free: last word → text (`deepseek:asr`, synthetic speech) | 1.37 s median of 5, before 1.90 s median of 4 | T7.12 |
 | Recipe replay (fixture search, no model) | ~0.7 s end to end incl. one snapshot per step | T4.6 |
 | Reflex grammar match | < 1 ms per match (debug) | T4.1 |
 

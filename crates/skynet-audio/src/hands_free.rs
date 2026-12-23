@@ -1,11 +1,13 @@
 //! Hands-free flow (`docs/08-AUDIO.md` §5): the microphone stays open for the session, the
-//! VAD finds where each sentence starts and ends, and every sentence goes to STT. While
+//! VAD finds where each sentence starts and ends, and every sentence goes to STT. Recognition
+//! starts at the first short pause; if the person goes on, that draft is thrown away. While
 //! Skynet speaks, the microphone input is thrown away, so it never hears itself.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 
 use crate::mic::SAMPLE_RATE;
 use crate::ptt::{AudioSource, VoiceEvent, transcribe};
@@ -13,7 +15,7 @@ use crate::stt::{LangHint, Stt};
 use crate::vad::{FRAME, Segmenter, SpeechModel, VadConfig, VadError, VadEvent};
 
 /// How often new microphone audio is looked at.
-const POLL: Duration = Duration::from_millis(100);
+const POLL: Duration = Duration::from_millis(50);
 /// Echo and room reverb after the last spoken word.
 const MUTE_TAIL: Duration = Duration::from_millis(400);
 /// Sound kept before and after a sentence.
@@ -33,6 +35,41 @@ const SENTENCE: VadConfig = VadConfig {
 
 /// Tells whether Skynet is speaking right now.
 pub type Speaking = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// A recognition that began at a pause, before it is known whether the sentence is over.
+/// Nothing it says is reported until then.
+struct Draft {
+    /// Where the pause began.
+    end: u64,
+    events: mpsc::Receiver<VoiceEvent>,
+    task: JoinHandle<VoiceEvent>,
+}
+
+impl Draft {
+    fn start(stt: &Arc<dyn Stt>, lang: LangHint, end: u64, speech: Vec<f32>) -> Self {
+        let (tx, events) = mpsc::channel(16);
+        let stt = Arc::clone(stt);
+        let task = tokio::spawn(async move { transcribe(stt.as_ref(), lang, speech, &tx).await });
+        Self { end, events, task }
+    }
+
+    /// The sentence really ended there: reports what recognition says.
+    async fn finish(mut self, events: &mpsc::Sender<VoiceEvent>) -> VoiceEvent {
+        while let Some(event) = self.events.recv().await {
+            let _ = events.send(event).await;
+        }
+        match (&mut self.task).await {
+            Ok(event) => event,
+            Err(err) => VoiceEvent::Failed(format!("speech recognition stopped: {err}")),
+        }
+    }
+}
+
+impl Drop for Draft {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
 
 /// Runs the hands-free flow.
 pub struct HandsFree {
@@ -71,6 +108,7 @@ impl HandsFree {
         };
         let mut cursor = recording.position();
         let mut quiet_until = Instant::now();
+        let mut draft: Option<Draft> = None;
         let mut tick = tokio::time::interval(POLL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -83,6 +121,7 @@ impl HandsFree {
             }
             if Instant::now() < quiet_until {
                 cursor = recording.position();
+                draft = None;
                 if self.ear.forget() && events.send(VoiceEvent::NoSpeech).await.is_err() {
                     return;
                 }
@@ -92,6 +131,7 @@ impl HandsFree {
             cursor += dropped + samples.len() as u64;
             if dropped > 0 {
                 tracing::warn!(dropped, "microphone audio was lost");
+                draft = None;
                 if self.ear.forget() && events.send(VoiceEvent::NoSpeech).await.is_err() {
                     return;
                 }
@@ -105,10 +145,20 @@ impl HandsFree {
             };
             for item in heard {
                 let event = match item {
-                    Heard::Started => VoiceEvent::Listening,
-                    Heard::Sentence(speech) => {
-                        transcribe(self.stt.as_ref(), self.lang, speech, &events).await
+                    Heard::Started => {
+                        // Opening the connection takes a while; the person is still speaking.
+                        let stt = Arc::clone(&self.stt);
+                        tokio::spawn(async move { stt.warm().await });
+                        VoiceEvent::Listening
                     }
+                    Heard::Pause { end, speech } => {
+                        draft = Some(Draft::start(&self.stt, self.lang, end, speech));
+                        continue;
+                    }
+                    Heard::Sentence { end, speech } => match draft.take() {
+                        Some(ready) if ready.end == end => ready.finish(&events).await,
+                        _ => transcribe(self.stt.as_ref(), self.lang, speech, &events).await,
+                    },
                 };
                 if events.send(event).await.is_err() {
                     return;
@@ -122,7 +172,15 @@ impl HandsFree {
 #[derive(Debug, PartialEq)]
 enum Heard {
     Started,
-    Sentence(Vec<f32>),
+    /// The sentence may be over; `end` is where the silence began.
+    Pause {
+        end: u64,
+        speech: Vec<f32>,
+    },
+    Sentence {
+        end: u64,
+        speech: Vec<f32>,
+    },
 }
 
 /// Cuts a stream of samples into sentences.
@@ -134,6 +192,8 @@ struct Ear {
     /// Recent audio; its first sample is number `from` for the segmenter.
     recent: Vec<f32>,
     from: u64,
+    /// Where the sentence being said began.
+    start: u64,
 }
 
 impl Ear {
@@ -144,6 +204,7 @@ impl Ear {
             rest: Vec::new(),
             recent: Vec::new(),
             from: 0,
+            start: 0,
         }
     }
 
@@ -167,19 +228,27 @@ impl Ear {
             self.recent.extend_from_slice(frame);
             let prob = self.vad.speech_prob(frame)?;
             match self.segmenter.push(prob) {
-                Some(VadEvent::SpeechStart { .. }) => heard.push(Heard::Started),
+                Some(VadEvent::SpeechStart { at }) => {
+                    self.start = at;
+                    heard.push(Heard::Started);
+                }
+                Some(VadEvent::Pause { at }) => heard.push(Heard::Pause {
+                    end: at,
+                    speech: self.cut(self.start, at),
+                }),
                 Some(VadEvent::SpeechEnd { start, end }) => {
-                    let at = |position: u64| {
-                        usize::try_from(position.saturating_sub(self.from)).unwrap_or(usize::MAX)
-                    };
-                    let first = at(start).saturating_sub(PAD).min(self.recent.len());
-                    let last = at(end).saturating_add(PAD).min(self.recent.len());
-                    heard.push(Heard::Sentence(self.recent[first..last].to_vec()));
+                    heard.push(Heard::Sentence {
+                        end,
+                        speech: self.cut(start, end),
+                    });
                     self.trim();
                 }
                 _ if self.segmenter.in_speech() => {
                     if self.recent.len() >= MAX_SENTENCE {
-                        heard.push(Heard::Sentence(std::mem::take(&mut self.recent)));
+                        heard.push(Heard::Sentence {
+                            end: u64::MAX,
+                            speech: std::mem::take(&mut self.recent),
+                        });
                         self.forget();
                     }
                 }
@@ -188,6 +257,16 @@ impl Ear {
         }
         self.rest = frames.remainder().to_vec();
         Ok(heard)
+    }
+
+    /// The sound from `start` to `end` with some room on both sides.
+    fn cut(&self, start: u64, end: u64) -> Vec<f32> {
+        let at = |position: u64| {
+            usize::try_from(position.saturating_sub(self.from)).unwrap_or(usize::MAX)
+        };
+        let first = at(start).saturating_sub(PAD).min(self.recent.len());
+        let last = at(end).saturating_add(PAD).min(self.recent.len());
+        self.recent[first..last].to_vec()
     }
 
     /// Keeps only what the start of the next sentence may need.
@@ -226,10 +305,10 @@ mod tests {
             .chunks(1_600)
             .flat_map(|chunk| ear.push(chunk).unwrap())
             .filter_map(|heard| match heard {
-                Heard::Sentence(speech) => {
+                Heard::Sentence { speech, .. } => {
                     Some(speech.iter().filter(|s| **s > 0.1).count() * 10 / SAMPLE_RATE as usize)
                 }
-                Heard::Started => None,
+                Heard::Started | Heard::Pause { .. } => None,
             })
             .collect()
     }

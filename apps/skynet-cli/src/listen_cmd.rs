@@ -381,8 +381,9 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
     };
     // Only spoken tasks need the speculative observation (nothing is observed otherwise).
     let uia = Uia::spawn()?;
-    // Without the key there is no moment to start it: every sound would read the screen.
-    let prefetch = (args.run && !args.hands_free).then(|| {
+    // Hands-free, `Listening` starts it, and only for a sentence Skynet expects: other
+    // sounds in the room never read the screen.
+    let prefetch = args.run.then(|| {
         Arc::new(Prefetcher::new(
             Arc::new(WindowsPerceiver::new(
                 uia.clone(),
@@ -398,7 +399,7 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
         guard.subscribe(),
         signals_tx,
         speaker.clone(),
-        prefetch.clone(),
+        prefetch.clone().filter(|_| !args.hands_free),
     ));
     let stt = Arc::new(stt);
     let mut key = None;
@@ -481,7 +482,9 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
         let mut running: Option<TaskFuture<'_>> = None;
         let mut grammar = ReflexGrammar::new();
         ReflexGrammar::warm();
+        // Never hands-free: partial text may be somebody else's words.
         let speculate = context.config.brain.speculative_start
+            && !args.hands_free
             && context.tools.is_none()
             && context.decider.is_some()
             && std::env::var("SKYNET_SPECULATIVE_START").as_deref() == Ok("1");
@@ -569,6 +572,15 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                         let asked = ask.waiting_since();
                         let expected = talk.speech_began(std::time::Instant::now(), asked);
                         shown = expected && (running.is_none() || asked.is_some());
+                        if running.is_none()
+                            && let Some(prefetch) = &prefetch
+                        {
+                            if shown {
+                                prefetch.key_down();
+                            } else {
+                                prefetch.warm();
+                            }
+                        }
                         if !shown {
                             continue;
                         }
@@ -597,6 +609,11 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                 }
                 VoiceEvent::Transcribing { seconds } => {
                     mic_off();
+                    if args.hands_free
+                        && let Some(prefetch) = &prefetch
+                    {
+                        prefetch.key_up();
+                    }
                     if shown {
                         tell(&Note::Transcribing(seconds));
                     }

@@ -10,7 +10,7 @@ use skynet_audio::{
     AudioSource, HandsFree, LangHint, MicError, Recording, SileroVad, Stt, SttError, SttEvent,
     SttSession, VoiceEvent, decode_wav,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex, mpsc};
 
 /// Plays its samples in real time from the moment it is opened, then silence.
 struct Tape(Vec<f32>);
@@ -50,6 +50,41 @@ impl Stt for Echo {
             let _ = tx
                 .send(SttEvent::Final {
                     text: "tamam".to_owned(),
+                    lang: "tr".to_owned(),
+                    confidence: 1.0,
+                })
+                .await;
+        });
+        Ok(SttSession { audio_tx, events })
+    }
+}
+
+/// Writes down when each recognition starts and answers with its number after `delay`.
+struct Slow {
+    delay: Duration,
+    starts: Arc<Mutex<Vec<(Instant, usize)>>>,
+}
+
+#[async_trait]
+impl Stt for Slow {
+    async fn start(&self, _lang: LangHint) -> Result<SttSession, SttError> {
+        let (audio_tx, mut audio) = mpsc::channel::<Vec<f32>>(8);
+        let (tx, events) = mpsc::channel(1);
+        let (delay, starts) = (self.delay, Arc::clone(&self.starts));
+        tokio::spawn(async move {
+            let mut heard = 0;
+            while let Some(chunk) = audio.recv().await {
+                heard += chunk.len();
+            }
+            let number = {
+                let mut starts = starts.lock().await;
+                starts.push((Instant::now(), heard));
+                starts.len()
+            };
+            tokio::time::sleep(delay).await;
+            let _ = tx
+                .send(SttEvent::Final {
+                    text: number.to_string(),
                     lang: "tr".to_owned(),
                     confidence: 1.0,
                 })
@@ -101,4 +136,38 @@ async fn nothing_is_heard_while_skynet_speaks() {
     let _task = tokio::spawn(flow.run(Arc::new(move || flag.load(Ordering::SeqCst)), tx));
     let heard = tokio::time::timeout(Duration::from_secs(4), events.recv()).await;
     assert!(heard.is_err(), "{heard:?}");
+}
+
+#[tokio::test]
+async fn recognition_starts_at_a_pause_and_a_continued_sentence_replaces_it() {
+    // The recorded sentence has a short pause inside.
+    let starts = Arc::default();
+    let stt = Slow {
+        delay: Duration::from_millis(900),
+        starts: Arc::clone(&starts),
+    };
+    let vad = Box::new(SileroVad::new().unwrap());
+    let flow = HandsFree::new(tape(), Arc::new(stt), vad, LangHint::Tr);
+    let (tx, mut events) = mpsc::channel(8);
+    let _task = tokio::spawn(flow.run(Arc::new(|| false), tx));
+    let (mut over, mut texts) = (None, Vec::new());
+    while let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(20), events.recv()).await {
+        match event {
+            VoiceEvent::Transcribing { .. } => over = Some(Instant::now()),
+            VoiceEvent::Transcript { text, .. } => {
+                texts.push(text);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let starts = starts.lock().await;
+    // Drafts of the unfinished sentence were made and dropped; the last one is the answer.
+    assert!(starts.len() >= 2, "{starts:?}");
+    assert_eq!(texts, [starts.len().to_string()]);
+    // It heard the sentence from its beginning, not only what followed the pause.
+    let (began, heard) = *starts.last().unwrap();
+    assert!(heard > starts[0].1 + 8_000, "{starts:?}");
+    let head_start = over.unwrap().duration_since(began);
+    assert!(head_start > Duration::from_millis(350), "{head_start:?}");
 }

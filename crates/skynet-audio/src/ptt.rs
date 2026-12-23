@@ -144,6 +144,8 @@ impl PushToTalk {
                         Ok(recording) => {
                             let start = recording.position();
                             open = Some((recording, start, Instant::now()));
+                            let stt = Arc::clone(&self.stt);
+                            tokio::spawn(async move { stt.warm().await });
                             let _ = events.send(VoiceEvent::Listening).await;
                         }
                         Err(err) => {
