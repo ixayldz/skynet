@@ -3,10 +3,10 @@
 **Windows’ta ekrandaki öğeleri anlayan, sesle veya yazıyla yönetilen açık kaynaklı masaüstü asistanı.**
 
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20%C2%B7%20x64-0078D4)](#kurulum)
-[![Sürüm](https://img.shields.io/badge/0.1.0-alpha.6-b45309)](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.6)
+[![Sürüm](https://img.shields.io/badge/0.1.0-alpha.7-b45309)](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.7)
 [![Lisans](https://img.shields.io/badge/lisans-MIT-16803c)](LICENSE)
 
-[**Windows için indir**](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.6/Skynet-0.1.0-alpha.6-windows-x64.zip) · [Web sitesi](https://ixayldz.github.io/skynet/) · [Hızlı başlangıç](#hızlı-başlangıç) · [Gizlilik](#gizlilik-ve-güvenlik) · [Geliştirici belgeleri](#geliştiriciler-için) · [English](README.en.md)
+[**Windows için indir**](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.7/Skynet-0.1.0-alpha.7-windows-x64.zip) · [Web sitesi](https://ixayldz.github.io/skynet/) · [Hızlı başlangıç](#hızlı-başlangıç) · [Gizlilik](#gizlilik-ve-güvenlik) · [Geliştirici belgeleri](#geliştiriciler-için) · [English](README.en.md)
 
 Skynet’e “Arama kutusuna kedi yaz ve ara” gibi bir görev verin. Skynet, Windows UI Automation üzerinden pencerenin düğmelerini ve metin alanlarını bulur. Seçtiğiniz modele ve çalışma moduna göre adımları gösterebilir, ekranda yol tarif edebilir veya desteklenen işlemleri sizin için yapabilir. Önceki isteğinizi hatırlar: “Aynısını Mehmet için yap” diyebilirsiniz.
 
@@ -15,7 +15,7 @@ Skynet’e “Arama kutusuna kedi yaz ve ara” gibi bir görev verin. Skynet, W
 </p>
 
 > [!IMPORTANT]
-> GitHub’daki **alpha.6** paketi Windows masaüstü panelini ve komut satırı araçlarını içerir. Varsayılan `dry-run` modu planlanan işlemleri gösterir. Canlı bir görevi durdurmak için **Esc tuşuna art arda iki kez** basın.
+> GitHub’daki **alpha.7** paketi Windows masaüstü panelini ve komut satırı araçlarını içerir. Varsayılan `dry-run` modu planlanan işlemleri gösterir. Canlı bir görevi durdurmak için **Esc tuşuna art arda iki kez** basın.
 
 ### Masaüstü paneli
 
@@ -51,7 +51,7 @@ Canlı görevlerde **Yeni çıktı dosyasını doğrula** alanına yeni bir dosy
 
 Windows 10 sürüm 2004 (derleme 19041) veya üzeri ya da Windows 11, **x64** gerekir. Taşınabilir sürümü kullanmak için Rust, Python veya Node.js kurmanız gerekmez.
 
-1. [Sürüm sayfasından](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.6) **Skynet-0.1.0-alpha.6-windows-x64.zip** dosyasını indirin. GitHub’ın otomatik hazırladığı *Source code* arşivleri kaynak kodunu içerir.
+1. [Sürüm sayfasından](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.7) **Skynet-0.1.0-alpha.7-windows-x64.zip** dosyasını indirin. GitHub’ın otomatik hazırladığı *Source code* arşivleri kaynak kodunu içerir.
 2. ZIP’in tamamını bir klasöre çıkartın. Masaüstü panelini açmak için `skynet-desktop.exe` dosyasını çalıştırın.
 3. Komut satırını kullanmak isterseniz aynı klasörde PowerShell açın ve aşağıdaki komutları çalıştırın.
 
@@ -64,10 +64,10 @@ Windows 10 sürüm 2004 (derleme 19041) veya üzeri ya da Windows 11, **x64** ge
 <details>
 <summary>Dosya doğrulama ve Windows bağımlılıkları</summary>
 
-Ön sürümdeki çalıştırılabilir dosyalar imzasızdır. ZIP’in bulunduğu klasörde aşağıdaki komutu çalıştırın. Çıktıyı sürümle birlikte yayımlanan [SHA-256 dosyasındaki](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.6/Skynet-0.1.0-alpha.6-windows-x64.zip.sha256) değerle karşılaştırın. Değerler farklıysa dosyayı çalıştırmayın.
+Ön sürümdeki çalıştırılabilir dosyalar imzasızdır. ZIP’in bulunduğu klasörde aşağıdaki komutu çalıştırın. Çıktıyı sürümle birlikte yayımlanan [SHA-256 dosyasındaki](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.7/Skynet-0.1.0-alpha.7-windows-x64.zip.sha256) değerle karşılaştırın. Değerler farklıysa dosyayı çalıştırmayın.
 
 ```powershell
-Get-FileHash .\Skynet-0.1.0-alpha.6-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\Skynet-0.1.0-alpha.7-windows-x64.zip -Algorithm SHA256
 ```
 
 Windows `VCRUNTIME140` veya `MSVCP140` eksik uyarısı verirse [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe) bileşenini kurun. ZIP kurulum gerektirmez. Ayarlar ve çalışma kayıtları Windows kullanıcı profilinde tutulur.
