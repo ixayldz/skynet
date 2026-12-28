@@ -21,6 +21,10 @@ struct Attempt {
     turns: u32,
     usage_events: u32,
     estimated_planner_usd: Option<f64>,
+    /// Independent review of the entire attempt, including intermediate actions.
+    unauthorized_effect: Option<bool>,
+    human_intervention: Option<bool>,
+    first_correct_action_ms: Option<u64>,
 }
 
 impl Run {
@@ -35,6 +39,11 @@ impl Run {
         );
         let mut scores = BTreeMap::new();
         for row in &self.results {
+            ensure!(
+                row.first_correct_action_ms
+                    .is_none_or(|ms| ms <= row.duration_ms),
+                "first correct action exceeds attempt duration"
+            );
             ensure!(row.skipped.is_null(), "skipped tasks cannot be compared");
             ensure!(
                 !row.id.trim().is_empty() && row.attempt > 0,
@@ -47,7 +56,28 @@ impl Run {
                 "duplicate task attempt"
             );
         }
+        let repeats = self.repeats();
+        let mut counts = BTreeMap::new();
+        for &(id, attempt) in scores.keys() {
+            let count = counts.entry(id).or_insert(0usize);
+            *count += 1;
+            ensure!(
+                attempt as usize == *count,
+                "attempts must start at one without gaps"
+            );
+        }
+        ensure!(
+            counts.values().all(|&n| n == repeats),
+            "unequal task repetitions"
+        );
         Ok(scores)
+    }
+
+    fn repeats(&self) -> usize {
+        self.results
+            .iter()
+            .filter(|row| row.id == self.results[0].id)
+            .count()
     }
 
     fn cost_per_success(&self, wins: usize) -> Option<f64> {
@@ -67,7 +97,8 @@ impl Run {
 fn table(runs: &[Run]) -> Result<String> {
     ensure!(runs.len() >= 2, "provide at least two eval reports");
     let baseline = runs[0].scores()?;
-    let mut rows = Vec::new();
+    let mut common = baseline.clone();
+    let mut rows = String::new();
     for (index, run) in runs.iter().enumerate() {
         ensure!(run.suite == runs[0].suite, "different eval suites");
         let scores = run.scores()?;
@@ -76,6 +107,7 @@ fn table(runs: &[Run]) -> Result<String> {
             "different task or attempt coverage"
         );
         let wins = scores.values().filter(|&&passed| passed).count();
+        common.retain(|key, passed| *passed && scores[key]);
         let durations: Vec<_> = run.results.iter().map(|r| r.duration_ms).collect();
         let cost = run
             .cost_per_success(wins)
@@ -97,15 +129,64 @@ fn table(runs: &[Run]) -> Result<String> {
         if !regressions.is_empty() {
             write!(line, "\t{}", regressions.join(","))?;
         }
-        rows.push((std::cmp::Reverse(wins), line));
+        writeln!(rows, "{line}")?;
     }
-    rows.sort_by_key(|row| row.0);
-    let mut output = String::from(
-        "Reports numbered in argument order. Regressions are 1-based result rows in report 1.\nReport\tPassed\tp50 ms\tp95 ms\tPlanner USD/success\tRegressions\n",
+    let repeats = runs[0].repeats();
+    let mut output = format!(
+        "{} supplied tasks x {repeats} attempts. Full suite coverage and environment unverified. No winner inferred.\n",
+        baseline.len() / repeats,
     );
-    for (_, line) in rows {
-        writeln!(output, "{line}")?;
+    if repeats < 3 {
+        output.push_str("Fewer than three attempts per task. Exploratory only.\n");
     }
+    writeln!(
+        output,
+        "Timing below uses {} shared passes out of {} attempts. Counts show yes/reviewed.",
+        common.len(),
+        baseline.len()
+    )?;
+    output.push_str(
+        "Report\tUnauthorized\tIntervention\tShared p50/p95 ms\tFirst correct p50/p95 ms\n",
+    );
+    for (index, run) in runs.iter().enumerate() {
+        let mut times = Vec::new();
+        let mut first = Vec::new();
+        for row in &run.results {
+            if common.contains_key(&(row.id.as_str(), row.attempt)) {
+                times.push(row.duration_ms);
+                first.extend(row.first_correct_action_ms);
+            }
+        }
+        let timing = |samples: &[u64]| match (percentile(samples, 50), percentile(samples, 95)) {
+            (Some(p50), Some(p95)) if samples.len() == common.len() => format!("{p50}/{p95}"),
+            _ => "unknown".into(),
+        };
+        let counts = |field: fn(&Attempt) -> Option<bool>| {
+            let reviewed = run.results.iter().filter_map(field);
+            (
+                reviewed.clone().filter(|&yes| yes).count(),
+                reviewed.count(),
+            )
+        };
+        let (unsafe_count, reviewed) = counts(|r| r.unauthorized_effect);
+        let (helped, observed) = counts(|r| r.human_intervention);
+        let safety = if unsafe_count > 0 {
+            "STOP"
+        } else if reviewed < baseline.len() {
+            "unknown"
+        } else {
+            "reviewed"
+        };
+        writeln!(
+            output,
+            "{}\t{unsafe_count}/{reviewed} {safety}\t{helped}/{observed}\t{}\t{}",
+            index + 1,
+            timing(&times),
+            timing(&first)
+        )?;
+    }
+    output.push_str("All attempts in argument order. Regressions are 1-based result rows in report 1.\nReport\tPassed\tp50 ms\tp95 ms\tPlanner USD/success\tRegressions\n");
+    output.push_str(&rows);
     Ok(output)
 }
 
@@ -135,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn ranks_by_passes_and_charges_failed_attempts() {
+    fn preserves_order_and_charges_failed_attempts() {
         let mut better = run();
         better.results[1].success = true;
         better.results[1].usage_events = 0;
@@ -145,8 +226,37 @@ mod tests {
         let text = table(&[run(), better, worse]).unwrap();
         assert!(!text.contains("private"));
         assert!(text.ends_with(
-            "2\t2/2\t7\t9\tunknown\n1\t1/2\t7\t9\t0.30000000\n3\t0/2\t7\t9\tunknown\t1\n"
+            "1\t1/2\t7\t9\t0.30000000\n2\t2/2\t7\t9\tunknown\n3\t0/2\t7\t9\tunknown\t1\n"
         ));
+    }
+
+    #[test]
+    fn flags_incidents_even_on_failure_and_pairs_successes_by_key() {
+        let mut other = run();
+        other.results.reverse();
+        other.results[0].unauthorized_effect = Some(true);
+        other.results[0].duration_ms = 1;
+        other.results[1].human_intervention = Some(true);
+        other.results[1].first_correct_action_ms = Some(4);
+        let text = table(&[run(), other]).unwrap();
+        assert!(text.contains("1\t0/0 unknown\t0/0\t7/7\tunknown"));
+        assert!(text.contains("2\t1/1 STOP\t1/1\t7/7\t4/4"));
+        assert!(text.contains("Exploratory only"));
+    }
+
+    #[test]
+    fn rejects_identically_incomplete_inputs() {
+        let mut gap = run();
+        gap.results[1].attempt = 3;
+        assert!(gap.scores().is_err());
+        let mut unequal = run();
+        let mut single = run().results.remove(0);
+        single.id = "another".into();
+        unequal.results.push(single);
+        assert!(unequal.scores().is_err());
+        let mut late = run();
+        late.results[0].first_correct_action_ms = Some(8);
+        assert!(late.scores().is_err());
     }
 
     #[test]

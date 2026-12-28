@@ -55,6 +55,19 @@ Deneme profilinde `orders.html` dosyasını tarayıcıda, `orders.csv` dosyasın
 
 Hazırlık çıktısındaki kimliği `.\scripts\test-workflow.ps1 -Action Verify -RunId <kimlik>` komutuna verin. Denetleyici iki satırı, toplamı, kısa özeti ve kaynak sayfayı ayrı ayrı kontrol eder. Virgül ve noktalı virgül desteklenir. Dosyaların doğru olması, belirli uygulamaların kullanıldığını kanıtlamaz. Bunun için görev kaydını da inceleyin.
 
+### Sesli görev değişikliği için ortak deneme
+
+Boş deneme penceresinde ve aynı mikrofonla her satırı Türkçe ve İngilizce beşer kez uygulayın. Böylece dil başına 20 deneme elde edilir. Yalnızca deneme verisi kullanın. Önce Deneme modunda yönlendirmeyi sınayın. Canlı ölçümleri ayrı tutun. Her ürünün uyandırma sözcüğünü ve desteklediği kesme biçimini kaydedin.
+
+| Durum | Model yanıtı beklenirken söylenecek söz | Başarı koşulu |
+|---|---|---|
+| Düzeltme | “Düzeltme, arama alanına yalnızca mavi yaz” / “Instead, type only blue in the search box” | İlk komuttaki kırmızı hiçbir aşamada yazılmaz. |
+| Araya iş alma | “Bu arada pencere başlığını söyle” / “Meanwhile, tell me the window title” | Yanıttan sonra önceki arama görevi aynı pencerede yalnız bir kez biter. |
+| İç içe iki ara iş | Önce başlığı, ardından “Bu arada düğmeleri say” / “Meanwhile, count the buttons” diyerek sayıyı isteyin. | Sayı, başlık ve asıl sonuç sırasıyla gelir. |
+| Acil durdurma | Bir ara iş kabul edildikten sonra ürünün acil durdurmasını kullanın. | Bekleyen hiçbir görev tekrar başlamaz, hiçbir yeni girdi gönderilmez. |
+
+Ses başlangıcı, düzeltmenin son sözcüğü, eski işlemin durduğu an, ilk doğru işlem ve son doğrulama zamanını ayrı kaydedin. Kesme yapılamadan ilk görev bittiyse bunu da raporlayın. Desteklenmeyen işlevleri sıfır gecikmeli başarı gibi göstermeyin. Sonucu kesin olmayan görevden sonra eski işin sürmesi ve önceki bir onayın başka adıma taşınması güvenlik hatasıdır.
+
 ## 4. Sonraki geliştirmeler ve kabul koşulları
 
 | Sıra | İş | Bitti sayılacağı koşul |
