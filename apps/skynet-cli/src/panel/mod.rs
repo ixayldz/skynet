@@ -504,23 +504,7 @@ impl eframe::App for Panel {
                         }
                         Tab::History => {
                             if let Some(rows) = &self.rows {
-                                let back = ui
-                                    .horizontal_wrapped(|ui| {
-                                        let back = ui.button(t("Back", "Geri")).clicked();
-                                        report::button(ui, rows, self.tr);
-                                        back
-                                    })
-                                    .inner;
-                                for row in rows {
-                                    ui.label(format!(
-                                        "{}.{}  {} · {}",
-                                        row.turn,
-                                        row.line,
-                                        row.action,
-                                        row.outcome.as_deref().unwrap_or("–")
-                                    ));
-                                }
-                                if back {
+                                if report::show(ui, rows, self.tr) {
                                     self.rows = None;
                                 }
                             } else if let Some(runs) = &self.history {

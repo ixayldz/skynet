@@ -245,7 +245,23 @@ impl RunRecorder for RunWriter {
                 }
                 inner.flush_record(turn, line);
             }
-            RunEvent::Finished { .. } => inner.flush_all(),
+            RunEvent::Finished { outcome } => {
+                use skynet_brain::TaskOutcome;
+                inner.flush_all();
+                let result = match outcome {
+                    TaskOutcome::Done { .. } if inner.mode == Mode::DryRun => "simulated",
+                    TaskOutcome::Done { verified: true, .. } => "verified",
+                    TaskOutcome::Done {
+                        verified: false, ..
+                    } => "unverified",
+                    TaskOutcome::Failed { .. } => "failed",
+                    TaskOutcome::Stopped => "stopped",
+                    TaskOutcome::NeedsUser { .. } => "needs_user",
+                };
+                inner.write_line(&serde_json::json!({
+                    "kind": "finish", "session": inner.session, "result": result
+                }));
+            }
             RunEvent::Usage {
                 turn,
                 input,
@@ -365,6 +381,7 @@ mod tests {
         std::fs::read_to_string(path)
             .expect("read run file")
             .lines()
+            .filter(|line| !line.contains("\"kind\":\"finish\""))
             .map(|line| serde_json::from_str(line).expect("record json"))
             .collect()
     }
@@ -396,12 +413,15 @@ mod tests {
         });
         writer.record(RunEvent::Finished {
             outcome: skynet_brain::TaskOutcome::Done {
-                summary: "done".to_owned(),
+                summary: "private summary".to_owned(),
                 verified: true,
             },
         });
         writer.finish().expect("finish");
         let records = read_records(&path);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("private summary"));
+        assert!(text.contains("\"result\":\"simulated\""));
         assert_eq!(records.len(), 1);
         let record = &records[0];
         assert_eq!(record.session, "session-1");

@@ -1095,6 +1095,9 @@ pub fn replay(path: &Path) -> anyhow::Result<()> {
         .enumerate()
         .filter(|(_, l)| !l.trim().is_empty())
     {
+        if line.contains("\"kind\":\"finish\"") {
+            continue;
+        }
         if line.contains("\"kind\":\"usage\"") {
             let turn: crate::runs::TurnUsage = serde_json::from_str(line)
                 .map_err(|e| UsageError(format!("line {}: {e}", index + 1)))?;

@@ -6,6 +6,40 @@ use std::{
     io::{BufRead, BufReader, Read},
 };
 
+#[test]
+fn only_matching_terminal_metadata_supplies_a_verdict() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = super::Paths::with_home(temp.path());
+    paths.ensure_dirs().unwrap();
+    let file = paths.run_file("test");
+    let desktop = Desktop {
+        paths,
+        store: skynet_core::secrets::MemoryStore::new(),
+        catalog: super::Catalog::builtin(),
+        live: Default::default(),
+    };
+    let action = r#"{"session":"test","task":"","provider":"","mode":"drive","turn":1,"line":1,"action":"done","run_result":"verified"}"#;
+    for (end, expected) in [
+        ("", None),
+        (
+            r#"{"kind":"finish","session":"other","result":"verified"}"#,
+            None,
+        ),
+        (
+            r#"{"kind":"finish","session":"test","result":"private"}"#,
+            None,
+        ),
+        (
+            r#"{"kind":"finish","session":"test","result":"unverified"}"#,
+            Some("unverified"),
+        ),
+    ] {
+        fs::write(&file, format!("{action}\n{end}")).unwrap();
+        let rows = desktop.get_run("test").unwrap();
+        assert_eq!(rows[0].run_result.as_deref(), expected);
+    }
+}
+
 #[derive(Serialize)]
 pub struct Run {
     pub id: String,
@@ -16,6 +50,9 @@ pub struct Run {
 
 #[derive(Serialize, Deserialize)]
 pub struct Row {
+    /// Terminal record on the last returned row, absent in legacy logs.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub run_result: Option<String>,
     pub session: String,
     pub task: String,
     pub provider: String,
@@ -45,7 +82,8 @@ impl<S> Desktop<S> {
             let Some(id) = name.to_str().and_then(|s| s.strip_suffix(".jsonl")) else {
                 continue;
             };
-            if let Ok(mut rows) = self.rows(id) {
+            let mut result = None;
+            if let Ok(mut rows) = self.rows(id, &mut result) {
                 if let Some(r) = rows.next() {
                     runs.push(Run {
                         id: id.into(),
@@ -60,9 +98,18 @@ impl<S> Desktop<S> {
         Ok(runs)
     }
     pub fn get_run(&self, id: &str) -> Result<Vec<Row>> {
-        Ok(self.rows(id)?.collect())
+        let mut result = None;
+        let mut rows: Vec<_> = self.rows(id, &mut result)?.collect();
+        if let Some(last) = rows.last_mut() {
+            last.run_result = result;
+        }
+        Ok(rows)
     }
-    fn rows<'a>(&self, id: &'a str) -> Result<impl Iterator<Item = Row> + 'a> {
+    fn rows<'a>(
+        &self,
+        id: &'a str,
+        result: &'a mut Option<String>,
+    ) -> Result<impl Iterator<Item = Row> + 'a> {
         if id.is_empty()
             || !id
                 .bytes()
@@ -80,11 +127,28 @@ impl<S> Desktop<S> {
             .lines()
             .map_while(std::result::Result::ok)
             .filter_map(move |line| {
-                let mut r: Row = serde_json::from_str(&line).ok()?;
+                #[derive(Deserialize)]
+                struct Finish {
+                    kind: String,
+                    session: String,
+                    result: String,
+                }
+                let Ok(mut r) = serde_json::from_str::<Row>(&line) else {
+                    let end: Finish = serde_json::from_str(&line).ok()?;
+                    if end.kind == "finish" && end.session == id {
+                        *result = match end.result.as_str() {
+                            "verified" | "unverified" | "simulated" | "failed" | "stopped"
+                            | "needs_user" => Some(end.result),
+                            _ => None,
+                        };
+                    }
+                    return None;
+                };
                 if r.session != id {
                     return None;
                 }
                 r.task = redact(&r.task);
+                *result = None;
                 r.action = redact(&r.action);
                 r.provider = redact(&r.provider);
                 r.outcome = r.outcome.map(|s| redact(&s));
