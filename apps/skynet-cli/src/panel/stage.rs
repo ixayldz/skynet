@@ -187,6 +187,10 @@ impl Panel {
             self.review(ui);
         } else if self.voice {
             self.voice_question(ui);
+        } else if let Some(lens) = &mut self.lens {
+            if lens.closed(ui, self.tr) {
+                self.lens = None;
+            }
         } else {
             self.compose(ui);
         }
@@ -280,6 +284,12 @@ impl Panel {
         ui.horizontal_wrapped(|ui| {
             for mode in [Mode::Guide, Mode::DryRun, Mode::Background, Mode::Drive] {
                 ui.selectable_value(&mut self.mode, mode, mode_name(mode, self.tr));
+            }
+            if ui
+                .button(translate(self.tr)("What is this?", "Bu ne?"))
+                .clicked()
+            {
+                self.lens = Some(super::lens::Lens::default());
             }
             ui.label(
                 RichText::new(mode_effect(self.mode, self.tr))

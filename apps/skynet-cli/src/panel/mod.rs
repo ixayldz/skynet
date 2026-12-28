@@ -1,6 +1,7 @@
 //! Native control panel. Only an explicit confirmation starts a worker.
 mod chrome;
 mod core;
+mod lens;
 pub(crate) mod preferences;
 mod problem;
 mod routines;
@@ -55,6 +56,7 @@ struct Job {
 }
 
 struct Panel {
+    lens: Option<lens::Lens>,
     prefs: preferences::Preferences,
     desktop: Desktop,
     options: Snapshot,
@@ -127,6 +129,7 @@ pub fn open() -> anyhow::Result<()> {
             let tray = tray::Tray::start(sender, cc.egui_ctx.clone(), tr)?;
             #[allow(unused_mut)]
             let mut panel = Panel {
+                lens: None,
                 desktop,
                 options,
                 tr,
@@ -255,6 +258,7 @@ impl Panel {
     }
 
     fn select(&mut self, tab: Tab) {
+        self.lens = None;
         if self.tab == Tab::Settings {
             self.prefs = preferences::Preferences::load();
         }
@@ -346,6 +350,7 @@ impl eframe::App for Panel {
             }
         }
         if !self.quitting && ctx.input(|i| i.viewport().close_requested()) {
+            self.lens = None;
             ctx.send_viewport_cmd(Window::CancelClose);
             ctx.send_viewport_cmd(Window::Visible(false));
         }

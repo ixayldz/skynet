@@ -64,6 +64,11 @@ const CACHED_PROPERTIES: [UIA_PROPERTY_ID; 20] = [
 const CALL_TIMEOUT_MS: u32 = 3000;
 
 pub(crate) enum Request {
+    Inspect {
+        x: i32,
+        y: i32,
+        reply: oneshot::Sender<Option<(&'static str, String, bool)>>,
+    },
     Snapshot {
         target: SnapshotTarget,
         opts: SnapshotOptions,
@@ -112,6 +117,9 @@ pub(crate) fn run(
 
     while let Some(request) = rx.blocking_recv() {
         match request {
+            Request::Inspect { x, y, reply } => {
+                let _ = reply.send(crate::snapshot::inspect(&state.automation, x, y));
+            }
             Request::Snapshot {
                 target,
                 opts,

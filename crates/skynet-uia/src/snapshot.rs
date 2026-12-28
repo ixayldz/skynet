@@ -305,6 +305,48 @@ pub(crate) fn currently_protected(element: &IUIAutomationElement, strict: bool) 
     password_flag(answer).unwrap_or_else(|| !is_plain_edit(element))
 }
 
+fn public_role(role: &str, password: Option<bool>) -> bool {
+    password == Some(false)
+        && matches!(
+            role,
+            "button"
+                | "splitbutton"
+                | "checkbox"
+                | "radiobutton"
+                | "menuitem"
+                | "tabitem"
+                | "hyperlink"
+                | "scrollbar"
+        )
+}
+
+/// No snapshot, value pattern or cached names. Require explicit password metadata
+/// both before and after retrieving a control label.
+pub(crate) fn inspect(
+    automation: &windows::Win32::UI::Accessibility::IUIAutomation,
+    x: i32,
+    y: i32,
+) -> Option<(&'static str, String, bool)> {
+    use windows::Win32::Foundation::POINT;
+    // SAFETY: the client and returned element stay on their owning COM worker thread.
+    unsafe {
+        let element = automation.ElementFromPoint(POINT { x, y }).ok()?;
+        let role = crate::control_type::control_type_name(element.CurrentControlType().ok()?.0);
+        let allowed = || {
+            public_role(
+                role,
+                password_flag(element.GetCurrentPropertyValueEx(UIA_IsPasswordPropertyId, true)),
+            )
+        };
+        if !allowed() || element.CurrentIsOffscreen().ok()?.as_bool() {
+            return None;
+        }
+        let enabled = element.CurrentIsEnabled().ok()?.as_bool();
+        let name = String::from_utf16(&element.CurrentName().ok()?).ok()?;
+        allowed().then_some((role, name, enabled))
+    }
+}
+
 /// The reported password flag, or `None` when the program does not report one.
 fn password_flag(
     result: windows::core::Result<windows::Win32::System::Variant::VARIANT>,
@@ -368,6 +410,15 @@ fn cached_runtime_id(element: &IUIAutomationElement) -> Vec<i32> {
 
 #[cfg(test)]
 mod password_tests {
+    #[test]
+    fn inspection_requires_public_role_and_explicit_flag() {
+        assert!(super::public_role("button", Some(false)));
+        assert!(!super::public_role("button", None));
+        assert!(!super::public_role("button", Some(true)));
+        for role in ["edit", "text", "document", "custom", "combobox", "unknown"] {
+            assert!(!super::public_role(role, Some(false)));
+        }
+    }
     use super::*;
     use windows::Win32::System::Variant::{VARIANT, VT_BOOL};
 

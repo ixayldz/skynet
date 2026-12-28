@@ -89,6 +89,15 @@ impl Uia {
         }
     }
 
+    /// Blocking lookup of a public control's role, label and availability at a physical point.
+    pub fn inspect(&self, x: i32, y: i32) -> Option<(&'static str, String, bool)> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .blocking_send(worker::Request::Inspect { x, y, reply })
+            .ok()?;
+        rx.blocking_recv().ok().flatten()
+    }
+
     /// Takes a snapshot, blocking the calling thread until the UIA thread answers.
     ///
     /// Do not call this from an async runtime worker thread; use [`Uia::snapshot_async`]
