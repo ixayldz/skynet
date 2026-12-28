@@ -7,6 +7,20 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 
 ## Windows voice and control checks
 
+- T7.16–18 final Windows check on 2026-12-28 passed formatting, workspace Clippy with warnings
+  denied and the locked offline suite (749 passed, 0 failed, 17 ignored). The synthetic history
+  check measured 455 rendered screen bytes after folding over 52,000 bytes. Loopback mocks
+  confirmed no redirect and no authorization header. No local speech model was installed.
+- [x] T7.16 Large UI histories can be folded into an action/outcome trail followed by a full current
+  observation. Context rejection permits one smaller prompt before content. Measure real provider
+  cache hits, token billing and success separately.
+- [m] T7.17 On a PC with a trusted local Whisper service on port 8000, choose Whisper · Local only in
+  Settings and save. Reopen, confirm the loopback address and speak a TR and EN phrase in Dry run.
+  Stop the server and verify the speech error without cloud fallback. The server is not bundled.
+- [m] T7.18 Open a dry run with distinctive sample text in History. Copy report (Markdown) and paste
+  into a text editor. Check order, mode, simulated outcomes and five durations or —. Verify no sample
+  text, paths or session/provider data. Repeat in the other language.
+
 - Offline Windows verification passed formatting, Clippy with warnings denied and the locked
   workspace suite (741 passed, 0 failed, 17 ignored). Used the existing ONNX archive and SDK
   DirectML/DXCore libraries. The debug CLI validated all 53 definitions across basic, bilingual,
@@ -529,6 +543,13 @@ hosted feed or GitHub release was performed.
 - T4.7 Local ONNX decider (DirectML): needs a decider model download (and the DirectML runtime). Deferred 2026-12-16 by the user's choice.
 
 ## Open questions
+
+- T7.16 No context threshold was defined. Use rendered bytes and a minimum saving to protect short
+  cached prompts. No provider token or cost estimate is inferred from these sizes.
+- T7.17 Use the fixed IPv4 loopback transcription preset for existing servers until an embedded
+  recognizer and its model can be separately evaluated.
+- T7.18 Existing run history stores step outcomes. Report only those. Do not infer a verified
+  task outcome from an action label.
 
 - T7.13 The spec does not define nested task preemption. Allow three in-memory parents at model
   waits only, using explicit phrases. Time limits continue while parked. An uncertain child result

@@ -4,6 +4,7 @@ mod core;
 mod lens;
 pub(crate) mod preferences;
 mod problem;
+mod report;
 mod routines;
 mod runner;
 mod schedule;
@@ -501,7 +502,13 @@ impl eframe::App for Panel {
                         }
                         Tab::History => {
                             if let Some(rows) = &self.rows {
-                                let back = ui.button(t("Back", "Geri")).clicked();
+                                let back = ui
+                                    .horizontal_wrapped(|ui| {
+                                        let back = ui.button(t("Back", "Geri")).clicked();
+                                        report::button(ui, rows, self.tr);
+                                        back
+                                    })
+                                    .inner;
                                 for row in rows {
                                     ui.label(format!(
                                         "{}.{}  {} · {}",

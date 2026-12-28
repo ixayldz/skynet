@@ -42,6 +42,10 @@ Bu özellikler yayımlanan alpha.7 paketinden sonra eklendi.
 - **Araya iş alın.** “Skynet, bu arada, bu pencereyi özetle” deyin. Başarılı olursa Skynet önceki pencereyi yeniden denetler ve kaldığı yerden devam eder. Üç görev bekleyebilir. İki kez Esc tümünü durdurur. [Sesli komutların sınırları](docs/08-AUDIO.md)
 - **Bu ne?** Görev ekranındaki bu düğmeyi seçin. Skynet odaktayken imleci bir düğmeye veya seçeneğe götürüp F8’e basın. Açıklama bilgisayarda hazırlanır. Parola ve metin girişleri, desteklenmeyen denetimler ve gizli mod kapsam dışıdır.
 
+- **Yerel konuşma tanıma.** Ayarlar’da **Whisper · Yalnızca yerel** seçeneği, bilgisayarda zaten çalışan ve güvendiğiniz `http://127.0.0.1:8000/v1` sunucusunu kullanır. Bu seçenek sunucu kurmaz. Bağlantı kurulamazsa kayıt başka sağlayıcıya gönderilmez. Planlayıcı ve sesli yanıt hizmeti ayrıca ayarlanır.
+- **Geçmişi paylaşın.** Geçmiş’ten bir çalıştırma açıp **Raporu kopyala (Markdown)** seçeneğini kullanın. Tablo yalnızca adım numarası, mod, komut adı, adım sonucu ve süreleri içerir. Nihai görev başarısı ayrıca kontrol edilmelidir.
+- **Uzun görevler.** Skynet büyük ekran geçmişini gerektiğinde yerel olarak kısaltır. Adım sırası ve sonuçlar korunur. Planlayıcı en son ekranı yeniden tam olarak görür.
+
 ### Modelsiz çalışma ve sonuç kontrolü
 
 Güncel derlemede **Görev → Modelsiz** seçeneğini açın veya `.\skynet.exe run "aşağı kaydır" --no-model` çalıştırın. Varsayılan deneme modunda uygulamaya girdi gönderilmez. Bu seçenek hızlı komutları ve etkin tarifleri kullanır. Eşleşme yoksa durur. Skynet model, konuşma hizmeti veya MCP bağlantısı açmaz. Hedef uygulamanın kendi ağ erişimi devam edebilir.

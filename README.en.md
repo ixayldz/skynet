@@ -23,6 +23,12 @@ actions stay in effect. Up to three tasks can wait. Esc twice stops the session.
 Choose **What is this?** on the Task page, keep the panel focused, point at a control and press F8
 for a local explanation. Password and edit fields, unsupported controls and private mode are excluded.
 
+**Whisper · Local only** uses an existing trusted transcription server at `http://127.0.0.1:8000/v1`
+without cloud fallback. Planner and speech output settings are independent. No server is bundled.
+**History → Copy report (Markdown)** copies step numbers, modes, known commands, step results and elapsed
+times. Review task completion separately. Long tasks can now compact old screens locally while retaining
+the action trail and a complete current screen.
+
 <img src="docs/images/panel-tr.png" width="820" alt="The Skynet panel while it listens (Turkish)">
 
 > **Status: alpha.** The CLI works end to end (text and push-to-talk tasks, overlay, guide mode, reflexes, recipes,

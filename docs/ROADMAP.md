@@ -278,4 +278,7 @@ The [Turkish competition plan](REKABET-PLANI.md) defines the benchmark, release 
 | T7.13 Voice task changes | 08-AUDIO §5, 07-BRAIN §§7–10, 06-SAFETY §4 | Replace or interrupt a model wait in TR/EN, cancel stale output, reobserve the same window on return and reject stale approvals |
 | T7.14 Reliable cell edits | 05-WINDOWS-PLATFORM, 07-BRAIN §7 | Refuse lossy multi-cell text before clicking and never retry after streamed action content |
 | T7.15 Local control explanations | 05-WINDOWS-PLATFORM, 06-SAFETY, 09-UI | Explain a supported control on explicit F8 without opening its value, taking a screenshot or contacting a service |
+| T7.16 Long task context | 04-MODEL-ADAPTERS §6, 07-BRAIN §10, 06-SAFETY §5 | Rebase the latest UI without losing action history, keep short cache prefixes and retry a smaller prompt only before output |
+| T7.17 Local transcription preset | 08-AUDIO §3, 10-CONFIG | A saved loopback preset uses no key, proxy, redirect or cloud fallback |
+| T7.18 Shareable history | 09-UI, 06-SAFETY | Copy a selected run's step order as Markdown without raw user or screen data |
 | T7.3 Matched Windows trials | 08-AUDIO, 11-TESTING-EVAL, RELEASE | Report voice interruption, safety, time and costs with comparable coverage and repeat trials on Windows 10 and 11 |
