@@ -9,18 +9,50 @@ From a Windows x64 checkout, build and package the panel, CLI and fixture.
 
 ```powershell
 cargo build --release --locked -p skynet-cli -p fixture-app
-.\scripts\package-portable.ps1 -Version 0.1.0-alpha.7
-.\scripts\test-portable.ps1 -Version 0.1.0-alpha.7
+.\scripts\package-portable.ps1 -Version 0.1.0-alpha.8
+.\scripts\test-portable.ps1 -Version 0.1.0-alpha.8
 ```
 
 Publish the ZIP and the adjacent `.zip.sha256` file from `target\portable` together. Use a matching
-`v0.1.0-alpha.7` tag. The archive contains three executables, a Turkish quick start, two README files, the Windows
+`v0.1.0-alpha.8` tag when publishing this candidate. The archive contains three executables, a Turkish quick start, two README files, the Windows
 evaluation plan, 26 allowlisted task definitions under `eval/tasks` and the
 project and Silero VAD license notices. It excludes profiles, models outside the executable and signing material.
 The portable build is unsigned. Some machines require the Visual C++ x64 runtime.
 The [alpha.7 prerelease](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.7) includes the native panel and CLI.
 Check for all three binaries (`skynet-desktop.exe`, `skynet.exe`, `skynet-fixture.exe`) and both licenses.
 Portable installs update manually. App Installer applies only to users who installed from the signed feed.
+
+## Offline Windows setup
+
+After building the portable ZIP above, run `./scripts/package-setup.ps1 -Version 0.1.0-alpha.8`
+with Windows x64 MSVC Rust. This runs the portable checks, embeds the unpacked files with
+`rustc` and runs an isolated smoke check. Distribute only the resulting
+`target/portable/Skynet-0.1.0-alpha.8-windows-x64-setup.exe` and its `.exe.sha256` file.
+The local setup is unsigned. Verify its SHA-256 against a trusted release checksum before opening.
+Windows PowerShell and the Windows Script Host shortcut COM object are required for the Start menu.
+
+To sign the outer installer, pass `-Thumbprint` with a trusted code signing certificate already
+installed in the current user's Personal store. The private key stays there. The script verifies the
+signature and signer, then smoke tests the signed file before copying it to a separate
+`-setup-signed.exe` path. No timestamp service is contacted. Distribution beyond the certificate
+lifetime needs a timestamped release process. The portable files retain their original signatures.
+
+1. Open setup as a standard user and confirm. Open **Skynet** from Start. The program lives under
+   `%LOCALAPPDATA%\Programs\Skynet`. Setup makes no changes to startup, PATH or credentials.
+2. To replace the program, exit from the tray and close the CLI and fixture. Run the new setup
+   and choose **Yes**. Keep personal files outside this folder. Replacement overwrites packaged
+   files including edited task definitions. Setup refuses extra or missing files, a different
+   package layout, conflicting shortcuts, junctions and redirected network paths.
+3. To uninstall, reopen the same setup, choose **No** and confirm removal. Preferences, history
+   and Credential Manager entries stay in place. This build has no Windows Settings entry.
+
+To repeat the offline smoke check, run
+`$p = Start-Process -FilePath $exe -ArgumentList '--smoke' -WindowStyle Hidden -Wait -PassThru`
+with the full setup path in `$exe`. Expect `$p.ExitCode` to be zero. The test creates its own
+temporary folder beside setup, checks directory and shortcut collisions, creates a shortcut there,
+refuses an unexpected file, replaces the program, checks every packaged byte and uninstalls.
+For manual verification, follow steps 1–3 on a disposable Windows profile and verify the Start
+entry appears, opens the panel after replacement, and disappears after uninstall.
 
 ## Website
 
