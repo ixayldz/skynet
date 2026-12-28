@@ -43,6 +43,7 @@ mod routing;
 mod run_cmd;
 mod runs;
 mod say_cmd;
+mod steer;
 mod stt_cmd;
 mod terminal;
 

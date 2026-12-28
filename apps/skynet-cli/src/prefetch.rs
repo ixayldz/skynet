@@ -110,6 +110,8 @@ impl Prefetcher {
             None => (None, None),
         };
         VoiceStart {
+            steering: Default::default(),
+            separate_goal: false,
             speculative: None,
             pointer: self
                 .pointer

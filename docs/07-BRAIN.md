@@ -154,6 +154,16 @@ stop command. A task with an answered question is never saved as a routine, beca
 without asking. Without an answer within 60 s the task ends with the question. Without a voice session the panel still
 ends the task with the question.
 
+### Interrupted plans and lost streams
+
+A voice session parks a planner only at an adapter or event-stream wait (see 08-AUDIO §5).
+On return the next turn gets a fresh full screen. Keep the executed lines, declines and limits.
+Reject a repeat of an already confirmed action. Never reuse the interrupted model output or let a
+different window supply its context. A disconnected response stream before any model content shares
+the single silent-response retry budget. After content, propagate the error without replaying the turn.
+An extra request may incur provider charges. Excel Drive cell edits reject tabs, CR and LF before
+clicking. Use separate cell edits and check the result.
+
 ## 8. Speculative start while the user speaks (Phase 2/4)
 - On `PttDown`/VAD speech start: take a UIA snapshot (and frame if needed) in the background; call `adapter.warm()`.
 - On each partial transcript (every ~300 ms): `Decider::IsRequestComplete`. If yes with confidence ≥ 0.8 → start the

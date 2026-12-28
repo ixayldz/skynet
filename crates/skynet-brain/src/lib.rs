@@ -18,6 +18,8 @@ mod reflex;
 mod runlog;
 mod settle;
 mod state;
+mod steering;
+pub use steering::VoiceInterruption;
 mod task;
 
 pub use decider::{Decider, Decision, DecisionContext, DecisionQuestion, HeuristicDecider};

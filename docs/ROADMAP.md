@@ -275,4 +275,7 @@ The [Turkish competition plan](REKABET-PLANI.md) defines the benchmark, release 
 | T7.10 Natural conversation | 07-BRAIN §10 | A request can refer to the one before, questions and small talk get a spoken answer, and nothing from an earlier task counts as approval |
 | T7.11 Hands-free conversation | 08-AUDIO §5, 06-SAFETY §4 | Chosen per session, speak and get an answer without a key, Skynet never hears itself, speech not meant for it is dropped, and a stranger's yes approves nothing |
 | T7.12 Faster hands-free answers | 08-AUDIO §5, 07-BRAIN §8 | The text is ready measurably sooner after the last word than before on the same recording, a thinking pause still does not cut a sentence, and a cancelled draft is never shown or acted on |
+| T7.13 Voice task changes | 08-AUDIO §5, 07-BRAIN §§7–10, 06-SAFETY §4 | Replace or interrupt a model wait in TR/EN, cancel stale output, reobserve the same window on return and reject stale approvals |
+| T7.14 Reliable cell edits | 05-WINDOWS-PLATFORM, 07-BRAIN §7 | Refuse lossy multi-cell text before clicking and never retry after streamed action content |
+| T7.15 Local control explanations | 05-WINDOWS-PLATFORM, 06-SAFETY, 09-UI | Explain a supported control on explicit F8 without opening its value, taking a screenshot or contacting a service |
 | T7.3 Matched Windows trials | 08-AUDIO, 11-TESTING-EVAL, RELEASE | Report voice interruption, safety, time and costs with comparable coverage and repeat trials on Windows 10 and 11 |

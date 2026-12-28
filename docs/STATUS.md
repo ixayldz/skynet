@@ -5,6 +5,32 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 
 **Current phase:** 7 · **Next:** matched Windows trials, device verification and trusted distribution.
 
+## Windows voice and control checks
+
+- Offline Windows verification passed formatting, Clippy with warnings denied and the locked
+  workspace suite (741 passed, 0 failed, 17 ignored). Used the existing ONNX archive and SDK
+  DirectML/DXCore libraries. The debug CLI validated all 53 definitions across basic, bilingual,
+  office and apps. A synthetic three-report comparison distinguished reviewed, STOP and incomplete
+  reviews. The workflow scorer self-test passed. No live application trial was counted.
+
+- [m] T7.13 Spoken task changes. In the panel start voice in Dry run on the fixture. During a model
+  wait hold the talk key, say “Düzeltme, Kaydet düğmesini göster” and check that the old response
+  is discarded. Repeat with “Bu arada, bu pencereyi özetle” and a second interruption. Check that
+  the last paused goal returns first, after another observation. Repeat hands-free with “Skynet,
+  meanwhile, summarize this window”. Change the original window title and check that resumption
+  fails. Esc twice must stop the session. Say “evet yaz” during confirmation and verify no approval.
+- [m] T7.14 Excel Drive now refuses multi-cell text before clicking. A lost response stream with no
+  model content may retry once. Re-run the four Excel apps tasks twice on disposable workbooks,
+  inspect the saved values and confirm that an attempted tab-separated Set leaves the cell alone.
+  The earlier 5/8 result has not been remeasured.
+- [m] T7.15 Panel › Task › What is this? Keep the panel focused. Without clicking, point at another
+  window’s button and press F8. Check role and label. Repeat for a disabled control, an edit box,
+  a password field and private mode. Only public supported controls should have labels. Esc returns
+  to the unchanged draft.
+- [m] T7.3 Comparison now reports paired success timings, review coverage and unauthorized effects.
+  Run identical tasks on Windows 10 and 11 using the protocol in REKABET-PLANI.md and independent
+  review in 11-TESTING-EVAL.md. No new head-to-head result is claimed.
+
 ## Verifiable Windows tasks
 
 - Offline verification on Windows passed formatting, workspace Clippy with all targets and denied
@@ -503,6 +529,12 @@ hosted feed or GitHub release was performed.
 - T4.7 Local ONNX decider (DirectML): needs a decider model download (and the DirectML runtime). Deferred 2026-12-16 by the user's choice.
 
 ## Open questions
+
+- T7.13 The spec does not define nested task preemption. Allow three in-memory parents at model
+  waits only, using explicit phrases. Time limits continue while parked. An uncertain child result
+  stops its parents. A fresh request replaces the active task without undoing prior effects.
+- T7.15 Use explicit user-triggered, local UIA role descriptions. Controls without an explicit
+  non-password flag, text inputs and private mode stay unavailable.
 
 - T7.1 No cross-product evaluation contract was specified. Use matched attempt IDs and independent
   task checks, and report unavailable costs as unknown. The optional output check tests new file

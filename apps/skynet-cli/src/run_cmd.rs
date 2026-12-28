@@ -323,6 +323,8 @@ pub(crate) fn is_user_input(event: &skynet_guard::GuardEvent) -> bool {
 
 /// A spoken task: the observation prefetched while the user spoke and the voice clocks.
 pub(crate) struct VoiceStart {
+    pub steering: skynet_brain::VoiceInterruption,
+    pub separate_goal: bool,
     pub speculative: Option<Arc<dyn ModelAdapter>>,
     pub prefetched: Option<skynet_core::obs::Observation>,
     pub clocks: crate::runs::VoiceClocks,
@@ -512,7 +514,9 @@ impl TaskContext {
         reflex: Option<(Reflex, Option<Point>)>,
     ) -> anyhow::Result<TaskOutcome> {
         let planned = reflex.is_none() && !self.no_model;
-        let previous = (self.conversation && planned)
+        let separate_goal = voice.as_ref().is_some_and(|v| v.separate_goal);
+        let steering = voice.as_ref().map(|v| v.steering.clone());
+        let previous = (self.conversation && planned && !separate_goal)
             .then(crate::memory::recall)
             .flatten();
         // A speculative answer was asked for without the previous task.
@@ -616,6 +620,9 @@ impl TaskContext {
         .with_initial_target(hwnd)
         .with_prefetched_observation(prefetched)
         .with_cancel(cancel.clone());
+        if let Some(steering) = steering {
+            planner = planner.with_interruption(steering);
+        }
         if let Some(speaker) = &self.speaker {
             planner = planner.with_speaker(Arc::clone(speaker));
         }
@@ -712,7 +719,7 @@ impl TaskContext {
             eprintln!("reflex: first successful live dispatch {ms} ms after the command");
         }
         eprintln!("run log: {}", self.paths.run_file(&session).display());
-        if self.conversation && planned {
+        if self.conversation && planned && !cancel.is_cancelled() {
             crate::memory::remember(task, mode, &outcome);
         }
         Ok(outcome)

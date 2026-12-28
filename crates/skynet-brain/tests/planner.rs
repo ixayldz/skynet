@@ -29,6 +29,7 @@ struct RecordingAdapter {
     inner: FakeAdapter,
     requests: Mutex<Vec<ChatRequest>>,
     input_on_stream: Mutex<Option<Arc<AtomicU64>>>,
+    first_events: Mutex<Option<Vec<skynet_core::model::StreamEvent>>>,
 }
 
 impl RecordingAdapter {
@@ -37,6 +38,7 @@ impl RecordingAdapter {
             inner: FakeAdapter::from_script("fake:planner", script, Capabilities::default(), 7),
             requests: Mutex::new(Vec::new()),
             input_on_stream: Mutex::new(None),
+            first_events: Mutex::new(None),
         }
     }
 
@@ -61,6 +63,9 @@ impl ModelAdapter for RecordingAdapter {
         cancel: CancellationToken,
     ) -> Result<EventStream, ModelError> {
         self.requests.lock().expect("requests").push(req.clone());
+        if let Some(events) = self.first_events.lock().unwrap().take() {
+            return Ok(Box::pin(futures::stream::iter(events)));
+        }
         let stream = self.inner.stream(req, cancel).await?;
         // Deliver the simulated user event after task start and before the first model line.
         if let Some(counter) = self.input_on_stream.lock().expect("input trigger").take() {
@@ -724,6 +729,75 @@ async fn planner_can_run_again_after_a_timeout() {
         "{second:?}"
     );
     assert_eq!(h.actuator.executed().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn voice_interruption_discards_old_lines_and_observes_the_original_window() {
+    let h = harness(
+        "!delay 500\ninvoke e3\n---\nfocus e2\ndone \"resumed\"",
+        5,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let steering = skynet_brain::VoiceInterruption::default();
+    assert!(!steering.interrupt());
+    let mut planner = h.planner.with_interruption(steering.clone());
+    let result = {
+        let mut run = std::pin::pin!(planner.run("focus Save", Mode::Background));
+        assert!(futures::poll!(&mut run).is_pending());
+        assert!(steering.interrupt());
+        assert!(!steering.interrupt());
+        tokio::time::advance(std::time::Duration::from_secs(1)).await;
+        assert!(h.actuator.executed().is_empty());
+        run.await
+    };
+    assert!(
+        matches!(result, TaskOutcome::Done { verified: true, .. }),
+        "{result:?}"
+    );
+    assert!(!steering.interrupt());
+    assert_eq!(h.perceiver.requests()[1].hwnd, Some(1));
+    assert_eq!(h.adapter.requests().len(), 2);
+    assert!(request_text(&h.adapter.requests()[1]).contains("Resuming after an interruption"));
+    assert_eq!(h.actuator.executed().len(), 1);
+    assert!(h.confirmer.asked().is_empty());
+    assert!(planner.recipe_for(&result, "today").is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn changed_target_or_cancelled_parent_never_runs_the_parked_stream() {
+    for case in ["window", "process", "document", "cancel"] {
+        let mut next = observation();
+        match case {
+            "window" => next.tree.hwnd = 2,
+            "process" => next.tree.pid = 2,
+            "document" => next.tree.window_title = "Other".into(),
+            _ => {}
+        }
+        let h = harness_with(
+            "!delay 500\nfocus e2\n---\nfocus e2\ndone \"unexpected\"",
+            vec![observation(), next],
+            TaskLimits::default(),
+            ScriptedConfirmer::default(),
+            ScriptedResponder::default(),
+        );
+        let steering = skynet_brain::VoiceInterruption::default();
+        let mut planner = h.planner.with_interruption(steering.clone());
+        let mut run = std::pin::pin!(planner.run("test", Mode::Background));
+        assert!(futures::poll!(&mut run).is_pending());
+        assert!(steering.interrupt());
+        if case == "cancel" {
+            h.cancel.cancel();
+            assert_eq!(run.await, TaskOutcome::Stopped);
+        } else {
+            assert!(
+                matches!(run.await, TaskOutcome::Failed { reason } if reason.contains("original window"))
+            );
+        }
+        assert!(h.actuator.executed().is_empty());
+        assert_eq!(h.adapter.requests().len(), 1);
+    }
 }
 
 #[tokio::test]
@@ -2003,6 +2077,30 @@ async fn an_answered_task_is_not_saved_as_a_routine() {
             "{outcome:?}"
         );
         assert_eq!(planner.recipe_for(&outcome, "t").is_some(), saved);
+    }
+}
+
+#[tokio::test]
+async fn a_broken_stream_is_retried_only_before_content() {
+    use skynet_core::model::StreamEvent;
+    for acted in [true, false] {
+        let mut h = harness(
+            "focus e2\ndone \"ready\"",
+            6,
+            TaskLimits::default(),
+            ScriptedConfirmer::default(),
+            ScriptedResponder::default(),
+        );
+        let mut events = Vec::new();
+        if acted {
+            events.push(StreamEvent::ActLine("focus e2".into()));
+        }
+        events.push(StreamEvent::Error(ModelError::network("connection lost")));
+        *h.adapter.first_events.lock().unwrap() = Some(events);
+        let outcome = h.planner.run("focus Save", Mode::Background).await;
+        assert_eq!(h.actuator.executed().len(), 1);
+        assert_eq!(h.adapter.requests().len(), if acted { 1 } else { 2 });
+        assert_eq!(matches!(outcome, TaskOutcome::Failed { .. }), acted);
     }
 }
 

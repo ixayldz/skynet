@@ -207,6 +207,11 @@ impl Evidence {
             .collect()
     }
 
+    /// A different goal may have written a matching file while this goal was suspended.
+    pub(crate) fn changed_since_observation(&self) -> bool {
+        self.own().iter().any(|file| !self.noted.contains(file))
+    }
+
     /// Files (not folders) that this task wrote and that still exist, in order.
     pub(crate) fn saved(&self) -> Vec<String> {
         self.own()

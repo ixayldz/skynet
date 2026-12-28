@@ -97,6 +97,14 @@ impl Panel {
 
     fn voice_buttons(&mut self, ui: &mut Ui) {
         let t = translate(self.tr);
+        if !self.no_model {
+            ui.collapsing(t("Change a running task", "Çalışan görevi değiştir"), |ui| {
+                ui.label(t(
+                    "While waiting for the model, say “Skynet, instead, open Word” to replace the task or “Skynet, meanwhile, tell me the time” to come back after the answer. Give a complete request. Previous actions stay in effect.",
+                    "Modeli beklerken görevi değiştirmek için “Skynet, düzeltme, Word’ü aç” deyin. Araya iş almak için “Skynet, bu arada saati söyle” deyin. İsteği tam söyleyin. Önceki adımlar geri alınmaz.",
+                ));
+            });
+        }
         ui.horizontal_wrapped(|ui| {
             let start = t(
                 "Allow microphone and screen, start",

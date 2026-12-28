@@ -52,6 +52,7 @@ pub struct TaskMachine {
     pending_confirm: Option<GatedAction>,
     declined: Vec<Action>,
     approved: Vec<Action>,
+    approved_before_pause: usize,
     last_done: Option<String>,
     awaiting_question: Option<String>,
     look_requested: bool,
@@ -112,6 +113,7 @@ impl TaskMachine {
             pending_confirm: None,
             declined: Vec::new(),
             approved: Vec::new(),
+            approved_before_pause: 0,
             last_done: None,
             awaiting_question: None,
             look_requested: false,
@@ -425,7 +427,9 @@ impl TaskMachine {
                 if self.declined.contains(&action) {
                     return self.fail("the planner repeated an action the user cancelled");
                 }
-                if self.verification_retries > 0 && self.approved.contains(&action) {
+                if self.approved[..self.approved_before_pause].contains(&action)
+                    || (self.verification_retries > 0 && self.approved.contains(&action))
+                {
                     return self.fail("the confirmed action may already have taken effect");
                 }
                 self.state = TaskState::Acting;
@@ -582,6 +586,18 @@ impl TaskMachine {
             Effect::Speak(format!("I'm stuck at `{line}`.")),
             Effect::Ask(question),
         ]
+    }
+
+    /// A voice interruption invalidates the old screen and any remaining model lines.
+    /// Keep executed steps, declines, loop guards and the original task limits.
+    pub(crate) fn resume_after_interruption(&mut self) -> Vec<Effect> {
+        self.approved_before_pause = self.approved.len();
+        self.notes.push("Resuming after an interruption. Check this fresh screen and the earlier outcomes. Continue only unfinished work. Never repeat a completed step. Ask if uncertain.".into());
+        self.last_sent_tree = None;
+        self.state = TaskState::Observing;
+        vec![Effect::Observe {
+            include_frame: self.include_frame(),
+        }]
     }
 
     fn on_turn_ended(&mut self) -> Vec<Effect> {

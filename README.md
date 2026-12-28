@@ -34,6 +34,14 @@ Paketi çıkardıktan sonra `skynet-desktop.exe` dosyasını açın veya `.\skyn
 
 Excel, Word ve tarayıcı kısayolları için `.\skynet.exe office --help` komutunu kullanın. Canlı konuşmada karşı tarafı sesinizle bölmek ve yankıyı azaltmak için `live --barge-in` seçeneğini kullanın. [Kurulum ve güncelleme belgeleri](docs/RELEASE.md) MSIX dağıtımını açıklar. Taşınabilir ZIP kendini güncellemez.
 
+### Kaynak koddaki yenilikler
+
+Bu özellikler yayımlanan alpha.7 paketinden sonra eklendi.
+
+- **Görevi değiştirin.** Model yanıtı beklenirken “Skynet, düzeltme, Word’ü aç” deyin. İsteğinizi tam söyleyin. Önceden yapılan değişiklikler geri alınmaz.
+- **Araya iş alın.** “Skynet, bu arada, bu pencereyi özetle” deyin. Başarılı olursa Skynet önceki pencereyi yeniden denetler ve kaldığı yerden devam eder. Üç görev bekleyebilir. İki kez Esc tümünü durdurur. [Sesli komutların sınırları](docs/08-AUDIO.md)
+- **Bu ne?** Görev ekranındaki bu düğmeyi seçin. Skynet odaktayken imleci bir düğmeye veya seçeneğe götürüp F8’e basın. Açıklama bilgisayarda hazırlanır. Parola ve metin girişleri, desteklenmeyen denetimler ve gizli mod kapsam dışıdır.
+
 ### Modelsiz çalışma ve sonuç kontrolü
 
 Güncel derlemede **Görev → Modelsiz** seçeneğini açın veya `.\skynet.exe run "aşağı kaydır" --no-model` çalıştırın. Varsayılan deneme modunda uygulamaya girdi gönderilmez. Bu seçenek hızlı komutları ve etkin tarifleri kullanır. Eşleşme yoksa durur. Skynet model, konuşma hizmeti veya MCP bağlantısı açmaz. Hedef uygulamanın kendi ağ erişimi devam edebilir.

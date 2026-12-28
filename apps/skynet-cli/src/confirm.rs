@@ -18,7 +18,8 @@ use crate::terminal::Terminal;
 /// Where answers to the pending confirmation come in.
 #[derive(Default)]
 pub(crate) struct ConfirmHub {
-    pending: Mutex<Option<oneshot::Sender<bool>>>,
+    pending: Mutex<Option<(u64, oneshot::Sender<bool>)>>,
+    sequence: std::sync::atomic::AtomicU64,
 }
 
 impl ConfirmHub {
@@ -33,21 +34,29 @@ impl ConfirmHub {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        sender.is_some_and(|sender| sender.send(approved).is_ok())
+        sender.is_some_and(|(_, sender)| sender.send(approved).is_ok())
     }
 
     /// Whether a confirmation is waiting for an answer.
     pub(crate) fn is_waiting(&self) -> bool {
+        self.pending_id().is_some()
+    }
+
+    /// Bind an utterance to the prompt that was open when recording started.
+    pub(crate) fn pending_id(&self) -> Option<u64> {
         self.pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .is_some_and(|sender| !sender.is_closed())
+            .and_then(|(id, sender)| (!sender.is_closed()).then_some(*id))
     }
 
     fn open(&self) -> oneshot::Receiver<bool> {
         let (tx, rx) = oneshot::channel();
-        *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
+        let id = self
+            .sequence
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some((id, tx));
         rx
     }
 
@@ -83,7 +92,16 @@ pub(crate) fn parse_yes_no(text: &str) -> Option<bool> {
     let yes = words.iter().any(|w| YES.contains(w));
     let no = words.iter().any(|w| NO.contains(w));
     match (yes, no) {
-        (true, false) => Some(true),
+        (true, false)
+            if matches!(words.as_slice(),
+                [word] if YES.contains(word)
+            ) || matches!(
+                words.as_slice(),
+                ["yes", "please"] | ["evet", "gönder"] | ["tamam", "yap"] | ["evet", "onaylıyorum"]
+            ) =>
+        {
+            Some(true)
+        }
         (false, true) => Some(false),
         _ => None,
     }
@@ -243,7 +261,16 @@ mod tests {
         for no in ["Hayır", "hayir", "iptal et", "dur!", "No.", "cancel that"] {
             assert_eq!(parse_yes_no(no), Some(false), "{no}");
         }
-        for unclear in ["", "belki", "evet hayır", "send the email to Ali"] {
+        for unclear in [
+            "",
+            "belki",
+            "evet hayır",
+            "send the email to Ali",
+            "önce şunu yap raporu aç",
+            "actually yes but wait",
+            "evet yaz",
+            "yes do not send",
+        ] {
             assert_eq!(parse_yes_no(unclear), None, "{unclear}");
         }
     }
@@ -254,6 +281,18 @@ mod tests {
         assert!(!spoken_question(Language::Tr, VoiceAnswers::Off).contains("evet"));
         assert!(!spoken_question(Language::En, VoiceAnswers::Off).contains("yes"));
         assert!(spoken_question(Language::Tr, VoiceAnswers::Named).contains("Skynet evet"));
+    }
+
+    #[test]
+    fn a_late_transcript_cannot_match_a_new_prompt() {
+        let hub = ConfirmHub::new();
+        let first = hub.open();
+        let spoken = hub.pending_id();
+        assert!(spoken.is_some());
+        drop(first);
+        assert_eq!(hub.pending_id(), None);
+        let _later = hub.open();
+        assert_ne!(spoken, hub.pending_id());
     }
 
     #[tokio::test]

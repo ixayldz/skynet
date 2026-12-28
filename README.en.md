@@ -15,6 +15,14 @@ A fast, open, model-agnostic voice + screen agent for Windows, written in Rust.
   anything irreversible, screen text is treated as data (never as instructions), and **Esc twice stops everything**.
 - **Turkish and English** for voice, typing and replies.
 
+### In source since alpha.7
+
+While waiting for a planner reply, say “Skynet, instead, open Word” to replace the task or “Skynet,
+meanwhile, summarize this window” to pause and return after success. Give a complete request. Earlier
+actions stay in effect. Up to three tasks can wait. Esc twice stops the session. See [voice limits](docs/08-AUDIO.md).
+Choose **What is this?** on the Task page, keep the panel focused, point at a control and press F8
+for a local explanation. Password and edit fields, unsupported controls and private mode are excluded.
+
 <img src="docs/images/panel-tr.png" width="820" alt="The Skynet panel while it listens (Turkish)">
 
 > **Status: alpha.** The CLI works end to end (text and push-to-talk tasks, overlay, guide mode, reflexes, recipes,

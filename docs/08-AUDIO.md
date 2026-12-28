@@ -89,6 +89,27 @@ open question of the planner, and only then a new task.
 - Recognition writes the name in several ways ("SkyNet,not", "Sky Net", "Merhabas Kaynet"); the known ones are a list.
 - Debug builds play the file in `SKYNET_MIC_WAV` instead of the microphone, to try a whole session without a person.
 
+### Changing a running task (T7.13)
+
+During a planner model wait, start a **complete** new spoken request with one of these phrases.
+Hands-free users must include the wake name while a task is running. Open questions and confirmations
+still take priority. Speech must start and end within the same task and prompt. Stop cancels the session.
+
+| What happens | Turkish | English |
+|---|---|---|
+| Stop this goal and start over with a different request | Skynet, düzeltme, Word'ü aç | Skynet, instead, open Word |
+| Pause this goal and return after success | Skynet, bu arada, bu pencereyi özetle | Skynet, meanwhile, summarize this window |
+
+Pressing the talk key in push-to-talk mode can cancel a pending model stream before transcription.
+The final transcript decides the new goal. A tap, failed recognition or unrelated utterance lets the
+planner reobserve. Hands-free interruptions require a final addressed sentence. No premature actions.
+A replacement cannot undo earlier changes. Give a complete request because the previous conversation
+is left out. A correction affects the active goal only. Up to three parents wait in memory, last in
+first out. No suspension during an action, a confirmation, a reflex or routine replay. A failure or
+unverified live result stops all parents. Esc twice stops the session. Time and turn limits still apply.
+The original planner keeps history and reads the original window again. A different handle, process,
+title or newly detected matching file change stops the task. Interrupted work cannot become a recipe.
+
 ## 6. Live session (`skynet live`, Phase 5, T5.5)
 - `skynet live [--provider openai[:model]|gemini[:model]] [--mode M] [--hwnd H] [--voice V] [--barge-in] [--images]`.
   Asks before starting (`--yes` skips), needs the Esc×2 guard in every mode (it listens and may act), shows the mic

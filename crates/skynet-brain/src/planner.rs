@@ -184,6 +184,8 @@ pub struct Planner {
     overlay: Option<Arc<dyn Overlay>>,
     killed: KillCheck,
     cancel: CancellationToken,
+    steering: Option<crate::VoiceInterruption>,
+    resume_target: Option<isize>,
     frames: Option<watch::Receiver<Option<Frame>>>,
     recorder: Option<Arc<dyn RunRecorder>>,
     elevated: Option<Arc<dyn Fn(isize) -> bool + Send + Sync>>,
@@ -251,6 +253,8 @@ impl Planner {
             overlay: None,
             killed,
             cancel: CancellationToken::new(),
+            steering: None,
+            resume_target: None,
             frames: None,
             recorder: None,
             elevated: None,
@@ -439,6 +443,13 @@ impl Planner {
     #[must_use]
     pub fn with_cancel(mut self, cancel: CancellationToken) -> Self {
         self.cancel = cancel;
+        self
+    }
+
+    /// Permit a voice session to park the running task during a model wait.
+    #[must_use]
+    pub fn with_interruption(mut self, steering: crate::VoiceInterruption) -> Self {
+        self.steering = Some(steering);
         self
     }
 
@@ -996,6 +1007,7 @@ impl Planner {
         self.switched = false;
         self.executed.clear();
         self.answered = false;
+        self.resume_target = None;
         self.expect_open = false;
         self.executed_app = None;
         let outcome = self.drive().await;
@@ -1058,7 +1070,12 @@ impl Planner {
                     queue.extend(effects);
                 }
                 Effect::Observe { include_frame } => {
-                    self.follow_foreground().await;
+                    let resume_target = self.resume_target.take();
+                    if let Some(hwnd) = resume_target {
+                        self.target_hwnd = Some(hwnd);
+                    } else {
+                        self.follow_foreground().await;
+                    }
                     let request = ObserveRequest {
                         hwnd: self.target_hwnd,
                         include_frame,
@@ -1081,6 +1098,11 @@ impl Planner {
                     };
                     match result {
                         Ok(observation) => {
+                            if resume_target.is_some() && !self.resume_matches(&observation) {
+                                return TaskOutcome::Failed {
+                                    reason: "The original window or its files changed during the interruption. Check the result before continuing.".into(),
+                                };
+                            }
                             if observation.tree.hwnd != 0 {
                                 self.target_hwnd = Some(observation.tree.hwnd);
                             }
@@ -1181,6 +1203,37 @@ impl Planner {
             })
     }
 
+    fn resume_matches(&self, fresh: &Observation) -> bool {
+        self.machine.observation().is_some_and(|old| {
+            old.tree.hwnd == fresh.tree.hwnd
+                && old.tree.pid == fresh.tree.pid
+                && old.tree.process_name == fresh.tree.process_name
+                && old.tree.window_title == fresh.tree.window_title
+        }) && !self
+            .live_evidence()
+            .is_some_and(Evidence::changed_since_observation)
+    }
+
+    fn offer_interruption(&self, cancel: &CancellationToken) -> Option<crate::steering::Waiting> {
+        let tree = &self.machine.observation()?.tree;
+        if tree.hwnd == 0 || tree.pid == 0 || self.target_hwnd != Some(tree.hwnd) || self.switched {
+            return None;
+        }
+        Some(self.steering.as_ref()?.arm(cancel))
+    }
+
+    fn after_interruption(&mut self, run_cancel: &CancellationToken) -> Vec<Effect> {
+        if run_cancel.is_cancelled() || (self.killed)() {
+            return self.machine.on_event(TaskEvent::Killed);
+        }
+        self.resume_target = self.target_hwnd;
+        self.front = None;
+        self.answered = true; // Never turn interrupted work into a replayable recipe.
+        self.expect_open = false;
+        self.machine.resume_after_interruption()
+    }
+
+    #[allow(clippy::too_many_lines)]
     async fn run_turn(
         &mut self,
         run_cancel: &CancellationToken,
@@ -1196,15 +1249,19 @@ impl Planner {
             let request = self.machine.chat_request();
             let cancel = run_cancel.child_token();
             self.record(RunEvent::RequestSent { turn });
+            let waiting = self.offer_interruption(&cancel);
             let stream = tokio::select! {
                 biased;
-                () = cancel.cancelled() => return self.machine.on_event(TaskEvent::Killed),
+                () = cancel.cancelled() => Err(ModelError::Cancelled),
                 () = &mut deadline => {
                     cancel.cancel();
                     return self.machine.on_event(TaskEvent::TimedOut);
                 }
                 result = self.adapter.stream(request, cancel.clone()) => result,
             };
+            if waiting.is_some_and(crate::steering::Waiting::interrupted) {
+                return self.after_interruption(run_cancel);
+            }
             let mut stream = match stream {
                 Ok(stream) => stream,
                 Err(ModelError::Timeout) if !asked_again => {
@@ -1222,83 +1279,96 @@ impl Planner {
                     cancel.cancel();
                     return self.machine.on_event(TaskEvent::Killed);
                 }
-                tokio::select! {
+                let waiting = self.offer_interruption(&cancel);
+                let event = tokio::select! {
                     biased;
-                    () = cancel.cancelled() => {
-                        let event = if (self.killed)() {
-                            TaskEvent::Killed
-                        } else {
-                            TaskEvent::ModelError(ModelError::Cancelled)
-                        };
-                        return self.machine.on_event(event);
-                    }
+                    () = cancel.cancelled() => Some(StreamEvent::Error(ModelError::Cancelled)),
                     () = &mut deadline => {
                         cancel.cancel();
                         return self.machine.on_event(TaskEvent::TimedOut);
                     }
-                    event = stream.next() => {
-                        let Some(event) = event else {
-                            return self.machine.on_event(TaskEvent::TurnEnded);
-                        };
-                        if !first_token {
-                            first_token = true;
-                            self.record(RunEvent::FirstToken { turn });
-                        }
-                        if !matches!(event, StreamEvent::Usage { .. } | StreamEvent::Error(_)) {
-                            content = true;
-                        }
-                        match event {
-                            StreamEvent::ActLine(text) => {
-                                line_no += 1;
-                                self.record(RunEvent::LineParsed {
+                    event = stream.next() => event,
+                };
+                if waiting.is_some_and(crate::steering::Waiting::interrupted) {
+                    return self.after_interruption(run_cancel);
+                }
+                let Some(event) = event else {
+                    return self.machine.on_event(TaskEvent::TurnEnded);
+                };
+                if !first_token
+                    && !matches!(event, StreamEvent::Usage { .. } | StreamEvent::Error(_))
+                {
+                    first_token = true;
+                    self.record(RunEvent::FirstToken { turn });
+                }
+                if !matches!(event, StreamEvent::Usage { .. } | StreamEvent::Error(_)) {
+                    content = true;
+                }
+                match event {
+                    StreamEvent::ActLine(text) => {
+                        line_no += 1;
+                        self.record(RunEvent::LineParsed {
+                            turn,
+                            line: line_no,
+                            text: text.clone(),
+                        });
+                        let effects = self.machine.on_event(TaskEvent::Line { text, line_no });
+                        match self
+                            .handle_effects(
+                                effects,
+                                Some(LineCtx {
                                     turn,
                                     line: line_no,
-                                    text: text.clone(),
-                                });
-                                let effects = self.machine.on_event(TaskEvent::Line { text, line_no });
-                                match self
-                                    .handle_effects(effects, Some(LineCtx { turn, line: line_no }), turn_end)
-                                    .await
-                                {
-                                    TurnControl::Continue => {}
-                                    TurnControl::Stop(effects) => {
-                                        cancel.cancel();
-                                        return effects;
-                                    }
-                                }
-                            }
-                            StreamEvent::Error(ModelError::Timeout)
-                                if !content && !asked_again && !(self.killed)() =>
-                            {
+                                }),
+                                turn_end,
+                            )
+                            .await
+                        {
+                            TurnControl::Continue => {}
+                            TurnControl::Stop(effects) => {
                                 cancel.cancel();
-                                asked_again = true;
-                                tracing::warn!(turn, "the model stayed silent; asking once more");
-                                continue 'request;
+                                return effects;
                             }
-                            StreamEvent::Error(error) => {
-                                let event = if (self.killed)() {
-                                    TaskEvent::Killed
-                                } else {
-                                    TaskEvent::ModelError(error)
-                                };
-                                return self.machine.on_event(event);
-                            }
-                            StreamEvent::Done { .. } => {
-                                return self.machine.on_event(TaskEvent::TurnEnded);
-                            }
-                            StreamEvent::Usage {
-                                input,
-                                output,
-                                cached_input,
-                            } => self.record(RunEvent::Usage {
-                                turn,
-                                input,
-                                output,
-                                cached_input,
-                            }),
-                            _ => {}
                         }
                     }
+                    // The HTTP adapter has already handled connection setup. A connection
+                    // can also drop after headers, before any model content arrives.
+                    StreamEvent::Error(ModelError::Timeout | ModelError::Network(_))
+                        if !content
+                            && !asked_again
+                            && !run_cancel.is_cancelled()
+                            && !(self.killed)() =>
+                    {
+                        cancel.cancel();
+                        asked_again = true;
+                        tracing::warn!(
+                            turn,
+                            "the stream failed before any content; asking once more"
+                        );
+                        continue 'request;
+                    }
+                    StreamEvent::Error(error) => {
+                        let event = if (self.killed)() {
+                            TaskEvent::Killed
+                        } else {
+                            TaskEvent::ModelError(error)
+                        };
+                        return self.machine.on_event(event);
+                    }
+                    StreamEvent::Done { .. } => {
+                        return self.machine.on_event(TaskEvent::TurnEnded);
+                    }
+                    StreamEvent::Usage {
+                        input,
+                        output,
+                        cached_input,
+                    } => self.record(RunEvent::Usage {
+                        turn,
+                        input,
+                        output,
+                        cached_input,
+                    }),
+                    _ => {}
                 }
             }
         }
