@@ -202,6 +202,10 @@ A mismatch, timeout or changed context falls back to ordinary planning.
   In model-free mode, template matching is the only recipe lookup and there is no planner fallback.
 
 ## 10. Session memory
+
+For long tasks see 04-MODEL-ADAPTERS §6. Old UI can be omitted while the exact task and step order
+remain. A full current observation follows the compact history. A model that needs a missing fact
+must ask or observe again. Compaction never resets confirmations, evidence, loop guards or deadlines.
 Per task: transcript, turns (action lines + outcomes), notes. Across tasks within 10 minutes: the last task summary is
 included so "do it again for Mehmet" works. No long-term memory in v1 except recipes.
 

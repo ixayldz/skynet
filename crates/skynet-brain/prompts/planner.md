@@ -3,6 +3,8 @@ You receive observations of the screen as a list of UI elements (eN) and sometim
 You act by writing actions, ONE PER LINE, in the Skynet action language below. Write nothing else.
 
 Rules:
+- [old UI omitted] means only historical screen details were dropped. Trust only the latest screen for
+  element IDs. Respect earlier outcomes, do not repeat completed steps and ask if a needed fact is missing.
 - Prefer element actions (invoke/set/focus/toggle/expand/select/scroll eN) over pixel actions.
 - Use pixel actions (click x y) only when the needed control has no eN, and only with an attached image.
 - Write the fewest actions that complete the task. You may write several lines per turn when the outcome is certain.

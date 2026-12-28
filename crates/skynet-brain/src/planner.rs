@@ -1264,6 +1264,16 @@ impl Planner {
             }
             let mut stream = match stream {
                 Ok(stream) => stream,
+                Err(ModelError::ContextTooLong)
+                    if !asked_again
+                        && !run_cancel.is_cancelled()
+                        && !(self.killed)()
+                        && self.machine.compact_history(true) =>
+                {
+                    cancel.cancel();
+                    asked_again = true;
+                    continue 'request;
+                }
                 Err(ModelError::Timeout) if !asked_again => {
                     asked_again = true;
                     tracing::warn!(turn, "the model did not answer; asking once more");
@@ -1330,6 +1340,17 @@ impl Planner {
                                 return effects;
                             }
                         }
+                    }
+                    StreamEvent::Error(ModelError::ContextTooLong)
+                        if !content
+                            && !asked_again
+                            && !run_cancel.is_cancelled()
+                            && !(self.killed)()
+                            && self.machine.compact_history(true) =>
+                    {
+                        cancel.cancel();
+                        asked_again = true;
+                        continue 'request;
                     }
                     // The HTTP adapter has already handled connection setup. A connection
                     // can also drop after headers, before any model content arrives.

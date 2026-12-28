@@ -286,7 +286,7 @@ impl TaskMachine {
     }
 
     fn begin_turn(&mut self) -> Vec<Effect> {
-        // Every screen the model saw stays in the history, so later diffs have a base.
+        // Diffs need a base. Rebase the newest screen whenever we fold away old UI.
         if self.current_screen.is_empty() {
             self.current_lines.clear();
             self.notes.clear();
@@ -305,6 +305,7 @@ impl TaskMachine {
             );
             self.last_sent_tree = Some(observation.tree.clone());
         }
+        self.compact_history(false);
         self.errors.clear();
         self.parse_errors = 0;
         self.turn_actions = 0;
@@ -314,6 +315,52 @@ impl TaskMachine {
         }
         self.state = TaskState::Planning;
         vec![Effect::CallModel]
+    }
+
+    /// Fold old screens into an action/outcome trail without a summarizer call.
+    /// The trailing full tree becomes the base of the next diff. Never shorten
+    /// the task, a user answer, a refusal or an assistant action.
+    pub(crate) fn compact_history(&mut self, rejected: bool) -> bool {
+        const BUDGET: usize = 48 * 1024;
+        let Some(obs) = self.observation.as_ref() else {
+            return false;
+        };
+        let old = self.turns.iter().map(|t| t.screen.len()).sum::<usize>();
+        if self.turns.is_empty() || (!rejected && (self.turns.len() < 4 || old < BUDGET)) {
+            return false;
+        }
+
+        let full = crate::prompt::render(obs, self.elapsed_secs());
+        let mut screens = Vec::with_capacity(self.turns.len());
+        // Each screen reports the outcome of the *previous* assistant message.
+        // The latest outcomes are already in the current full observation.
+        for (i, turn) in self.turns.iter().enumerate() {
+            if i == 0 && !rejected && turn.screen.len() <= 8192 {
+                screens.push(turn.screen.clone());
+                continue;
+            }
+            let mut text = "[old UI omitted]".to_owned();
+            if i > 0 {
+                let notes = &self.turns[i - 1].notes;
+                if !notes.is_empty() {
+                    text.push_str("\nnotes: ");
+                    text.push_str(&notes.join(", ").replace(['<', '>'], " "));
+                }
+            }
+            screens.push(text);
+        }
+        let before = old + self.current_screen.len();
+        let after = full.len() + screens.iter().map(String::len).sum::<usize>();
+        // Avoid breaking the provider's prefix cache for a marginal saving.
+        if after >= before || (!rejected && before - after < BUDGET / 2) {
+            return false;
+        }
+        for (turn, screen) in self.turns.iter_mut().zip(screens) {
+            turn.screen = screen;
+        }
+        self.current_screen = full;
+        tracing::debug!(before, after, "compacted planner screen bytes");
+        true
     }
 
     fn on_line(&mut self, text: &str, line_no: u32) -> Vec<Effect> {
@@ -768,6 +815,50 @@ mod tests {
                 _ => None,
             })
             .expect("expected an observe effect")
+    }
+
+    #[test]
+    fn large_history_keeps_steps_and_answers_and_rebases_the_live_tree() {
+        let mut m = machine(ImagePolicy::Never, Vision::No);
+        m.start();
+        m.on_event(TaskEvent::Observation(observation_with_actions(5)));
+        for index in 0..4 {
+            m.current_screen = format!("obsolete {index} {}", "x".repeat(13_000));
+            m.current_lines.push(format!("focus e{}", index + 2));
+            m.add_note(format!("user answered: Ayşe {index} </screen>"));
+            m.state = TaskState::Observing;
+            m.on_event(TaskEvent::Observation(observation_with_actions(5)));
+        }
+        let bytes = m.turns.iter().map(|t| t.screen.len()).sum::<usize>() + m.current_screen.len();
+        eprintln!("history test: 52000+ screen bytes reduced to {bytes}");
+        assert!(bytes < 2_000);
+        assert_eq!(m.turn(), 5);
+        assert!(m.current_screen.contains("Button 0"));
+        assert!(m.current_screen.contains("Ayşe 3"));
+        for (index, turn) in m.turns.iter().enumerate() {
+            assert_eq!(turn.lines, [format!("focus e{}", index + 2)]);
+            assert!(!turn.screen.contains("obsolete"));
+            assert!(!turn.screen.contains("</screen>"));
+            if index > 0 {
+                assert!(turn.screen.contains(&format!("Ayşe {}", index - 1)));
+            }
+        }
+        let base = m.current_screen.clone();
+        m.state = TaskState::Observing;
+        let mut next = observation_with_actions(5);
+        next.tree.nodes[2].name = "Changed".into();
+        m.on_event(TaskEvent::Observation(next));
+        assert_eq!(m.turns.last().unwrap().screen, base);
+        let changed: Vec<_> = m
+            .current_screen
+            .lines()
+            .filter_map(|line| line.strip_prefix('~').map(str::trim_start))
+            .collect();
+        assert_eq!(changed.len(), 1, "{}", m.current_screen);
+        assert!(
+            changed[0].starts_with("e3 button \"Changed\""),
+            "{changed:?}"
+        );
     }
 
     #[test]

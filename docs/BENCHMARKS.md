@@ -3,6 +3,19 @@
 Machine for all numbers below unless noted: the development laptop (Windows 10 19045, 4 cores, release builds;
 fixture app or Notepad as target). Models: DeepSeek `deepseek-flash` (cloud). Update this file when a number changes.
 
+## Long task history (T7.16, offline synthetic check)
+
+On 2026-12-28 the debug test for four oversized historical screens reduced over 52,000 bytes of
+rendered screen text to 455 bytes including the new five-button screen and prior outcome notes.
+The fixture deliberately pads the old screens. This is a boundary test of the compaction rule.
+It excludes the static prompt, action text, images, transport overhead and provider caching.
+It establishes no billing reduction, task accuracy or speed advantage over another product.
+
+```powershell
+cargo test --offline --locked -p skynet-brain --lib large_history_keeps -- --nocapture
+cargo test --offline --locked -p skynet-brain --test planner context_overflow
+```
+
 ## NFR status
 
 | ID | Requirement | Target | Measured | Status |

@@ -227,11 +227,19 @@ detected capabilities.
 Order is fixed and must not change between turns of a session:
 1. System: role + rules + grammar reference + safety rules (static, ~1.5k tokens) ← **cache breakpoint 1**
 2. System: model-specific notes (static per model)
-3. Session messages, append-only (T4.2): `Task + screen₀`, assistant `lines₀`, `screen₁`, `lines₁`, … Each turn keeps
+3. Session messages, append-only between compactions (T4.2, T7.16): `Task + screen₀`, assistant `lines₀`, `screen₁`, `lines₁`, … Each turn keeps
    the exact screen text it was sent with (full first, `+/~/-` diffs after; outcome notes in each screen's `notes:`
    footer), so every request is a byte-identical prefix of the next ← **cache breakpoint 2** on the last assistant
    message before the newest screen.
 4. Newest user message: screen text (+ image) — always last.
+
+T7.16. After at least four historical screens and 48 KiB of UI text, the planner may rebuild the prefix
+if that saves at least 24 KiB. A small initial screen (up to 8 KiB) stays. Intermediate screen trees are
+replaced with markers and action outcomes, preserving the task, previous-task boundary, action lines,
+answers and declines. The current observation is sent in full so no diff loses its base. Later turns
+append again. A context rejection before model content allows one smaller request within the existing
+retry budget, even below the threshold. This emergency pass can omit the initial screen too. No helper
+model is used. Bytes measure rendered screen text only. They do not predict token billing.
 
 Images are only attached to the newest message; earlier turns carry text only. Verification (T4.5): the run log
 records each turn's `input`/`cached_input` tokens and `skynet replay` prints the share of input served from the cache

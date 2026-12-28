@@ -2081,6 +2081,47 @@ async fn an_answered_task_is_not_saved_as_a_routine() {
 }
 
 #[tokio::test]
+async fn context_overflow_retries_with_a_smaller_request_without_replaying_input() {
+    let mut large = rich_observation(1);
+    large.notes.push("obsolete".repeat(1024));
+    let mut h = harness_with(
+        "focus e2\n---\n!error context_too_long\n---\ndone \"finished\"",
+        vec![large, rich_observation(2), rich_observation(3)],
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let result = h
+        .planner
+        .run("focus the first button", Mode::Background)
+        .await;
+    assert!(matches!(result, TaskOutcome::Done { .. }), "{result:?}");
+    let reqs = h.adapter.requests();
+    assert_eq!(reqs.len(), 3);
+    let retry = request_text(&reqs[2]);
+    assert!(retry.len() < request_text(&reqs[1]).len());
+    assert!(retry.contains("focus e2"));
+    assert!(retry.contains("Button 0"));
+    assert!(!retry.contains("obsolete"));
+    assert_eq!(h.actuator.executed().len(), 1);
+}
+
+#[tokio::test]
+async fn context_overflow_without_history_never_retries() {
+    let mut h = harness(
+        "!error context_too_long\n---\nfocus e2",
+        3,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let result = h.planner.run("focus Save", Mode::Background).await;
+    assert!(matches!(result, TaskOutcome::Failed { .. }));
+    assert_eq!(h.adapter.requests().len(), 1);
+    assert!(h.actuator.executed().is_empty());
+}
+
+#[tokio::test]
 async fn a_broken_stream_is_retried_only_before_content() {
     use skynet_core::model::StreamEvent;
     for acted in [true, false] {
