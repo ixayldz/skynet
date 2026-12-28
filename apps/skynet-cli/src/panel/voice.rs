@@ -91,6 +91,18 @@ impl Panel {
             } else {
                 format!("The microphone is on only while the key is held. The recording is sent to {service} to be transcribed. Each spoken task starts without another question, risky steps still ask. Press Esc twice to end.")
             });
+            if !self.no_model {
+                ui.checkbox(&mut self.early_voice, t(
+                    "Plan while I speak",
+                    "Konuşurken planla",
+                ));
+                if self.early_voice {
+                    ui.label(t(
+                        "May send one extra audio clip to speech recognition and early text and screen context to the decision and planning models. Extra charges may apply. Actions wait for release and final transcription.",
+                        "Ses tanıma servisine bir ek kayıt, karar ve planlama modellerine geçici metin ve ekran bilgisi gönderilebilir. Ek ücret olabilir. İşlem tuşu bıraktıktan ve metin kesinleştikten sonra başlar.",
+                    ));
+                }
+            }
             self.voice_buttons(ui);
         });
     }
@@ -133,6 +145,9 @@ impl Panel {
             updates: sender,
             tr: self.tr,
             no_model: self.no_model,
+            early_voice: std::mem::take(&mut self.early_voice)
+                && !self.hands_free
+                && !self.no_model,
         };
         let lang = if self.tr { "tr" } else { "en" };
         let mode = self.mode;

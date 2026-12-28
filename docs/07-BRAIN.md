@@ -165,15 +165,18 @@ An extra request may incur provider charges. Excel Drive cell edits reject tabs,
 clicking. Use separate cell edits and check the result.
 
 ## 8. Speculative start while the user speaks (Phase 2/4)
-- On `PttDown`/VAD speech start: take a UIA snapshot (and frame if needed) in the background; call `adapter.warm()`.
-- On each partial transcript (every ~300 ms): `Decider::IsRequestComplete`. If yes with confidence ≥ 0.8 → start the
-  planner turn with the partial text marked `(user may still be speaking)`; actions are **held** (parsed and gated but
-  not executed) until the final transcript arrives. If the final transcript differs semantically → cancel and restart.
-- On final transcript: release held actions.
+- On an idle push-to-talk press, prepare the current observation and warm the model connection.
+- A permitted preview after 1.5 seconds can ask `Decider::IsRequestComplete`. A positive answer with
+  confidence ≥ 0.8 can start a planner request marked `(user may still be speaking)`.
+- The final transcript and current request must match before any draft output is read.
 
-The current CLI prefetches on press. Streaming transcription can return partials after release.
-For opt-in early planning set `SKYNET_SPECULATIVE_START=1` with `brain.speculative_start`, a model decider,
-`listen --run` and no MCP tools. After 300 ms without another delta the decider has 800 ms to respond.
+The CLI prefetches on press. For opt-in early planning set `SKYNET_SPECULATIVE_START=1` with a model
+decider and `listen --run`, or check **Plan while I speak** for one panel session. With the panel
+opt-in and no model decider configured, the planner model scores completeness for this preview only.
+Both paths require `brain.speculative_start`, push-to-talk, private mode off and no MCP tools.
+One speech preview can start the completeness check before release. Without a preview, streaming
+transcription can still trigger it after release following 300 ms without another delta. Each
+utterance permits at most one speculative completeness check (800 ms) and one speculative planner turn.
 Skynet holds the unopened response stream. Only a matching final transcript and identical first-turn request
 can reuse it. Parsing, safety checks, confirmation and execution all happen after the final transcript.
 A mismatch, timeout or changed context falls back to ordinary planning.

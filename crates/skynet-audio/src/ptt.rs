@@ -2,6 +2,7 @@
 //! trims silence with the VAD and sends the utterance to STT. A hold shorter than 250 ms
 //! is a tap (the app toggles its panel instead).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -39,7 +40,9 @@ pub enum VoiceEvent {
         /// Seconds of speech sent.
         seconds: f32,
     },
-    /// Text so far from a streaming STT adapter (cumulative, not final).
+    /// Private, replaceable transcription of a prefix while the key is down.
+    Preview(String),
+    /// Text from a streaming STT adapter, not final.
     Partial(String),
     /// The final transcript.
     Transcript {
@@ -102,6 +105,7 @@ impl AudioSource for MicSource {
 
 /// Runs the push-to-talk flow.
 pub struct PushToTalk {
+    preview: Option<Arc<AtomicBool>>,
     source: Arc<dyn AudioSource>,
     stt: Arc<dyn Stt>,
     vad: Arc<Mutex<Box<dyn SpeechModel + Send>>>,
@@ -118,11 +122,19 @@ impl PushToTalk {
         lang: LangHint,
     ) -> Self {
         Self {
+            preview: None,
             source,
             stt,
             vad: Arc::new(Mutex::new(vad)),
             lang,
         }
+    }
+
+    /// Enable one preview per hold. The host must authorize it after each `Listening` event.
+    #[must_use]
+    pub fn with_preview(mut self, permission: Arc<AtomicBool>) -> Self {
+        self.preview = Some(permission);
+        self
     }
 
     /// Handles signals until `signals` closes. Each hold produces `Listening` and then
@@ -134,7 +146,36 @@ impl PushToTalk {
         events: mpsc::Sender<VoiceEvent>,
     ) {
         let mut open: Option<(Box<dyn Recording>, u64, Instant)> = None;
-        while let Some(signal) = signals.recv().await {
+        let mut previews = tokio::task::JoinSet::new();
+        let mut scheduled = false;
+        loop {
+            let signal = tokio::select! {
+                biased;
+                signal = signals.recv() => match signal {
+                    Some(signal) => signal,
+                    None => break,
+                },
+                result = previews.join_next(), if !previews.is_empty() => {
+                    if let Some(Ok(Some(text))) = result {
+                        let _ = events.try_send(VoiceEvent::Preview(text));
+                    }
+                    continue;
+                }
+                () = tokio::time::sleep(Duration::from_millis(1500)), if scheduled => {
+                    scheduled = false;
+                    if let Some((recording, start, _)) = &open
+                        && self.preview.as_ref().is_some_and(|p| p.swap(false, Ordering::AcqRel))
+                    {
+                        let (samples, dropped) = recording.read_since(*start);
+                        if dropped == 0 {
+                            previews.spawn(recognize_prefix(
+                                Arc::clone(&self.vad), Arc::clone(&self.stt), self.lang, samples,
+                            ));
+                        }
+                    }
+                    continue;
+                }
+            };
             match signal {
                 PttSignal::Down => {
                     if open.is_some() {
@@ -144,6 +185,10 @@ impl PushToTalk {
                         Ok(recording) => {
                             let start = recording.position();
                             open = Some((recording, start, Instant::now()));
+                            if let Some(permission) = &self.preview {
+                                permission.store(false, Ordering::Release);
+                                scheduled = true;
+                            }
                             let stt = Arc::clone(&self.stt);
                             tokio::spawn(async move { stt.warm().await });
                             let _ = events.send(VoiceEvent::Listening).await;
@@ -161,6 +206,8 @@ impl PushToTalk {
                     let (samples, dropped) = recording.read_since(start);
                     // Close the microphone right away (privacy).
                     drop(recording);
+                    scheduled = false;
+                    previews = tokio::task::JoinSet::new();
                     let event = self.finish(held, samples, dropped, &events).await;
                     let _ = events.send(event).await;
                 }
@@ -199,6 +246,35 @@ impl PushToTalk {
         };
         transcribe(self.stt.as_ref(), self.lang, speech, events).await
     }
+}
+
+/// A prefix never publishes ordinary transcription events. Dropping the job on release
+/// closes the STT receiver, cancelling the adapter's in-flight HTTP request.
+async fn recognize_prefix(
+    vad: Arc<Mutex<Box<dyn SpeechModel + Send>>>,
+    stt: Arc<dyn Stt>,
+    lang: LangHint,
+    samples: Vec<f32>,
+) -> Option<String> {
+    let speech = tokio::task::spawn_blocking(move || {
+        let mut model = vad.lock().ok()?;
+        let (from, to) =
+            speech_span(model.as_mut(), &samples, VadConfig::default(), TRIM_PAD_MS).ok()??;
+        Some(samples[from..to].to_vec())
+    })
+    .await
+    .ok()??;
+    let mut session = stt.start(lang).await.ok()?;
+    session.audio_tx.send(speech).await.ok()?;
+    drop(session.audio_tx);
+    while let Some(event) = session.events.recv().await {
+        match event {
+            SttEvent::Final { text, .. } => return Some(text),
+            SttEvent::Error(_) => break,
+            SttEvent::Partial(_) => {}
+        }
+    }
+    None
 }
 
 /// Sends one utterance to `stt` and returns how that ended; progress goes to `events`.

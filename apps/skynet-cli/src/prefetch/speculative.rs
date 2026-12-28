@@ -1,5 +1,6 @@
 //! Hold an unopened planner stream until the real planner requests the exact same
 //! first turn. No executor, tool bridge, or confirmation is available here.
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -18,12 +19,29 @@ use crate::run_cmd::TaskContext;
 
 #[derive(Default)]
 pub(crate) struct Partials {
+    previewed: bool,
+    requested: Arc<AtomicBool>,
     text: String,
     pending: Option<(DropGuard, oneshot::Receiver<Held>)>,
     disabled: bool,
 }
 
 impl Partials {
+    pub(crate) fn preview(
+        &mut self,
+        text: &str,
+        prefetch: &Prefetcher,
+        ctx: &TaskContext,
+        stop: &CancellationToken,
+    ) {
+        if text.trim().is_empty() || text.len() > 4096 {
+            return;
+        }
+        self.text = text.to_owned();
+        self.previewed = true;
+        self.prepare(prefetch, ctx, stop);
+    }
+
     pub(crate) fn push(
         &mut self,
         delta: &str,
@@ -31,7 +49,9 @@ impl Partials {
         ctx: &TaskContext,
         stop: &CancellationToken,
     ) {
-        if self.disabled || delta.is_empty() {
+        // Release-time SSE begins from the start. Never append it to the preview.
+        // Only the authoritative final text can validate that candidate.
+        if self.disabled || self.previewed || delta.is_empty() {
             return;
         }
         self.pending = None;
@@ -40,9 +60,16 @@ impl Partials {
             return;
         }
         self.text.push_str(delta);
-        let Some(decider) = ctx.decider.clone() else {
-            return;
-        };
+        self.prepare(prefetch, ctx, stop);
+    }
+
+    fn prepare(&mut self, prefetch: &Prefetcher, ctx: &TaskContext, stop: &CancellationToken) {
+        let decider = ctx
+            .decider
+            .clone()
+            .unwrap_or_else(|| Arc::new(skynet_brain::ModelDecider::new(Arc::clone(&ctx.adapter))));
+        let requested = Arc::clone(&self.requested);
+        let previewed = self.previewed;
         let Some((observation, _)) = prefetch
             .slot
             .lock()
@@ -65,7 +92,12 @@ impl Partials {
         tokio::spawn(async move {
             let prepare = async {
                 // Coalesce bursts and keep the decider off the critical path.
-                tokio::time::sleep(Duration::from_millis(300)).await;
+                if !previewed {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+                if requested.swap(true, Ordering::AcqRel) {
+                    return None;
+                }
                 let question = DecisionQuestion::IsRequestComplete {
                     partial_transcript: task.clone(),
                 };
@@ -206,7 +238,7 @@ mod tests {
             Partials {
                 text: "task".to_owned(),
                 pending: Some((token.clone().drop_guard(), rx)),
-                disabled: false,
+                ..Partials::default()
             },
             token,
             expected,

@@ -56,6 +56,7 @@ pub(crate) struct PanelVoice {
     pub tr: bool,
     /// Quick commands and saved routines only; speech recognition still uses its service.
     pub no_model: bool,
+    pub early_voice: bool,
 }
 
 /// What a voice session reports while it runs.
@@ -444,6 +445,7 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
         speaker.clone(),
         prefetch.clone().filter(|_| !args.hands_free),
     ));
+    let preview = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stt = Arc::new(stt);
     let mut key = None;
     if args.hands_free {
@@ -454,7 +456,8 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
         // The key still silences Skynet, and what follows is meant for it.
         key = Some(signals);
     } else {
-        let ptt = PushToTalk::new(source, stt, Box::new(vad), lang);
+        let ptt =
+            PushToTalk::new(source, stt, Box::new(vad), lang).with_preview(Arc::clone(&preview));
         runtime.spawn(async move { ptt.run(signals, events_tx).await });
     }
 
@@ -530,11 +533,17 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
         let mut grammar = ReflexGrammar::new();
         ReflexGrammar::warm();
         // Never hands-free: partial text may be somebody else's words.
-        let speculate = context.config.brain.speculative_start
+        let speculate = args.run
+            && context.config.brain.speculative_start
+            && !context.config.perception.private_mode
+            && !no_model
             && !args.hands_free
             && context.tools.is_none()
-            && context.decider.is_some()
-            && std::env::var("SKYNET_SPECULATIVE_START").as_deref() == Ok("1");
+            && panel.map_or_else(
+                || context.decider.is_some()
+                    && std::env::var("SKYNET_SPECULATIVE_START").as_deref() == Ok("1"),
+                |p| p.early_voice,
+            );
         let mut partials = Partials::default();
         let mut talk = args
             .hands_free
@@ -629,7 +638,7 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                 return Err(EnvironmentError("the microphone stopped".to_owned()).into());
             };
             let was_held = held;
-            if !matches!(event, VoiceEvent::Partial(_) | VoiceEvent::Transcribing { .. }) {
+            if !matches!(event, VoiceEvent::Preview(_) | VoiceEvent::Partial(_) | VoiceEvent::Transcribing { .. }) {
                 held = false;
             }
             match event {
@@ -637,6 +646,11 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                     held = !args.hands_free
                         && running.as_ref().is_some_and(|task| task.steering.interrupt());
                     heard_during = listen_state(generation);
+                    preview.store(
+                        speculate && running.is_none() && !context.confirm.is_waiting()
+                            && !ask.is_waiting() && !killed(),
+                        std::sync::atomic::Ordering::Release,
+                    );
                     partials = Partials::default();
                     if let Some(talk) = &mut talk {
                         let asked = ask.waiting_since();
@@ -688,16 +702,24 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                         tell(&Note::Transcribing(seconds));
                     }
                 }
-                VoiceEvent::Partial(text) => {
+                VoiceEvent::Preview(ref text) | VoiceEvent::Partial(ref text) => {
+                    let early = matches!(event, VoiceEvent::Preview(_));
                     if speculate
                         && running.is_none()
                         && !context.confirm.is_waiting()
+                        && !ask.is_waiting()
+                        && !killed()
+                        && heard_during == listen_state(generation)
                         && let Some(prefetch) = &prefetch
                     {
-                        partials.push(&text, prefetch, &context, &stop);
+                        if early {
+                            partials.preview(text, prefetch, &context, &stop);
+                        } else {
+                            partials.push(text, prefetch, &context, &stop);
+                        }
                     }
-                    if shown {
-                        tell(&Note::Partial(&text));
+                    if shown && !early && !speculate {
+                        tell(&Note::Partial(text));
                     }
                 }
                 VoiceEvent::Failed(message) => {

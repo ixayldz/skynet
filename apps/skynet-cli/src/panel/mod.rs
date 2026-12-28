@@ -72,6 +72,7 @@ struct Panel {
     voice: bool,
     /// The microphone stays open instead of following the talk key.
     hands_free: bool,
+    early_voice: bool,
     job: Option<Job>,
     progress: Vec<String>,
     quitting: bool,
@@ -143,6 +144,7 @@ pub fn open() -> anyhow::Result<()> {
                 confirm: false,
                 voice: false,
                 hands_free: false,
+                early_voice: false,
                 job: None,
                 progress: Vec::new(),
                 quitting: false,

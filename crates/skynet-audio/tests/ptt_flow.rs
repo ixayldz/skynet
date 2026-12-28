@@ -126,6 +126,51 @@ async fn hold(ptt: PushToTalk, hold_for: Duration) -> Vec<VoiceEvent> {
 }
 
 #[tokio::test]
+async fn authorized_preview_precedes_key_up_and_never_replaces_final_stt() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (audio, _) = speech_with_silence();
+    let (ptt, _, got) = flow(
+        audio,
+        SttEvent::Final {
+            text: "open my notes".to_owned(),
+            lang: "en".to_owned(),
+            confidence: 1.0,
+        },
+        false,
+    );
+    let permission = Arc::new(AtomicBool::new(false));
+    let ptt = ptt.with_preview(Arc::clone(&permission));
+    let (tx, signals) = mpsc::channel(4);
+    let (events_tx, mut events) = mpsc::channel(8);
+    let task = tokio::spawn(async move { ptt.run(signals, events_tx).await });
+    tx.send(PttSignal::Down).await.unwrap();
+    assert_eq!(events.recv().await, Some(VoiceEvent::Listening));
+    permission.store(true, Ordering::Release);
+    let preview = tokio::time::timeout(Duration::from_secs(8), events.recv())
+        .await
+        .unwrap();
+    assert_eq!(
+        preview,
+        Some(VoiceEvent::Preview("open my notes".to_owned()))
+    );
+    assert_eq!(got.lock().unwrap().len(), 1);
+    assert!(!permission.load(Ordering::Acquire));
+    tx.send(PttSignal::Up).await.unwrap();
+    drop(tx);
+    task.await.unwrap();
+    assert!(matches!(
+        events.recv().await,
+        Some(VoiceEvent::Transcribing { .. })
+    ));
+    assert!(matches!(
+        events.recv().await,
+        Some(VoiceEvent::Transcript { .. })
+    ));
+    assert_eq!(got.lock().unwrap().len(), 2);
+    assert_eq!(events.recv().await, None);
+}
+
+#[tokio::test]
 async fn a_hold_records_trims_and_transcribes() {
     let (audio, speech_len) = speech_with_silence();
     let total = audio.len();

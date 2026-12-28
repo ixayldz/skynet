@@ -13,6 +13,10 @@ Crate: `skynet-audio`. Phase 2.
 - Silero VAD v5 ONNX via `ort` (CPU is enough, < 1 ms per 32 ms frame). Speech prob ≥ 0.5 = speech.
 - End of utterance (hands-free modes): 500 ms silence, or 250 ms + decider `IsRequestComplete` = yes.
 - In PTT mode, release of the key = end of utterance (VAD only trims silence).
+- With early planning enabled (07 §8), an idle session may transcribe one VAD-trimmed snapshot
+  1.5 seconds into a hold using the selected STT provider. This can incur extra charges. A preview
+  never appears as a transcript or answers a question. Releasing the key cancels outstanding
+  preview recognition and starts the usual full recording pass, even if preview recognition failed.
 
 ## 3. STT
 
