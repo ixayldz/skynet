@@ -7,6 +7,32 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 
 ## Windows voice and control checks
 
+- T7.19–23 on 2026-12-28 passed formatting, workspace Clippy with warnings denied and locked
+  offline tests (758 passed, 0 failed, 17 ignored). The local alpha.8 ZIP matched the three release
+  executables and 26 task files. Setup passed isolated installation, upgrade, name collision and
+  uninstall checks. Both SHA-256 files matched. A nonexistent signing identity was rejected.
+  The unsigned candidate was not published.
+- The release CLI passed MCP initialization, six-tool discovery and refusal of a Drive request.
+  Installed Codex and Claude Code read back the expected dry-run registration in isolated profiles.
+  Claude reported Connected. Duplicate registrations could not raise privileges on either client.
+  Other clients were checked only through generated configuration tests. No external inference ran.
+- [m] T7.19 Windows setup embeds the tested portable files. In a disposable Windows profile, run
+  setup, confirm, start Skynet from Start, exit from the tray, rerun and choose Yes to replace.
+  Reopen and exit, then choose No and confirm removal. Check that the shortcut is gone and the
+  profile survives. No signing identity was found in either Windows personal certificate store.
+- [m] T7.20 Opt in to **Plan while I speak** for one push-to-talk session. In dry run hold the key
+  for over three seconds and revise the command mid-sentence. Release and check that only the final
+  request is used. Repeat without the option and check the provider request count. No microphone
+  or billed provider trial has been run here.
+- [m] T7.21 Inspect a multi-step task in History and copy all three formats. Check missing times,
+  older runs with unknown outcomes and absence of raw arguments. Actionless logs are not listed.
+- [m] T7.22 Fixed, process-specific planner guidance covers browsers, drawing and Office. This is
+  advice. Verify cell values and saved files independently using the existing application suite.
+- [m] T7.23 The panel and CLI can register an external planner with no Skynet model. In a separate
+  user profile, connect a trusted host, restart it and list tools. Check that Drive is refused.
+  With explicit live permission in a disposable session, verify local confirmation and Esc twice.
+  Never use personal screen data for this test. Remove the registration as in 10-CONFIG.
+
 - T7.16–18 final Windows check on 2026-12-28 passed formatting, workspace Clippy with warnings
   denied and the locked offline suite (749 passed, 0 failed, 17 ignored). The synthetic history
   check measured 455 rendered screen bytes after folding over 52,000 bytes. Loopback mocks
@@ -544,6 +570,12 @@ hosted feed or GitHub release was performed.
 
 ## Open questions
 
+- T7.19–23 Source review covered BUA Dive v3.0.0 connection, provider, voice steering and prompt
+  code. Skynet's runtime forbids secondary inference processes in the action loop. Use the
+  [client as MCP host](10-CONFIG.md#client-connections) and keep the normal in-panel planner
+  separate. Direct subscription selection and account switching inside Skynet remain open.
+  The voice policy permits preparatory work only until final transcription. Six client formats
+  do not imply six tested installations or a measured advantage in end-to-end tasks.
 - T7.16 No context threshold was defined. Use rendered bytes and a minimum saving to protect short
   cached prompts. No provider token or cost estimate is inferred from these sizes.
 - T7.17 Use the fixed IPv4 loopback transcription preset for existing servers until an embedded

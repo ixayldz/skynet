@@ -57,6 +57,7 @@ struct Job {
 }
 
 struct Panel {
+    connections: crate::connections::Page,
     lens: Option<lens::Lens>,
     prefs: preferences::Preferences,
     desktop: Desktop,
@@ -131,6 +132,7 @@ pub fn open() -> anyhow::Result<()> {
             let tray = tray::Tray::start(sender, cc.egui_ctx.clone(), tr)?;
             #[allow(unused_mut)]
             let mut panel = Panel {
+                connections: Default::default(),
                 lens: None,
                 desktop,
                 options,

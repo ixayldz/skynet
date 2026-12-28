@@ -43,6 +43,7 @@ const TOKEN_ENV: &str = "SKYNET_MCP_TOKEN";
 
 /// Options of `skynet mcp`.
 pub struct McpArgs<'a> {
+    pub no_model: bool,
     pub http: bool,
     pub allow_live: bool,
     pub mode: Mode,
@@ -59,7 +60,11 @@ pub fn mcp(args: &McpArgs<'_>) -> anyhow::Result<()> {
         adapter,
         decider,
         model_notes,
-    } = prepare_with(args.planner, args.decider, true)?;
+    } = if args.no_model {
+        crate::run_cmd::prepare_model_free()?
+    } else {
+        prepare_with(args.planner, args.decider, true)?
+    };
     if is_live(args.mode) && !args.allow_live {
         return Err(UsageError(format!(
             "starting in {} mode needs --allow-live (you agree that MCP clients may act on this computer)",
@@ -86,10 +91,18 @@ pub fn mcp(args: &McpArgs<'_>) -> anyhow::Result<()> {
         (None, Arc::new(|| false))
     };
     let confirm = ConfirmHub::new();
-    let (tools, mcp_allow) = runtime.block_on(crate::mcp_tools::start(&config.mcp));
+    let (tools, mcp_allow) = if args.no_model {
+        (None, Vec::new())
+    } else {
+        runtime.block_on(crate::mcp_tools::start(&config.mcp))
+    };
     let context = TaskContext {
         updates: None,
-        speaker: TaskContext::speaker(&config, &runtime, &stop_all),
+        speaker: if args.no_model {
+            None
+        } else {
+            TaskContext::speaker(&config, &runtime, &stop_all)
+        },
         screen: TaskContext::screen_overlay(args.no_overlay, &confirm, config.language),
         paths,
         config,
@@ -102,7 +115,7 @@ pub fn mcp(args: &McpArgs<'_>) -> anyhow::Result<()> {
         voice_answers: crate::confirm::VoiceAnswers::Off,
         // Unconfirmed recipes would ask on the terminal, which is the protocol channel here.
         use_recipes: false,
-        no_model: false,
+        no_model: args.no_model,
         terminal_answers: false,
         tools,
         mcp_allow,

@@ -10,6 +10,7 @@ use skynet_core::{
 impl Panel {
     pub(super) fn settings(&mut self, ui: &mut Ui) {
         let t = translate(self.tr);
+        self.connections.show(ui, self.tr);
         ui.heading(t("Preferences", "Tercihler"));
         ui.checkbox(
             &mut self.prefs.economy,

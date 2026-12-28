@@ -171,3 +171,47 @@ Raw input, launching apps, and pixel fallbacks are unavailable while private mod
 
 All live commands that inject input show a 3 s countdown and print "Esc twice to stop".
 Exit codes: 0 ok, 1 task failed, 2 usage/config error, 3 environment problem (doctor would fail), 130 stopped by user.
+
+## Client connections
+
+Run `skynet connect` to preview all six user-level connections, or use **Settings → Connect your AI client**.
+Keep the extracted files together at their permanent location before registering. Select a host and review
+the executable path. Registration allows that host to start Skynet and request screen data. Even dry run
+can expose the current window to the host and its provider. Approve only a trusted host on a private PC.
+
+```powershell
+.\skynet.exe connect codex
+.\skynet.exe connect codex --apply
+.\skynet.exe connect claude --apply
+```
+
+The first command is read-only. The next two are independent examples. Run only the registration you want.
+Skynet calls the installed official [Codex](https://developers.openai.com/codex/mcp) or
+[Claude Code](https://code.claude.com/docs/en/mcp) executable on PATH during setup.
+An existing entry can prevent registration. Review it in the host before removing it.
+To disconnect, run `codex mcp remove skynet` or `claude mcp remove --scope user skynet`.
+
+The other hosts use their default JSON location. Previewing shows the JSON and the destination.
+Use `--apply` only for a new file. For an existing file, merge the single skynet entry in the host editor.
+To disconnect, remove only that entry. Check the location manually if you use a custom profile.
+
+| Client argument | User file | Entry |
+| --- | --- | --- |
+| [cursor](https://cursor.com/docs/context/mcp) | `~/.cursor/mcp.json` | `mcpServers.skynet` |
+| [antigravity](https://antigravity.google/docs/mcp/) | `~/.gemini/config/mcp_config.json` | `mcpServers.skynet` |
+| [opencode](https://opencode.ai/docs/mcp-servers/) | `~/.config/opencode/opencode.json` | `mcp.skynet` |
+| [kiro](https://kiro.dev/docs/mcp/configuration/) | `~/.kiro/settings/mcp.json` | `mcpServers.skynet` |
+
+Restart the host. Check that it lists `observe`, `act`, `run_task`, `task_status`, `stop` and `set_mode`.
+The client manages sign-in, account, plan, usage and billing. It chooses steps with `observe` and `act`.
+This registration launches `skynet mcp --no-model`, disabling Skynet's own provider fallback, speech output
+and nested tool servers. Only local reflexes are available through `run_task` in this configuration.
+Regular panel tasks retain their own planner settings.
+
+The initial mode is dry run. To permit the client to **switch to live input**, explicitly select that option
+before registering or include `--allow-live` with the chosen client. Live access requires the keyboard hook,
+and risky actions still require local confirmation. Press Esc twice to stop. Quit existing host sessions
+after removing or downgrading access. Registration changes only affect new sessions.
+
+After an offline release build, `scripts/test-connections.ps1` checks initialization, tool discovery and live
+refusal without reading the screen. `-Clients` also exercises the two installed CLIs in separate test profiles.

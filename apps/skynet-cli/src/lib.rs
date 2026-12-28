@@ -21,6 +21,7 @@ mod artifact;
 mod asking;
 mod compare;
 mod confirm;
+mod connections;
 mod conversation;
 mod desktop;
 mod doctor;
@@ -59,6 +60,8 @@ struct Cli {
 enum Command {
     /// Open the native Windows panel and notification area icon.
     Desktop,
+    /// Preview a client connection. Pass --apply to register Skynet with a specific client.
+    Connect(connections::Args),
     /// Focus-checked shortcuts for Excel, Word and web browsers.
     Office(integrations::Args),
     /// Check the environment (Windows build, DPI, hooks, UI Automation, capture, config, keys).
@@ -174,6 +177,9 @@ enum Command {
     },
     /// Serve Skynet as an MCP server (stdio; --http for the localhost endpoint).
     Mcp {
+        /// Use the client's planner only. Disable Skynet providers, speech and nested MCP.
+        #[arg(long, conflicts_with_all = ["planner", "decider"])]
+        no_model: bool,
         /// Serve `POST /mcp` on `[mcp] http_addr` (needs `[mcp] http_enabled` and a token).
         #[arg(long)]
         http: bool,
@@ -536,6 +542,7 @@ fn entry(cli: Cli) -> ExitCode {
 fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command {
         Some(Command::Desktop) => panel::open(),
+        Some(Command::Connect(args)) => connections::run(args),
         Some(Command::Office(args)) => integrations::run(args),
         Some(Command::Listen {
             run,
@@ -659,6 +666,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             images,
         }),
         Some(Command::Mcp {
+            no_model,
             http,
             allow_live,
             mode,
@@ -666,6 +674,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             decider,
             no_overlay,
         }) => mcp_cmd::mcp(&mcp_cmd::McpArgs {
+            no_model,
             http,
             allow_live,
             mode,

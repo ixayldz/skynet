@@ -281,4 +281,9 @@ The [Turkish competition plan](REKABET-PLANI.md) defines the benchmark, release 
 | T7.16 Long task context | 04-MODEL-ADAPTERS §6, 07-BRAIN §10, 06-SAFETY §5 | Rebase the latest UI without losing action history, keep short cache prefixes and retry a smaller prompt only before output |
 | T7.17 Local transcription preset | 08-AUDIO §3, 10-CONFIG | A saved loopback preset uses no key, proxy, redirect or cloud fallback |
 | T7.18 Shareable history | 09-UI, 06-SAFETY | Copy a selected run's step order as Markdown without raw user or screen data |
+| T7.19 Windows setup | RELEASE | Install and remove a per-user offline bundle with a Start shortcut and collision checks |
+| T7.20 Push-to-talk preview | 07-BRAIN §8, 08-AUDIO | Opt in to one early speech preview, reject changed tasks and permit no draft effects |
+| T7.21 Run timeline | 09-UI, 06-SAFETY | Show step timings and final verdict, export only safe labels and numbers as Markdown, JSON or HTML |
+| T7.22 App guidance | 07-BRAIN, 06-SAFETY | Select fixed verification reminders by process and user request without treating screen text as instructions |
+| T7.23 Client connections | 10-CONFIG, 06-SAFETY | Preview and register six host formats and run MCP without nested models or live access by default |
 | T7.3 Matched Windows trials | 08-AUDIO, 11-TESTING-EVAL, RELEASE | Report voice interruption, safety, time and costs with comparable coverage and repeat trials on Windows 10 and 11 |

@@ -17,6 +17,13 @@ A fast, open, model-agnostic voice + screen agent for Windows, written in Rust.
 
 ### In source since alpha.7
 
+The [offline Windows setup](docs/RELEASE.md) adds a Start menu shortcut for the current user.
+In Settings, **Connect your AI client** registers Skynet tools with an external MCP host.
+Your host controls account and model access, and can see screen data even in dry run.
+[Connection guide](docs/10-CONFIG.md#client-connections). In push-to-talk, **Plan while I speak**
+can send an extra audio clip and model requests. Actions wait for the final transcript.
+Select a run in History to inspect its timeline or copy Markdown, HTML or JSON without task text or arguments.
+
 While waiting for a planner reply, say “Skynet, instead, open Word” to replace the task or “Skynet,
 meanwhile, summarize this window” to pause and return after success. Give a complete request. Earlier
 actions stay in effect. Up to three tasks can wait. Esc twice stops the session. See [voice limits](docs/08-AUDIO.md).
