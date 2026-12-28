@@ -10,6 +10,9 @@ const FAILED: &str = "Model request failed";
 /// `DeepSeek`'s speech recognition; it has no model choice.
 pub const DEEPSEEK_STT: &str = "deepseek:asr";
 
+/// Fixed, keyless loopback preset for an existing Whisper server.
+pub const LOCAL_WHISPER_STT: &str = "openai-compatible:whisper-1@http://127.0.0.1:8000/v1";
+
 pub(super) fn validate_audio(value: &str) -> Result<()> {
     let p: ProviderString = value.parse().map_err(|_| INVALID)?;
     if !p
@@ -54,10 +57,16 @@ impl<S: SecretStore> Desktop<S> {
             .await
             .map_err(|_| FAILED)?;
         }
-        if role == "stt" && provider == DEEPSEEK_STT {
-            let vendor = self.catalog.vendor("deepseek").ok_or(INVALID)?;
-            let base = vendor.base_url(None).ok_or(INVALID)?;
-            let stt = OpenAiCompatibleStt::deepseek(base, self.key(vendor)?).map_err(|_| FAILED)?;
+        if role == "stt" && matches!(provider, DEEPSEEK_STT | LOCAL_WHISPER_STT) {
+            let stt = if provider == LOCAL_WHISPER_STT {
+                let p: ProviderString = provider.parse().map_err(|_| INVALID)?;
+                OpenAiCompatibleStt::new(p.base_url.as_deref().ok_or(INVALID)?, &p.model, None)
+            } else {
+                let vendor = self.catalog.vendor("deepseek").ok_or(INVALID)?;
+                let base = vendor.base_url(None).ok_or(INVALID)?;
+                OpenAiCompatibleStt::deepseek(base, self.key(vendor)?)
+            }
+            .map_err(|_| FAILED)?;
             let silence = vec![0.0; SAMPLE_RATE as usize];
             let heard = tokio::time::timeout(LIMIT, stt.transcribe(&silence, LangHint::Auto));
             return Ok(matches!(heard.await, Ok(Ok(SttEvent::Final { .. }))));

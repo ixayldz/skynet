@@ -22,6 +22,9 @@ const TRIM_PAD_MS: u32 = 200;
 /// Fails with advice when the speech service needs a key and none is stored. Without this a
 /// voice session would start and only fail after the first sentence.
 pub(crate) fn check_stt_key(text: &str, catalog: &Catalog) -> anyhow::Result<()> {
+    if text.trim() == skynet_desktop::LOCAL_WHISPER_STT {
+        return Ok(());
+    }
     let (_, vendor, _) = stt_service(text, catalog)?;
     if catalog.vendor(&vendor).is_some_and(|v| v.needs_key())
         && resolve_key(catalog, &vendor, &KeyringStore)?.is_none()
@@ -39,7 +42,11 @@ pub(crate) fn check_stt_key(text: &str, catalog: &Catalog) -> anyhow::Result<()>
 /// `deepseek:asr`.
 pub(crate) fn build_stt(text: &str, catalog: &Catalog) -> anyhow::Result<OpenAiCompatibleStt> {
     let (base, key_vendor, model) = stt_service(text, catalog)?;
-    let key = resolve_key(catalog, &key_vendor, &KeyringStore)?;
+    let key = if text.trim() == skynet_desktop::LOCAL_WHISPER_STT {
+        None
+    } else {
+        resolve_key(catalog, &key_vendor, &KeyringStore)?
+    };
     if key_vendor == "deepseek" {
         return OpenAiCompatibleStt::deepseek(&base, key)
             .map_err(|e| UsageError(e.to_string()).into());
@@ -51,7 +58,7 @@ pub(crate) fn build_stt(text: &str, catalog: &Catalog) -> anyhow::Result<OpenAiC
 fn stt_service(text: &str, catalog: &Catalog) -> anyhow::Result<(String, String, String)> {
     if text.trim().starts_with("local:") {
         return Err(UsageError(
-            "local speech recognition arrives in T2.8; use an openai-compatible provider"
+            "embedded speech recognition is unavailable; use an OpenAI-compatible loopback server"
                 .to_owned(),
         )
         .into());
@@ -146,6 +153,18 @@ pub fn stt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_whisper_uses_the_fixed_loopback_service_without_credentials() {
+        let catalog = Catalog::builtin();
+        let preset = skynet_desktop::LOCAL_WHISPER_STT;
+        check_stt_key(preset, &catalog).unwrap();
+        let (base, _, model) = stt_service(preset, &catalog).unwrap();
+        assert_eq!(base, "http://127.0.0.1:8000/v1");
+        assert_eq!(model, "whisper-1");
+        let adapter = build_stt(preset, &catalog).unwrap();
+        assert!(!format!("{adapter:?}").contains("<set>"));
+    }
 
     #[test]
     fn provider_strings_pick_base_url_and_key_vendor() {

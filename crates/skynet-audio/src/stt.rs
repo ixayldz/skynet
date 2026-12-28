@@ -157,7 +157,9 @@ impl OpenAiCompatibleStt {
         if model.trim().is_empty() {
             return Err(SttError::Config("empty model id".to_owned()));
         }
-        let client = reqwest::Client::builder()
+        let builder = reqwest::Client::builder();
+        let builder = if local { builder.no_proxy() } else { builder };
+        let client = builder
             .redirect(reqwest::redirect::Policy::none())
             .timeout(REQUEST_TIMEOUT)
             .build()

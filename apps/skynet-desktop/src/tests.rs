@@ -242,6 +242,21 @@ fn live_choices_are_bound_to_their_catalog_region() {
 }
 
 #[test]
+fn local_whisper_round_trips_only_the_fixed_stt_preset() {
+    let (_temp, mut d) = fixture();
+    let mut settings = d.get_settings().unwrap().settings;
+    settings.stt = crate::LOCAL_WHISPER_STT.into();
+    d.save_settings(settings).unwrap();
+    let mut settings = d.get_settings().unwrap().settings;
+    assert_eq!(settings.stt, crate::LOCAL_WHISPER_STT);
+    settings.stt = settings.stt.replace("127.0.0.1", "127.0.0.1.example.org");
+    assert!(d.save_settings(settings).is_err());
+    let mut settings = d.get_settings().unwrap().settings;
+    settings.tts = crate::LOCAL_WHISPER_STT.into();
+    assert!(d.save_settings(settings).is_err());
+}
+
+#[test]
 fn safety_and_audio_edits_are_bounded() {
     let (_temp, mut d) = fixture();
     let mut s = d.get_settings().unwrap().settings;

@@ -15,6 +15,13 @@ Crate: `skynet-audio`. Phase 2.
 - In PTT mode, release of the key = end of utterance (VAD only trims silence).
 
 ## 3. STT
+
+The panel's **Whisper · Local only** preset saves
+`models.stt = "openai-compatible:whisper-1@http://127.0.0.1:8000/v1"`.
+Run a trusted, locally processing server with that model alias yourself. Skynet installs
+no server or weights. Warm-up and transcription bypass proxies, credentials and redirects.
+An unavailable server fails transcription without cloud fallback. This setting covers audio
+recognition only. The planner may still receive transcripts and TTS has its own settings.
 ```rust
 #[async_trait::async_trait]
 pub trait Stt: Send + Sync {

@@ -133,6 +133,30 @@ async fn english_auto_detect_uses_the_reported_language() {
 }
 
 #[tokio::test]
+async fn loopback_warmup_and_audio_never_follow_redirects() {
+    let server = MockServer::start().await;
+    let destination = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(307).insert_header("location", destination.uri()))
+        .mount(&server)
+        .await;
+    let stt = OpenAiCompatibleStt::new(&format!("{}/v1", server.uri()), "whisper-1", None).unwrap();
+    stt.warm().await;
+    assert!(
+        stt.transcribe(&fixture_speech(), LangHint::Tr)
+            .await
+            .is_err()
+    );
+    let sent = server.received_requests().await.unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(
+        sent.iter()
+            .all(|r| r.headers.get("authorization").is_none())
+    );
+    assert!(destination.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn errors_are_plain_and_never_contain_the_key() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

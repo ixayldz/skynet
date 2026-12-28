@@ -137,6 +137,8 @@ impl Panel {
         let lang = if self.tr { "tr" } else { "en" };
         let mode = self.mode;
         let hands_free = self.hands_free;
+        // Use the service shown during consent, even if the config file changes.
+        let stt = self.options.settings.stt.clone();
         let repaint = ctx.clone();
         // The window stays open: it shows what was heard and what is being done.
         let worker = thread::spawn(move || {
@@ -146,7 +148,7 @@ impl Panel {
                     mode,
                     planner: None,
                     decider: None,
-                    stt: None,
+                    stt: Some(&stt),
                     lang: Some(lang),
                     hwnd: None,
                     yes: false,

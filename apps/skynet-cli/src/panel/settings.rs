@@ -64,14 +64,25 @@ impl Panel {
             for (id, label) in [
                 (skynet_desktop::DEEPSEEK_STT, "DeepSeek"),
                 ("openai:gpt-transcribe", "OpenAI"),
+                (
+                    skynet_desktop::LOCAL_WHISPER_STT,
+                    t("Whisper · Local only", "Whisper · Yalnızca yerel"),
+                ),
             ] {
                 ui.selectable_value(&mut self.options.settings.stt, id.to_owned(), label);
             }
         });
-        ui.small(t(
-            "Uses the same key as that provider's models. The recording is sent there.",
-            "O sağlayıcının modelleriyle aynı anahtarı kullanır. Kayıt oraya gönderilir.",
-        ));
+        if self.options.settings.stt == skynet_desktop::LOCAL_WHISPER_STT {
+            ui.label(t(
+                "Requires a running Whisper server (whisper-1) at http://127.0.0.1:8000/v1. No key or cloud fallback. The planner may still receive the transcript.",
+                "http://127.0.0.1:8000/v1 adresinde çalışan bir Whisper sunucusu (whisper-1) gerekir. Anahtar kullanılmaz, buluta geçilmez. Planlayıcı konuşma metnini alabilir.",
+            ));
+        } else {
+            ui.small(t(
+                "Uses the same key as that provider's models. The recording is sent there.",
+                "O sağlayıcının modelleriyle aynı anahtarı kullanır. Kayıt oraya gönderilir.",
+            ));
+        }
         self.drive_setting(ui);
         let s = &mut self.options.settings;
         ui.collapsing(t("Privacy and limits", "Gizlilik ve sınırlar"), |ui| {
