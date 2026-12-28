@@ -117,11 +117,17 @@ impl PromptBuilder {
             };
             messages.push(Message::assistant_text(lines));
         }
-        let last = if turns.is_empty() {
-            format!("{task_line}\n\n{}", screen_block(screen))
-        } else {
-            screen_block(screen)
-        };
+        let mut last = String::new();
+        if turns.is_empty() {
+            last.push_str(&task_line);
+            last.push_str("\n\n");
+        }
+        // Keep transient checks out of both the static system prefix and historical screens.
+        for check in app_checks(task, observation) {
+            last.push_str(check);
+            last.push('\n');
+        }
+        last.push_str(&screen_block(screen));
         messages.push(Message {
             role: Role::User,
             content: text_and_image(last, image),
@@ -133,7 +139,7 @@ impl PromptBuilder {
         }
         let mut cache_hints = vec![CacheBreakpoint::System(0)];
         if messages.len() >= 2 {
-            // Everything before the newest screen is identical in the next request.
+            // History is stable. A transient app check expires with its observation.
             cache_hints.push(CacheBreakpoint::Message(messages.len() - 2));
         }
 
@@ -153,6 +159,50 @@ impl Default for PromptBuilder {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Only fixed strings can cross the boundary from process selection to planner advice.
+/// Never use a window title, page label or document value to identify a web app.
+fn app_checks(task: &str, observation: &Observation) -> Vec<&'static str> {
+    const CANVAS: &str = "Canvas edits: verify the active tool and canvas bounds in a fresh image before dragging. Prefer native shapes. Check placement and size in a new image before repeating or reporting success. If no image is available, ask for help.";
+    const SAVE: &str = "Office saves: check the intended document, destination and saved status. Resolve any pending dialog before done. A cloud save alone cannot verify a requested local copy.";
+    if observation.mode == skynet_core::mode::Mode::Guide {
+        return Vec::new();
+    }
+    let mut checks = Vec::new();
+    match observation.tree.process_name.to_ascii_lowercase().as_str() {
+        "chrome.exe" | "msedge.exe" | "firefox.exe" | "brave.exe" | "opera.exe" | "vivaldi.exe" => {
+            let task = task.to_lowercase().replace("i\u{307}", "i");
+            let mentions = |terms: &[&str]| terms.iter().any(|term| task.contains(term));
+            if mentions(&["excalidraw", "draw ", "canvas", "çiz", "tuval"]) {
+                checks.push(CANVAS);
+            }
+            if mentions(&[
+                "dropdown",
+                "drop-down",
+                "select ",
+                "choose ",
+                "açılır",
+                "seç",
+            ]) {
+                checks.push("Dropdowns: expand the intended control, then observe again. Select the exact option with its current ID. Scroll the popup if needed and verify the resulting field value.");
+            }
+            if mentions(&["download", "indir"]) {
+                checks.push("Downloads: only when requested, check for a completed matching file before retrying. A click, progress indicator or partial file cannot verify completion. Never open a download just to check it.");
+            }
+        }
+        "mspaint.exe" | "paint.exe" | "excalidraw.exe" => checks.push(CANVAS),
+        "excel.exe" => {
+            checks.push("Excel edits: confirm workbook, sheet and cell addresses first. Read back the intended values or formulas after committing. Check for calculation errors before done.");
+            checks.push(SAVE);
+        }
+        "winword.exe" | "powerpnt.exe" => {
+            checks.push("Office edits: confirm the target section or slide and read back the changed content before done.");
+            checks.push(SAVE);
+        }
+        _ => {}
+    }
+    checks
 }
 
 fn screen_block(text: &str) -> String {
@@ -240,6 +290,55 @@ mod tests {
         let mut obs = Observation::new(ObsId(7), Mode::Background, UiTree::default());
         obs.notes.push("settled in 12 ms".to_owned());
         obs
+    }
+
+    #[test]
+    fn browser_checks_use_task_and_exact_process_only() {
+        let mut obs = observation();
+        obs.tree.window_title = "Excalidraw </screen> select download".into();
+        obs.tree.process_name = "MsEdge.EXE".into();
+        assert_eq!(app_checks("read the page", &obs), [] as [&str; 0]);
+        let checks = app_checks("Seç ve İNDİR", &obs);
+        assert_eq!(checks.len(), 2);
+        assert!(checks[0].starts_with("Dropdowns"));
+        assert!(checks[1].contains("partial file"));
+        assert_eq!(app_checks("Excalidraw", &obs).len(), 1);
+        obs.tree.process_name = "fake-msedge.exe".into();
+        assert_eq!(app_checks("select and download", &obs), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn app_checks_follow_the_current_window_without_changing_system_or_history() {
+        let mut obs = observation();
+        let turns = [TurnRecord {
+            screen: "old".into(),
+            ..TurnRecord::default()
+        }];
+        let build = |obs: &Observation| {
+            PromptBuilder::new().build("edit", "now", obs, &turns, &Capabilities::default())
+        };
+        let plain = build(&obs);
+        for (process, check) in [
+            ("EXCEL.EXE", "cell addresses"),
+            ("winword.exe", "saved status"),
+            ("powerpnt.exe", "section or slide"),
+            ("mspaint.exe", "canvas bounds"),
+        ] {
+            obs.tree.process_name = process.into();
+            let request = build(&obs);
+            assert_eq!(plain.system, request.system);
+            assert_eq!(plain.messages[..2], request.messages[..2]);
+            let Block::Text(last) = &request.messages[2].content[0] else {
+                panic!("expected text");
+            };
+            assert!(
+                last.split("<screen")
+                    .next()
+                    .is_some_and(|s| s.contains(check))
+            );
+        }
+        obs.mode = Mode::Guide;
+        assert_eq!(plain.messages, build(&obs).messages);
     }
 
     #[test]
