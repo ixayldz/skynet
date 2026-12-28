@@ -147,10 +147,12 @@ impl WindowsActuator {
             // A click selects the cell and typing replaces its content. Delete drops Excel's
             // automatic completion, Enter commits the value.
             ElementAction::Set { text } if cell => {
+                if let Err(reason) = check_cell_text(&text) {
+                    return ActionOutcome::Refused(reason.to_owned());
+                }
                 if hwnd.is_some_and(|hwnd| !skynet_input::click_reaches(hwnd, centre)) {
                     return ActionOutcome::Refused(COVERED.to_owned());
                 }
-                let text = text.replace(['\n', '\r', '\t'], " ");
                 self.inject(move |inj| {
                     let on_target = || hwnd.is_none_or(skynet_input::keys_reach);
                     inj.click(centre, MouseButton::Left, 1)?;
@@ -301,14 +303,34 @@ impl Actuator for WindowsActuator {
     }
 }
 
+// Excel treats these keys as navigation. Flattening them would silently merge a row into one cell.
+fn check_cell_text(text: &str) -> Result<(), &'static str> {
+    if text.contains(['\n', '\r', '\t']) {
+        return Err(
+            "Excel cell unchanged: set does not support tabs or line breaks. For a row use a separate set for each target cell.",
+        );
+    }
+    Ok(())
+}
+
 // SendInput and posted input cannot guarantee routing to the observed control.
 fn private_action_allowed(app: &str, hwnd: Option<isize>, element: bool) -> bool {
     element && !app.trim().is_empty() && hwnd.is_some_and(|id| id != 0)
 }
 
 #[cfg(test)]
-mod privacy_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn excel_rejects_combined_rows_but_accepts_individual_cell_edits() {
+        for combined in ["Omar\t34", "Omar\n34", "Omar\r34", "Omar\t34\r\n"] {
+            assert!(check_cell_text(combined).is_err());
+        }
+        for cell in ["Omar", "34", "Kalem", "21", "İki sözcük", "=B2+B3", ""] {
+            assert_eq!(check_cell_text(cell), Ok(()));
+        }
+    }
 
     #[test]
     fn private_mode_blocks_hidden_targets_and_unbound_input() {

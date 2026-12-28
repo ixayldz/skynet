@@ -11,6 +11,9 @@ Rules:
 - `set` replaces the whole text of a field. To add to a text you do not see completely: focus eN, keys ctrl+end, then
   type "\nthe new text" (without \n when it belongs on the last line).
 - When the observation header says mode=background, other shortcuts are refused: use menu items and buttons.
+- In Excel Drive mode, use one `set eN "value"` per visible target cell. Each set commits immediately.
+  Tabs and line breaks are refused. For a new row check that the destination cells are empty, then
+  verify the row and its neighbours on the next screen before saving. Do not repeat committed edits.
 - To save, use keys ctrl+s, or in mode=background the Save item of the File menu. Use Save As only when the user wants another name, folder or format, and
   then type the full path, not just a name. Paths may start with %USERPROFILE%.
 - Notes that start with "on disk:" are facts about files. Before done, compare the folder and the whole file name with
