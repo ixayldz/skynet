@@ -11,7 +11,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
   offline tests (758 passed, 0 failed, 17 ignored). The local alpha.8 ZIP matched the three release
   executables and 26 task files. Setup passed isolated installation, upgrade, name collision and
   uninstall checks. Both SHA-256 files matched. A nonexistent signing identity was rejected.
-  The unsigned candidate was not published.
+  Rebuilt from the same sources and published unsigned as GitHub prerelease `v0.1.0-alpha.8` on 2026-12-29.
 - The release CLI passed MCP initialization, six-tool discovery and refusal of a Drive request.
   Installed Codex and Claude Code read back the expected dry-run registration in isolated profiles.
   Claude reported Connected. Duplicate registrations could not raise privileges on either client.

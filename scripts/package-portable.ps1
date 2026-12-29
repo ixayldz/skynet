@@ -70,12 +70,12 @@ Skynet | Windows 10/11 x64 | Taşınabilir ön sürüm
    Ses tanıma DeepSeek veya OpenAI anahtarıyla çalışır. Ayarlar > Konuşma
    tanıma bölümünden seçin. Tuşsuz sohbette mikrofon oturum boyunca açıktır.
 
-4. Codex veya Claude Code kullanıyorsanız Ayarlar > Yapay zekâ istemcini bağla
+6. Codex veya Claude Code kullanıyorsanız Ayarlar > Yapay zekâ istemcini bağla
    bölümünden kayıt önizlemesini inceleyin. Deneme modunda bile istemci ekran
    verilerini okuyabilir. Modeli ve hesabı istemci yönetir. Komut satırında
    .\skynet.exe connect komutu hiçbir ayarı değiştirmeden seçenekleri gösterir.
 
-5. Bas-konuşta Konuşurken planla seçeneği ek ses ve model isteği gönderebilir.
+7. Bas-konuşta Konuşurken planla seçeneği ek ses ve model isteği gönderebilir.
    Eylemler son metni bekler. Geçmişten Markdown, HTML veya JSON kopyalayabilirsiniz.
 
 skynet-fixture.exe test uygulamasıdır. Normal kullanımda açmanız gerekmez.

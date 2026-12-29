@@ -3,6 +3,8 @@
 [CmdletBinding()]
 param([switch]$Clients)
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell may otherwise put a byte order mark before the first JSON line.
+[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
 $root = Split-Path -Parent $PSScriptRoot
 $cli = Join-Path $root 'target\release\skynet.exe'
 $folder = Join-Path $root ('target\client-check-' + [guid]::NewGuid().ToString('N'))
