@@ -21,6 +21,7 @@ use windows::Win32::UI::Accessibility::{
 use windows::core::BSTR;
 
 use crate::com::{OwnedVariant, rect_to_rect, variant_to_i32_array};
+use crate::control_type::control_type_name;
 use crate::error::UiaError;
 
 /// An element action that can be performed through UI Automation in Background mode.
@@ -190,18 +191,26 @@ pub(crate) fn scroll_target(
 ///
 /// The element is fresh when it is enabled, its runtime id equals the one captured in the
 /// observation, and its bounding rectangle origin moved by less than 30 px on both axes.
+///
+/// Office-style ribbon buttons have no runtime id at all. When it is missing both then and
+/// now, `same_label` (equal, non-empty name and equal control type) and known bounds stand in.
 pub(crate) fn freshness(
     stored_runtime_id: &[i32],
     current_runtime_id: &[i32],
     stored_bounds: Option<Rect>,
     current_bounds: Option<Rect>,
     current_enabled: bool,
+    same_label: bool,
 ) -> Option<StaleReason> {
     if !current_enabled {
         return Some(StaleReason::Disabled);
     }
-    if stored_runtime_id.is_empty() || stored_runtime_id != current_runtime_id {
+    let no_ids = stored_runtime_id.is_empty() && current_runtime_id.is_empty();
+    if stored_runtime_id != current_runtime_id || (no_ids && !same_label) {
         return Some(StaleReason::IdentityChanged);
+    }
+    if no_ids && stored_bounds.is_none() {
+        return Some(StaleReason::BoundsUnavailable);
     }
     match (stored_bounds, current_bounds) {
         (None, None) => None,
@@ -306,12 +315,18 @@ fn check_fresh(element: &IUIAutomationElement, node: &UiNode) -> Result<(), Stal
             .CurrentBoundingRectangle()
             .ok()
             .and_then(rect_to_rect);
+        let same_label = !node.name.is_empty()
+            && crate::snapshot::bstr_string(element.CurrentName()) == node.name
+            && element
+                .CurrentControlType()
+                .is_ok_and(|id| control_type_name(id.0) == node.control_type);
         freshness(
             &node.runtime_id,
             &current_runtime_id,
             node.bounds,
             current_bounds,
             enabled,
+            same_label,
         )
         .map_or(Ok(()), Err)
     }
@@ -571,16 +586,16 @@ mod tests {
     #[test]
     fn fresh_when_enabled_same_id_and_not_moved() {
         assert_eq!(
-            freshness(&[42, 7], &[42, 7], rect(10, 10), rect(10, 10), true),
+            freshness(&[42, 7], &[42, 7], rect(10, 10), rect(10, 10), true, true),
             None
         );
         assert_eq!(
-            freshness(&[42, 7], &[42, 7], rect(10, 10), rect(39, 39), true),
+            freshness(&[42, 7], &[42, 7], rect(10, 10), rect(39, 39), true, true),
             None,
             "29 px on both axes is still fresh"
         );
         assert_eq!(
-            freshness(&[42, 7], &[42, 7], rect(10, 10), rect(-19, -19), true),
+            freshness(&[42, 7], &[42, 7], rect(10, 10), rect(-19, -19), true, true),
             None,
             "-29 px on both axes is still fresh"
         );
@@ -589,49 +604,71 @@ mod tests {
     #[test]
     fn stale_when_disabled_or_identity_changed() {
         assert_eq!(
-            freshness(&[42, 7], &[42, 7], rect(10, 10), rect(10, 10), false),
+            freshness(&[42, 7], &[42, 7], rect(10, 10), rect(10, 10), false, true),
             Some(StaleReason::Disabled)
         );
         assert_eq!(
-            freshness(&[42, 7], &[42, 8], rect(10, 10), rect(10, 10), true),
+            freshness(&[42, 7], &[42, 8], rect(10, 10), rect(10, 10), true, true),
             Some(StaleReason::IdentityChanged)
         );
         assert_eq!(
-            freshness(&[], &[42, 7], rect(10, 10), rect(10, 10), true),
+            freshness(&[], &[42, 7], rect(10, 10), rect(10, 10), true, true),
             Some(StaleReason::IdentityChanged),
             "an element without a captured runtime id cannot be re-validated"
         );
         assert_eq!(
-            freshness(&[42, 7], &[], rect(10, 10), rect(10, 10), true),
+            freshness(&[42, 7], &[], rect(10, 10), rect(10, 10), true, true),
             Some(StaleReason::IdentityChanged)
+        );
+    }
+
+    #[test]
+    fn a_missing_runtime_id_needs_the_same_label_and_place() {
+        let at = rect(307, 59);
+        assert_eq!(freshness(&[], &[], at, at, true, true), None);
+        assert_eq!(
+            freshness(&[], &[], at, at, true, false),
+            Some(StaleReason::IdentityChanged)
+        );
+        assert_eq!(
+            freshness(&[], &[], at, rect(337, 59), true, true),
+            Some(StaleReason::Moved { dx: 30, dy: 0 })
+        );
+        assert_eq!(
+            freshness(&[], &[], None, None, true, true),
+            Some(StaleReason::BoundsUnavailable)
+        );
+        assert_eq!(
+            freshness(&[], &[], at, at, false, true),
+            Some(StaleReason::Disabled)
         );
     }
 
     #[test]
     fn stale_when_moved_thirty_pixels_or_more() {
         assert_eq!(
-            freshness(&[1], &[1], rect(10, 10), rect(40, 10), true),
+            freshness(&[1], &[1], rect(10, 10), rect(40, 10), true, true),
             Some(StaleReason::Moved { dx: 30, dy: 0 })
         );
         assert_eq!(
-            freshness(&[1], &[1], rect(10, 10), rect(10, -20), true),
+            freshness(&[1], &[1], rect(10, 10), rect(10, -20), true, true),
             Some(StaleReason::Moved { dx: 0, dy: -30 })
         );
         assert_eq!(
-            freshness(&[1], &[1], rect(10, 10), rect(40, -20), true),
+            freshness(&[1], &[1], rect(10, 10), rect(40, -20), true, true),
             Some(StaleReason::Moved { dx: 30, dy: -30 })
         );
     }
 
     #[test]
     fn bounds_handling() {
-        assert_eq!(freshness(&[1], &[1], None, None, true), None);
+        assert_eq!(freshness(&[1], &[1], None, None, true, true), None);
         assert_eq!(
-            freshness(&[1], &[1], rect(10, 10), None, true),
+            freshness(&[1], &[1], rect(10, 10), None, true, true),
             Some(StaleReason::BoundsUnavailable)
         );
         assert_eq!(
-            freshness(&[1], &[1], None, rect(10, 10), true),
+            freshness(&[1], &[1], None, rect(10, 10), true, true),
             Some(StaleReason::BoundsUnavailable)
         );
     }

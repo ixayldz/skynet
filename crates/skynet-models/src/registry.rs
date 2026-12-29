@@ -286,7 +286,10 @@ mod tests {
         assert_eq!(anthropic.image_max_edge, 1568);
         assert_eq!(anthropic.max_output_tokens, 1024, "from defaults");
         let deepseek = reg.caps_for("deepseek:deepseek-flash");
-        assert_eq!(deepseek.vision, Vision::Probe);
+        assert_eq!(deepseek.vision, Vision::Yes);
+        assert_eq!(deepseek.prompt_cache, PromptCache::Auto);
+        let pro = reg.caps_for("deepseek:deepseek-v4-pro");
+        assert_eq!(pro.vision, Vision::Probe);
         assert_eq!(deepseek.tool_mode, ToolMode::ActTool);
         assert_eq!(reg.caps_for("ollama:qwen3-vl:8b").vision, Vision::Probe);
         assert_eq!(reg.caps_for("unknown:thing"), Capabilities::default());

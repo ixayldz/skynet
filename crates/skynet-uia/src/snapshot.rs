@@ -265,7 +265,7 @@ fn flag_or(result: windows::core::Result<BOOL>, default: bool) -> bool {
     }
 }
 
-fn bstr_string(result: windows::core::Result<BSTR>) -> String {
+pub(crate) fn bstr_string(result: windows::core::Result<BSTR>) -> String {
     result.map_or_else(|_| String::new(), |bstr| String::from_utf16_lossy(&bstr))
 }
 

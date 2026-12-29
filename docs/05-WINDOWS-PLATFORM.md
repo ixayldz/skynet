@@ -53,7 +53,7 @@ Enable only the features you need in each crate's `Cargo.toml`. Typical features
 ### Change detection
 - Keep a 64×36 grayscale thumbnail of each frame; `changed = mean_abs_diff > threshold` (default 2.0/255).
   This feeds the settle detector. Skip encoding when unchanged and nobody requested a new frame.
-- Frame rate: capture on change only; cap at 30 fps while acting, 2 fps idle, 0 when no session.
+- Frame rate: capture on change only; cap at 30 fps while acting, 2 fps idle, 0 when no session. The cap does not apply while a caller waits for a frame.
   `WindowsPerceiver` keeps one live capture session per target window across the observations of a task
   and closes it after 5 s without a frame request; a request within the last second counts as acting.
   Requests bypass the cap and grab the newest frame from the frame pool (so a skipped change is never lost
@@ -107,6 +107,7 @@ Enable only the features you need in each crate's `Cargo.toml`. Typical features
 
 Before each action: **re-resolve** the element (`Resolve`) — check it still exists (`CurrentRuntimeId` equal), is
 enabled, and its bbox moved less than 30 px; else return `ActionOutcome::Stale` (FR-23).
+Ribbon buttons (Paint) report no runtime id. When it is empty both times, the name, control type and place must match.
 
 ### Events (for settle detection and diffs)
 - Register on the UIA thread: `AddFocusChangedEventHandler`, `AddStructureChangedEventHandler` (subtree of target

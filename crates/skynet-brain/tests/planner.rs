@@ -591,6 +591,20 @@ async fn loop_guard_stops_and_asks_the_user() {
 }
 
 #[tokio::test]
+async fn repeated_undo_is_not_a_loop() {
+    let mut h = harness(
+        "keys ctrl+z\nkeys ctrl+z\nkeys ctrl+z\nkeys ctrl+z\n---\ndone \"ok\"",
+        10,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let outcome = h.planner.run("undo four lines", Mode::Drive).await;
+    assert!(matches!(outcome, TaskOutcome::Done { .. }), "{outcome:?}");
+    assert!(h.responder.questions().is_empty());
+}
+
+#[tokio::test]
 async fn ask_pauses_and_uses_the_answer() {
     let script = "ask \"Which file?\"\n---\nfocus e2\ndone \"saved notes.txt\"";
     let mut h = harness(

@@ -286,4 +286,5 @@ The [Turkish competition plan](REKABET-PLANI.md) defines the benchmark, release 
 | T7.21 Run timeline | 09-UI, 06-SAFETY | Show step timings and final verdict, export only safe labels and numbers as Markdown, JSON or HTML |
 | T7.22 App guidance | 07-BRAIN, 06-SAFETY | Select fixed verification reminders by process and user request without treating screen text as instructions |
 | T7.23 Client connections | 10-CONFIG, 06-SAFETY | Preview and register six host formats and run MCP without nested models or live access by default |
+| T7.25 Live drawing trial | 05-WINDOWS-PLATFORM, 07-BRAIN | Draw a house in Paint with the pencil from one spoken-style request and report repeat runs |
 | T7.3 Matched Windows trials | 08-AUDIO, 11-TESTING-EVAL, RELEASE | Report voice interruption, safety, time and costs with comparable coverage and repeat trials on Windows 10 and 11 |

@@ -7,6 +7,12 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 
 ## Windows voice and control checks
 
+- [x] T7.25 A live Paint drawing trial with `deepseek:deepseek-flash` exposed five faults, now fixed:
+  no first frame from a maximized window, no image sent to this model, ribbon buttons without a
+  runtime id always stale, repeated undo treated as a loop, and no pencil guidance. On the final
+  build 2 of 3 runs finished with a house (14 s and 18 s) and 1 failed after 69 s. Formatting,
+  Clippy and the locked offline suite passed (761 passed, 0 failed, 17 ignored).
+
 - T7.19–23 on 2026-12-28 passed formatting, workspace Clippy with warnings denied and locked
   offline tests (758 passed, 0 failed, 17 ignored). The local alpha.8 ZIP matched the three release
   executables and 26 task files. Setup passed isolated installation, upgrade, name collision and

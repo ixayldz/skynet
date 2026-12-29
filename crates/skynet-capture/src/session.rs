@@ -36,15 +36,16 @@ impl RateGate {
         Self::default()
     }
 
-    /// Whether a `FrameArrived` at `now` may grab and process a frame.
-    pub(crate) fn allow_frame(&mut self, now: Instant) -> bool {
+    /// Whether a `FrameArrived` at `now` may grab and process a frame. While a caller is
+    /// waiting the cap does not apply: a still window may never send another frame.
+    pub(crate) fn allow_frame(&mut self, now: Instant, waiting: bool) -> bool {
         let interval = if self.is_active(now) {
             Duration::from_secs_f64(1.0 / f64::from(ACTIVE_FPS))
         } else {
             Duration::from_secs_f64(1.0 / f64::from(IDLE_FPS))
         };
         match self.last_grab {
-            Some(last) if now.saturating_duration_since(last) < interval => false,
+            Some(last) if !waiting && now.saturating_duration_since(last) < interval => false,
             _ => {
                 self.last_grab = Some(now);
                 true
@@ -331,7 +332,7 @@ fn capture_thread(
                 }
             }
             DriverEvent::FrameArrived => {
-                if !gate.allow_frame(Instant::now()) {
+                if !gate.allow_frame(Instant::now(), !pending.is_empty()) {
                     // Rate cap: the newest frame stays in the WGC pool for the next allowed
                     // frame or request.
                     continue;
@@ -435,29 +436,41 @@ mod tests {
     fn idle_frames_are_capped_at_two_fps() {
         let base = Instant::now();
         let mut gate = RateGate::new();
-        assert!(gate.allow_frame(base));
-        assert!(!gate.allow_frame(base + Duration::from_millis(100)));
-        assert!(!gate.allow_frame(base + Duration::from_millis(499)));
-        assert!(gate.allow_frame(base + Duration::from_millis(500)));
-        assert!(!gate.allow_frame(base + Duration::from_millis(700)));
-        assert!(gate.allow_frame(base + Duration::from_millis(1000)));
+        assert!(gate.allow_frame(base, false));
+        assert!(!gate.allow_frame(base + Duration::from_millis(100), false));
+        assert!(!gate.allow_frame(base + Duration::from_millis(499), false));
+        assert!(gate.allow_frame(base + Duration::from_millis(500), false));
+        assert!(!gate.allow_frame(base + Duration::from_millis(700), false));
+        assert!(gate.allow_frame(base + Duration::from_millis(1000), false));
+    }
+
+    #[test]
+    fn a_waiting_caller_bypasses_the_cap() {
+        // A maximized window first sends a frame of another size. The pool is recreated and
+        // the right frame follows within the cap. It must not be left in the pool.
+        let base = Instant::now();
+        let mut gate = RateGate::new();
+        gate.on_request(base);
+        assert!(gate.allow_frame(base + Duration::from_millis(1), true));
+        assert!(gate.allow_frame(base + Duration::from_millis(3), true));
+        assert!(!gate.allow_frame(base + Duration::from_millis(5), false));
     }
 
     #[test]
     fn a_recent_request_raises_the_cap_to_thirty_fps() {
         let base = Instant::now();
         let mut gate = RateGate::new();
-        assert!(gate.allow_frame(base));
+        assert!(gate.allow_frame(base, false));
         gate.on_request(base + Duration::from_millis(10));
         // 30 fps: at least 33.3 ms between frames while acting.
-        assert!(!gate.allow_frame(base + Duration::from_millis(30)));
-        assert!(gate.allow_frame(base + Duration::from_millis(44)));
-        assert!(!gate.allow_frame(base + Duration::from_millis(60)));
-        assert!(gate.allow_frame(base + Duration::from_millis(78)));
+        assert!(!gate.allow_frame(base + Duration::from_millis(30), false));
+        assert!(gate.allow_frame(base + Duration::from_millis(44), false));
+        assert!(!gate.allow_frame(base + Duration::from_millis(60), false));
+        assert!(gate.allow_frame(base + Duration::from_millis(78), false));
         // One second after the last request the capture is idle again (2 fps).
-        assert!(gate.allow_frame(base + Duration::from_millis(1100)));
-        assert!(!gate.allow_frame(base + Duration::from_millis(1150)));
-        assert!(!gate.allow_frame(base + Duration::from_millis(1599)));
-        assert!(gate.allow_frame(base + Duration::from_millis(1600)));
+        assert!(gate.allow_frame(base + Duration::from_millis(1100), false));
+        assert!(!gate.allow_frame(base + Duration::from_millis(1150), false));
+        assert!(!gate.allow_frame(base + Duration::from_millis(1599), false));
+        assert!(gate.allow_frame(base + Duration::from_millis(1600), false));
     }
 }

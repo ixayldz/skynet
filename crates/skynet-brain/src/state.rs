@@ -617,6 +617,11 @@ impl TaskMachine {
             .pending_line
             .take()
             .unwrap_or_else(|| serialize_line(action));
+        // Undoing several steps is normal, and on a canvas the element tree never shows the
+        // change. The action and turn limits still end a run that only undoes.
+        if matches!(line.as_str(), "keys ctrl+z" | "keys ctrl+y") {
+            return false;
+        }
         let hash = self
             .observation
             .as_ref()
