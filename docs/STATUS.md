@@ -7,6 +7,16 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 
 ## Windows voice and control checks
 
+- [x] T7.26 Everyday trials with `deepseek:deepseek-flash` on Windows 10, typed requests, Drive mode:
+  create a folder inside D:, create a desktop text file with content, search Google, read the latest
+  GitHub release. The first desktop file run failed because a file started from File Explorer opens in
+  another program, which is never read on its own account. The planner is now told to use `open` with
+  the full path. After that change 16 of 16 runs passed (4 per task, 6 to 23 s). Files and the release
+  name were checked independently; the Google answer was only compared between runs. The browser used
+  an empty profile and `open` was denied there. No microphone, signed-in account, mail or posting was
+  tried. Plain Windows paths parse without escaping and a stuck task asks in the configured language.
+  Formatting, Clippy and the locked offline suite passed (763 passed, 0 failed, 17 ignored).
+  Published unsigned as GitHub prerelease `v0.1.0-alpha.9` on 2026-12-30.
 - [x] T7.25 A live Paint drawing trial with `deepseek:deepseek-flash` exposed five faults, now fixed:
   no first frame from a maximized window, no image sent to this model, ribbon buttons without a
   runtime id always stale, repeated undo treated as a loop, and no pencil guidance. On the final

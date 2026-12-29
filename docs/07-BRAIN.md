@@ -74,7 +74,7 @@ Limits (config): `max_turns = 15`, `max_actions = 120`, `turn_timeout = 120 s`, 
 
 ### Loop guard (FR-44)
 Keep a ring of the last 6 `(action_line_normalized, target_key, obs_hash_after)`. Same action + same target + no
-change 3 times → stop the task, `say` "I'm stuck at …", state `AwaitingUser`. Undo and redo (`ctrl+z`, `ctrl+y`) are
+change 3 times → stop the task, ask "I'm stuck at …" in the configured language, state `AwaitingUser`. Undo and redo (`ctrl+z`, `ctrl+y`) are
 exempt because a canvas change is not in the element tree. The action and turn limits still apply.
 
 ## 5. Planner system prompt (template, `skynet-brain/prompts/planner.md`, static → cacheable)

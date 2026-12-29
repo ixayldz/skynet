@@ -991,7 +991,8 @@ impl Planner {
             self.config.limits,
             prompt,
         )
-        .with_review(self.config.review_done && matches!(mode, Mode::Background | Mode::Drive));
+        .with_review(self.config.review_done && matches!(mode, Mode::Background | Mode::Drive))
+        .with_language(self.config.language);
         self.target_hwnd = self.initial_hwnd;
         self.gate.start_task(task);
         if let Some(evidence) = &mut self.evidence {
@@ -1647,7 +1648,7 @@ impl Planner {
             self.target_hwnd = Some(live.hwnd);
         } else {
             self.machine.add_note(
-                "another program's window is in front; keys do not reach this window until you use `focus eN`"
+                "another program's window is in front and stays hidden from you; to work in it, use open with the app name or the full file path; keys do not reach this window until you use `focus eN`"
                     .to_owned(),
             );
         }

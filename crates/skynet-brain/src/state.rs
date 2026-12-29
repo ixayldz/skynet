@@ -6,7 +6,7 @@
 
 use std::time::Instant;
 
-use skynet_core::config::ImagePolicy;
+use skynet_core::config::{ImagePolicy, Language};
 use skynet_core::ir::{Action, ActionEnvelope, ActionOutcome, ActionSource, ObsId};
 use skynet_core::mode::Mode;
 use skynet_core::model::{Capabilities, ModelError, Vision};
@@ -63,6 +63,8 @@ pub struct TaskMachine {
     /// same turn as it acted.
     reviews_left: u32,
     loop_guard: LoopGuard,
+    /// Language of its own question when the task gets stuck.
+    language: Language,
     outcome: Option<TaskOutcome>,
 }
 
@@ -121,8 +123,16 @@ impl TaskMachine {
             last_action_pixel: false,
             reviews_left: 0,
             loop_guard: LoopGuard::new(),
+            language: Language::En,
             outcome: None,
         }
+    }
+
+    /// Language of the machine's own questions.
+    #[must_use]
+    pub fn with_language(mut self, language: Language) -> Self {
+        self.language = language;
+        self
     }
 
     /// Makes the model look at the screen once more when it finishes in the turn it acted in.
@@ -631,13 +641,14 @@ impl TaskMachine {
 
     fn stuck(&mut self, action: &Action) -> Vec<Effect> {
         let line = serialize_line(action);
-        let question = format!("I'm stuck at `{line}`. What should I try instead?");
+        let question = if self.language == Language::Tr {
+            format!("`{line}` adımında takıldım. Bunun yerine ne deneyeyim?")
+        } else {
+            format!("I'm stuck at `{line}`. What should I try instead?")
+        };
         self.state = TaskState::AwaitingUser;
         self.awaiting_question = Some(question.clone());
-        vec![
-            Effect::Speak(format!("I'm stuck at `{line}`.")),
-            Effect::Ask(question),
-        ]
+        vec![Effect::Ask(question)]
     }
 
     /// A voice interruption invalidates the old screen and any remaining model lines.
@@ -810,6 +821,21 @@ mod tests {
             TaskLimits::default(),
             PromptBuilder::new().with_image_policy(policy),
         )
+    }
+
+    #[test]
+    fn a_stuck_task_asks_in_the_configured_language() {
+        let action = Action::Invoke {
+            el: skynet_core::ir::ElRef::new(4).unwrap(),
+        };
+        for (language, phrase) in [(Language::Tr, "takıldım"), (Language::En, "I'm stuck")] {
+            let mut m = machine(ImagePolicy::Auto, Vision::No).with_language(language);
+            let effects = m.stuck(&action);
+            assert!(
+                matches!(&effects[..], [Effect::Ask(question)] if question.contains(phrase)),
+                "{effects:?}"
+            );
+        }
     }
 
     fn observe_frame(effects: &[Effect]) -> bool {

@@ -830,3 +830,40 @@ fn mcp_lines_keep_raw_json_arguments() {
     }
     parse_err("mcpx e1");
 }
+
+#[test]
+fn plain_windows_paths_need_no_escaping() {
+    for (written, meant) in [
+        (r"D:\jarvis\target\new", r"D:\jarvis\target\new"),
+        (r"D:\temp", r"D:\temp"),
+        (r"D:\", r"D:\"),
+        (r"D:\\temp\\new", r"D:\temp\new"),
+        (
+            r"%USERPROFILE%\Desktop\a.txt",
+            r"%USERPROFILE%\Desktop\a.txt",
+        ),
+    ] {
+        assert_eq!(
+            parse(&format!("open \"{written}\"")),
+            Action::Open {
+                target: meant.to_owned()
+            }
+        );
+    }
+    assert_eq!(
+        parse(r#"set e4 "%USERPROFILE%\Desktop\a.txt""#),
+        Action::Set {
+            el: el(4),
+            text: r"%USERPROFILE%\Desktop\a.txt".to_owned()
+        }
+    );
+    // A valid escape in `set` and any escape in `type` keep their meaning.
+    assert_eq!(
+        parse(r#"set e4 "D:\nsecond line""#),
+        Action::Set {
+            el: el(4),
+            text: "D:\nsecond line".to_owned()
+        }
+    );
+    parse_err(r#"type "D:\jarvis""#);
+}

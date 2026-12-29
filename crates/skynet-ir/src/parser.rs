@@ -168,7 +168,23 @@ fn tokenize(input: &str) -> Result<Vec<Token>, String> {
         }
         if c == '"' {
             chars.next();
-            let text = read_string(&mut chars)?;
+            let op = match tokens.first() {
+                Some(Token::Word(op)) => op.as_str(),
+                _ => "",
+            };
+            // `\n` in `set` may be a real line break, so there a valid string wins.
+            let start = chars.clone();
+            let raw = (op == "open").then(|| read_raw_path(&mut chars)).flatten();
+            let text = match raw {
+                Some(path) => path,
+                None => read_string(&mut chars).or_else(|err| {
+                    chars = start;
+                    (op == "set")
+                        .then(|| read_raw_path(&mut chars))
+                        .flatten()
+                        .ok_or(err)
+                })?,
+            };
             tokens.push(Token::Str(text));
         } else {
             let mut word = String::new();
@@ -183,6 +199,35 @@ fn tokenize(input: &str) -> Result<Vec<Token>, String> {
         }
     }
     Ok(tokens)
+}
+
+/// Models often write a Windows path with single backslashes. A string that starts with
+/// `X:\` or `%NAME%\` and no second backslash is read as it is, up to the next quote (a path
+/// cannot contain one). Consumes nothing when the string is not such a path.
+fn read_raw_path(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<String> {
+    let mut ahead = chars.clone();
+    let mut text = String::new();
+    loop {
+        match ahead.next()? {
+            '"' => break,
+            ch => text.push(ch),
+        }
+    }
+    let (root, rest) = text.split_once('\\')?;
+    let drive = root.len() == 2
+        && root.ends_with(':')
+        && root.starts_with(|c: char| c.is_ascii_alphabetic());
+    let variable = root.len() > 2
+        && root.starts_with('%')
+        && root.ends_with('%')
+        && root[1..root.len() - 1]
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !(drive || variable) || rest.contains("\\\\") || rest.starts_with('\\') {
+        return None;
+    }
+    *chars = ahead;
+    Some(text)
 }
 
 fn read_string(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<String, String> {

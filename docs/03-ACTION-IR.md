@@ -91,6 +91,8 @@ pub struct ActionEnvelope {
 
 One action per line. Blank lines ignored. Lines starting with `#` are comments (ignored).
 Keywords are lowercase. Strings use double quotes with escapes `\"`, `\\`, `\n`, `\t`.
+In `open`, a string that starts with `X:\` or `%NAME%\` and has only single backslashes is read as a plain Windows
+path, because models often forget to escape it. `set` does the same when the string has an invalid escape.
 Because `#` starts a comment and `"` starts a string, the `#` and `"` keys are written with the
 word aliases `hash` and `quote` (both in `keys` chords and in `hold`/`release`), and serialize that way.
 

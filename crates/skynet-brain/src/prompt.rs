@@ -194,6 +194,7 @@ fn app_checks(task: &str, observation: &Observation) -> Vec<&'static str> {
         }
         "mspaint.exe" | "paint.exe" => checks.extend([CANVAS, PAINT]),
         "excalidraw.exe" => checks.push(CANVAS),
+        "explorer.exe" => checks.push("File Explorer: to go to a folder or work in a file, use open \"full path\" and end your turn. A file started with a double click, Enter or invoke opens in another program that you will not see. To create a text file with content, open \"notepad\", type the text, press ctrl+s and enter the full path."),
         "excel.exe" => {
             checks.push("Excel edits: confirm workbook, sheet and cell addresses first. Read back the intended values or formulas after committing. Check for calculation errors before done.");
             checks.push(SAVE);
@@ -326,6 +327,7 @@ mod tests {
             ("powerpnt.exe", "section or slide"),
             ("mspaint.exe", "canvas bounds"),
             ("mspaint.exe", "one straight line"),
+            ("explorer.exe", "open \"full path\""),
         ] {
             obs.tree.process_name = process.into();
             let request = build(&obs);

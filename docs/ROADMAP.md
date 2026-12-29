@@ -287,4 +287,5 @@ The [Turkish competition plan](REKABET-PLANI.md) defines the benchmark, release 
 | T7.22 App guidance | 07-BRAIN, 06-SAFETY | Select fixed verification reminders by process and user request without treating screen text as instructions |
 | T7.23 Client connections | 10-CONFIG, 06-SAFETY | Preview and register six host formats and run MCP without nested models or live access by default |
 | T7.25 Live drawing trial | 05-WINDOWS-PLATFORM, 07-BRAIN | Draw a house in Paint with the pencil from one spoken-style request and report repeat runs |
+| T7.26 Everyday trials | 07-BRAIN, 03-ACTION-IR | Repeat folder, desktop file, web search and GitHub requests, fix what fails and publish alpha.9 |
 | T7.3 Matched Windows trials | 08-AUDIO, 11-TESTING-EVAL, RELEASE | Report voice interruption, safety, time and costs with comparable coverage and repeat trials on Windows 10 and 11 |
