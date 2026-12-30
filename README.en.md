@@ -1,6 +1,6 @@
 # Skynet
 
-[Türkçe](README.md) · [Website (Turkish)](https://ixayldz.github.io/skynet/) · [Windows x64 portable alpha](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.9)
+[Türkçe](README.md) · [Website (Turkish)](https://ixayldz.github.io/skynet/) · [Windows x64 portable alpha](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.10)
 
 **Talk to your PC. It does the work.**
 A fast, open, model-agnostic voice + screen agent for Windows, written in Rust.
@@ -15,17 +15,10 @@ A fast, open, model-agnostic voice + screen agent for Windows, written in Rust.
   anything irreversible, screen text is treated as data (never as instructions), and **Esc twice stops everything**.
 - **Turkish and English** for voice, typing and replies.
 
-### New in alpha.9
+### What it can do
 
-Fixes from live trials with DeepSeek in real programs ([results and limits](docs/STATUS.md)):
-
-- Still, maximized windows can be captured, and DeepSeek V4.1 Flash now receives screenshots.
-- Ribbon buttons without a system id, as in Paint, can be pressed by name.
-- Plain Windows paths open on the first try, and Skynet can keep working in a file it opened from File Explorer.
-- Simple straight-line pencil drawings in Paint. Quality varies between runs and curves are not supported.
-- When stuck, Skynet asks in the selected language.
-
-### New in alpha.8
+Tried on one Windows 10 PC with DeepSeek ([results and limits](docs/STATUS.md)). Voice features were tried with
+synthetic speech, not yet with a real microphone.
 
 The [offline Windows setup](docs/RELEASE.md) adds a Start menu shortcut for the current user.
 In Settings, **Connect your AI client** registers Skynet tools with an external MCP host.
@@ -37,7 +30,8 @@ Select a run in History to inspect its timeline or copy Markdown, HTML or JSON w
 
 While a task runs, just say what should change: “no, make it blue”, “also add the date”, “never mind”.
 In a hands-free session add the name. To go on in a window that is already open, name it. Skynet shows its
-title and asks before reading it. In Drive mode it draws circles and curves in one stroke.
+title and asks before reading it. In Drive mode it draws lines, circles and
+curves in Paint. Quality varies between runs.
 
 For a separate request while waiting for a planner reply, say “Skynet, instead, open Word” to replace the task or “Skynet,
 meanwhile, summarize this window” to pause and return after success. Give a complete request. Earlier
@@ -54,7 +48,7 @@ the action trail and a complete current screen.
 <img src="docs/images/panel-tr.png" width="820" alt="The Skynet panel while it listens (Turkish)">
 
 > **Status: alpha.** The CLI works end to end (text and push-to-talk tasks, overlay, guide mode, reflexes, recipes,
-> MCP server, live voice sessions, MSIX packaging). The alpha.9 ZIP includes the native Windows panel and CLI.
+> MCP server, live voice sessions, MSIX packaging). The alpha.10 ZIP includes the native Windows panel and CLI.
 > Local Whisper and the ONNX decision model are pending.
 
 Launch `skynet-desktop.exe` or `skynet.exe desktop`. Choose a planner and language in Settings, review a task in
@@ -95,7 +89,7 @@ operate Windows, record audio, store keys or write settings. The release executa
 
 ## Install
 
-- **Portable ZIP** — Extract the Windows x64 archive from [Releases](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.9). Launch `skynet-desktop.exe` for the desktop panel. For the CLI, open PowerShell in the extracted folder and run `.\skynet.exe --help`. Use `.\skynet.exe` in place of `skynet` in the examples below unless the folder is on PATH. This alpha is unsigned. Check the published SHA-256 digest before running it. Microsoft Visual C++ Redistributable x64 may be required.
+- **Portable ZIP** — Extract the Windows x64 archive from [Releases](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.10). Launch `skynet-desktop.exe` for the desktop panel. For the CLI, open PowerShell in the extracted folder and run `.\skynet.exe --help`. Use `.\skynet.exe` in place of `skynet` in the examples below unless the folder is on PATH. This alpha is unsigned. Check the published SHA-256 digest before running it. Microsoft Visual C++ Redistributable x64 may be required.
 - **From source:** Windows 10 2004+ or Windows 11, Rust stable (MSVC), Visual Studio Build Tools with
   "Desktop development with C++":
   ```

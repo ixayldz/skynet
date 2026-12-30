@@ -18,7 +18,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
   the new window behind and the task read the old one. The task now gets the one newly opened window; the repeated run
   finished with the right window name 4 s after release. One run each.
 - Formatting, Clippy and the locked offline suite passed for T7.27–29 (779 passed, 0 failed, 18 ignored; doc tests
-  passed). Nothing of this is in a published release. No real microphone was used.
+  passed). Published unsigned as GitHub prerelease `v0.1.0-alpha.10` on 2026-12-30. No real microphone was used.
 - Not done on purpose: planners through a CLI subscription start a second process in the hot path (hard rule), and
   dragging files between windows is not offered because copy and paste does the same. Local Turkish speech recognition
   needs a large download and waits for the user.

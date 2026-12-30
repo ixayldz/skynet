@@ -3,10 +3,10 @@
 **Windows’ta ekrandaki öğeleri anlayan, sesle veya yazıyla yönetilen açık kaynaklı masaüstü asistanı.**
 
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20%C2%B7%20x64-0078D4)](#kurulum)
-[![Sürüm](https://img.shields.io/badge/0.1.0-alpha.9-b45309)](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.9)
+[![Sürüm](https://img.shields.io/badge/0.1.0-alpha.10-b45309)](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.10)
 [![Lisans](https://img.shields.io/badge/lisans-MIT-16803c)](LICENSE)
 
-[**Windows için indir**](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.9/Skynet-0.1.0-alpha.9-windows-x64.zip) · [Web sitesi](https://ixayldz.github.io/skynet/) · [Hızlı başlangıç](#hızlı-başlangıç) · [Gizlilik](#gizlilik-ve-güvenlik) · [Geliştirici belgeleri](#geliştiriciler-için) · [English](README.en.md)
+[**Windows için indir**](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.10/Skynet-0.1.0-alpha.10-windows-x64.zip) · [Web sitesi](https://ixayldz.github.io/skynet/) · [Hızlı başlangıç](#hızlı-başlangıç) · [Gizlilik](#gizlilik-ve-güvenlik) · [Geliştirici belgeleri](#geliştiriciler-için) · [English](README.en.md)
 
 Skynet’e “Arama kutusuna kedi yaz ve ara” gibi bir görev verin. Skynet, Windows UI Automation üzerinden pencerenin düğmelerini ve metin alanlarını bulur. Seçtiğiniz modele ve çalışma moduna göre adımları gösterebilir, ekranda yol tarif edebilir veya desteklenen işlemleri sizin için yapabilir. Önceki isteğinizi hatırlar: “Aynısını Mehmet için yap” diyebilirsiniz.
 
@@ -15,7 +15,7 @@ Skynet’e “Arama kutusuna kedi yaz ve ara” gibi bir görev verin. Skynet, W
 </p>
 
 > [!IMPORTANT]
-> GitHub’daki **alpha.9** paketi Windows masaüstü panelini ve komut satırı araçlarını içerir. Varsayılan `dry-run` modu planlanan işlemleri gösterir. Canlı bir görevi durdurmak için **Esc tuşuna art arda iki kez** basın.
+> GitHub’daki **alpha.10** paketi Windows masaüstü panelini ve komut satırı araçlarını içerir. Varsayılan `dry-run` modu planlanan işlemleri gösterir. Canlı bir görevi durdurmak için **Esc tuşuna art arda iki kez** basın.
 
 ### Masaüstü paneli
 
@@ -34,30 +34,20 @@ Paketi çıkardıktan sonra `skynet-desktop.exe` dosyasını açın veya `.\skyn
 
 Excel, Word ve tarayıcı kısayolları için `.\skynet.exe office --help` komutunu kullanın. Canlı konuşmada karşı tarafı sesinizle bölmek ve yankıyı azaltmak için `live --barge-in` seçeneğini kullanın. [Kurulum ve güncelleme belgeleri](docs/RELEASE.md) MSIX dağıtımını açıklar. Taşınabilir ZIP kendini güncellemez.
 
-### alpha.9 ile gelenler
+### Neler yapabilir
 
-DeepSeek ile gerçek programlarda yapılan denemelerde bulunan hatalar giderildi. [Deneme sonuçları ve sınırları](docs/STATUS.md)
+Özellikler Windows 10’da tek bilgisayarda, DeepSeek ile denendi. Sesli özellikler yapay sesle denendi, gerçek mikrofonla henüz denenmedi. [Deneme sonuçları ve sınırları](docs/STATUS.md)
 
-- **Tam ekran pencereler.** Hareketsiz, tam ekran bir pencerenin görüntüsü artık alınabiliyor. DeepSeek V4.1 Flash da ekran görüntüsünü kullanıyor. Bulut modeli kullanıyorsanız bu görüntüler DeepSeek’e gider.
-- **Şerit düğmeleri.** Paint gibi programlarda şeritteki düğmelere adıyla basılabiliyor.
-- **Dosya ve klasörler.** `D:\Belgeler\rapor.txt` gibi yollar ilk seferde açılıyor. Skynet, Gezgin’den açtığı dosyada çalışmaya devam edebiliyor.
-- **Paint’te çizim.** Skynet kalemle düz çizgilerden basit çizimler yapabiliyor. Sonuç her denemede aynı kalitede değil, eğri çizim desteklenmiyor.
-- **Türkçe soru.** Skynet takıldığında ne yapacağını seçtiğiniz dilde soruyor.
-
-### alpha.8 ile gelenler
-
-Sesle araya girme ve konuşurken planlama gerçek mikrofonla henüz denenmedi.
-
-- **Windows kurulumu.** [alpha.9 kurucusu](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.9/Skynet-0.1.0-alpha.9-windows-x64-setup.exe) yönetici izni istemeden Skynet’i Başlat menüsüne ekler. Güncellemek veya kaldırmak için önce tepsiden çıkın ve kurucuyu yeniden açın. Kurucu imzasızdır. [Kurulum ve doğrulama](docs/RELEASE.md)
-- **İstemciden görev verin.** Ayarlar → **Yapay zekâ istemcini bağla** bölümünde Codex, Claude Code, Cursor, Antigravity, OpenCode veya Kiro’yu seçin. Kaydı inceleyip onaylayın. İstemciyi yeniden başlatın ve orada “Skynet araçlarını listele, ekranı okuma” diye deneyin. İstemci hesabını ve modelini kullanır. Skynet’e abonelik anahtarı aktarılmaz. Ekran verilerine denemede bile erişilebilir. [İzinler ve kaldırma](docs/10-CONFIG.md#client-connections)
-- **Konuşurken başla.** Bas-konuş oturumunda isteğe bağlıdır. Ek ses tanıma ve model ücreti doğabilir. “Not defterini aç ve …” derken program siz cümleyi bitirmeden açılabilir. Yalnızca bilinen bir programı açma ve kaydırma böyle başlar, diğer eylemler tuşu bıraktıktan sonra kesinleşen metni bekler.
-- **Geçmişi inceleyin.** Bir çalışmayı seçip zaman çizelgesine bakın. Adımları ve sonucu görev metni, parametreler ve pencere kimlikleri olmadan Markdown, HTML veya JSON olarak kopyalayın.
 - **Çalışırken yönlendirin.** Kalıp gerekmez: “hayır, mavi olsun” veya “bir de tarihi ekle” deyin. “Vazgeç” görevi bırakır. Tuşsuz sohbette adını da söyleyin. Önceden yapılan değişiklikler geri alınmaz.
 - **Açık pencereye geçin.** “Açık olan Not Defteri'nde devam et” deyin. Skynet pencerenin başlığını gösterip sorar, onayınızdan önce içini okumaz.
-- **Eğri çizin.** Drive modunda daire, eğri ve kapalı şekiller tek kalem darbesiyle çizilir.
+- **Konuşurken başla.** Bas-konuş oturumunda isteğe bağlıdır. Ek ses tanıma ve model ücreti doğabilir. “Not defterini aç ve …” derken program siz cümleyi bitirmeden açılabilir. Yalnızca bilinen bir programı açma ve kaydırma böyle başlar, diğer eylemler tuşu bıraktıktan sonra kesinleşen metni bekler.
 - **Araya iş alın.** “Skynet, bu arada, bu pencereyi özetle” deyin. Başarılı olursa Skynet önceki pencereyi yeniden denetler ve kaldığı yerden devam eder. Üç görev bekleyebilir. İki kez Esc tümünü durdurur. [Sesli komutların sınırları](docs/08-AUDIO.md)
+- **Paint’te çizim.** Kontrol modunda düz çizgi, daire, eğri ve kapalı şekiller çizer. Çizim kalitesi her denemede aynı değildir.
+- **Dosya ve klasörler.** `D:\Belgeler\rapor.txt` gibi yolları açar, dosyada çalışmaya devam eder ve kaydedilen dosyayı diskte doğrular.
+- **Windows kurulumu.** [alpha.10 kurucusu](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.10/Skynet-0.1.0-alpha.10-windows-x64-setup.exe) yönetici izni istemeden Skynet’i Başlat menüsüne ekler. Güncellemek veya kaldırmak için önce tepsiden çıkın ve kurucuyu yeniden açın. Kurucu imzasızdır. [Kurulum ve doğrulama](docs/RELEASE.md)
+- **İstemciden görev verin.** Ayarlar → **Yapay zekâ istemcini bağla** bölümünde Codex, Claude Code, Cursor, Antigravity, OpenCode veya Kiro’yu seçin. Kaydı inceleyip onaylayın. İstemciyi yeniden başlatın ve orada “Skynet araçlarını listele, ekranı okuma” diye deneyin. İstemci hesabını ve modelini kullanır. Skynet’e abonelik anahtarı aktarılmaz. Ekran verilerine denemede bile erişilebilir. [İzinler ve kaldırma](docs/10-CONFIG.md#client-connections)
+- **Geçmişi inceleyin.** Bir çalışmayı seçip zaman çizelgesine bakın. Adımları ve sonucu görev metni, parametreler ve pencere kimlikleri olmadan Markdown, HTML veya JSON olarak kopyalayın.
 - **Bu ne?** Görev ekranındaki bu düğmeyi seçin. Skynet odaktayken imleci bir düğmeye veya seçeneğe götürüp F8’e basın. Açıklama bilgisayarda hazırlanır. Parola ve metin girişleri, desteklenmeyen denetimler ve gizli mod kapsam dışıdır.
-
 - **Yerel konuşma tanıma.** Ayarlar’da **Whisper · Yalnızca yerel** seçeneği, bilgisayarda zaten çalışan ve güvendiğiniz `http://127.0.0.1:8000/v1` sunucusunu kullanır. Bu seçenek sunucu kurmaz. Bağlantı kurulamazsa kayıt başka sağlayıcıya gönderilmez. Planlayıcı ve sesli yanıt hizmeti ayrıca ayarlanır.
 - **Geçmişi paylaşın.** Geçmiş’ten bir çalıştırma açıp **Raporu kopyala (Markdown)** seçeneğini kullanın. Tablo yalnızca adım numarası, mod, komut adı, adım sonucu ve süreleri içerir. Nihai görev başarısı ayrıca kontrol edilmelidir.
 - **Uzun görevler.** Skynet büyük ekran geçmişini gerektiğinde yerel olarak kısaltır. Adım sırası ve sonuçlar korunur. Planlayıcı en son ekranı yeniden tam olarak görür.
@@ -79,7 +69,7 @@ Canlı görevlerde **Yeni çıktı dosyasını doğrula** alanına yeni bir dosy
 
 Windows 10 sürüm 2004 (derleme 19041) veya üzeri ya da Windows 11, **x64** gerekir. Taşınabilir sürümü kullanmak için Rust, Python veya Node.js kurmanız gerekmez.
 
-1. [Sürüm sayfasından](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.9) **Skynet-0.1.0-alpha.9-windows-x64.zip** dosyasını indirin. GitHub’ın otomatik hazırladığı *Source code* arşivleri kaynak kodunu içerir.
+1. [Sürüm sayfasından](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.10) **Skynet-0.1.0-alpha.10-windows-x64.zip** dosyasını indirin. GitHub’ın otomatik hazırladığı *Source code* arşivleri kaynak kodunu içerir.
 2. ZIP’in tamamını bir klasöre çıkartın. Masaüstü panelini açmak için `skynet-desktop.exe` dosyasını çalıştırın.
 3. Komut satırını kullanmak isterseniz aynı klasörde PowerShell açın ve aşağıdaki komutları çalıştırın.
 
@@ -92,10 +82,10 @@ Windows 10 sürüm 2004 (derleme 19041) veya üzeri ya da Windows 11, **x64** ge
 <details>
 <summary>Dosya doğrulama ve Windows bağımlılıkları</summary>
 
-Ön sürümdeki çalıştırılabilir dosyalar imzasızdır. ZIP’in bulunduğu klasörde aşağıdaki komutu çalıştırın. Çıktıyı sürümle birlikte yayımlanan [SHA-256 dosyasındaki](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.9/Skynet-0.1.0-alpha.9-windows-x64.zip.sha256) değerle karşılaştırın. Değerler farklıysa dosyayı çalıştırmayın.
+Ön sürümdeki çalıştırılabilir dosyalar imzasızdır. ZIP’in bulunduğu klasörde aşağıdaki komutu çalıştırın. Çıktıyı sürümle birlikte yayımlanan [SHA-256 dosyasındaki](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.10/Skynet-0.1.0-alpha.10-windows-x64.zip.sha256) değerle karşılaştırın. Değerler farklıysa dosyayı çalıştırmayın.
 
 ```powershell
-Get-FileHash .\Skynet-0.1.0-alpha.9-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\Skynet-0.1.0-alpha.10-windows-x64.zip -Algorithm SHA256
 ```
 
 Windows `VCRUNTIME140` veya `MSVCP140` eksik uyarısı verirse [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe) bileşenini kurun. ZIP kurulum gerektirmez. Ayarlar ve çalışma kayıtları Windows kullanıcı profilinde tutulur.

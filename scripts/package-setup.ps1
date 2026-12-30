@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('\A[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?\z')]
-    [string]$Version = '0.1.0-alpha.9',
+    [string]$Version = '0.1.0-alpha.10',
     [ValidatePattern('\A[0-9a-fA-F]{40}\z')]
     [string]$Thumbprint
 )

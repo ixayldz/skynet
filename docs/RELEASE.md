@@ -9,25 +9,25 @@ From a Windows x64 checkout, build and package the panel, CLI and fixture.
 
 ```powershell
 cargo build --release --locked -p skynet-cli -p fixture-app
-.\scripts\package-portable.ps1 -Version 0.1.0-alpha.9
-.\scripts\test-portable.ps1 -Version 0.1.0-alpha.9
+.\scripts\package-portable.ps1 -Version 0.1.0-alpha.10
+.\scripts\test-portable.ps1 -Version 0.1.0-alpha.10
 ```
 
 Publish the ZIP and the adjacent `.zip.sha256` file from `target\portable` together. Use a matching
-`v0.1.0-alpha.9` tag. The archive contains three executables, a Turkish quick start, two README files, the Windows
+`v0.1.0-alpha.10` tag. The archive contains three executables, a Turkish quick start, two README files, the Windows
 evaluation plan, 26 allowlisted task definitions under `eval/tasks` and the
 project and Silero VAD license notices. It excludes profiles, models outside the executable and signing material.
 The portable build is unsigned. Some machines require the Visual C++ x64 runtime.
-The [alpha.9 prerelease](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.9) includes the native panel, the CLI and the per-user setup.
+The [alpha.10 prerelease](https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.10) includes the native panel, the CLI and the per-user setup.
 Check for all three binaries (`skynet-desktop.exe`, `skynet.exe`, `skynet-fixture.exe`) and both licenses.
 Portable installs update manually. App Installer applies only to users who installed from the signed feed.
 
 ## Offline Windows setup
 
-After building the portable ZIP above, run `./scripts/package-setup.ps1 -Version 0.1.0-alpha.9`
+After building the portable ZIP above, run `./scripts/package-setup.ps1 -Version 0.1.0-alpha.10`
 with Windows x64 MSVC Rust. This runs the portable checks, embeds the unpacked files with
 `rustc` and runs an isolated smoke check. Distribute only the resulting
-`target/portable/Skynet-0.1.0-alpha.9-windows-x64-setup.exe` and its `.exe.sha256` file.
+`target/portable/Skynet-0.1.0-alpha.10-windows-x64-setup.exe` and its `.exe.sha256` file.
 The local setup is unsigned. Verify its SHA-256 against a trusted release checksum before opening.
 Windows PowerShell and the Windows Script Host shortcut COM object are required for the Start menu.
 
