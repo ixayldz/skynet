@@ -9,14 +9,15 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 
 - [x] T7.27 Free steering. Synthetic Turkish speech, `deepseek:asr` and `deepseek:deepseek-flash`, dry run in the
   fixture, one run: "hayır, Ayşe değil, Mehmet yaz" during a task changed it and the result used Mehmet.
-- [m] T7.28 `switch` and `draw`. Live in Background mode with two Notepad windows opened for the trial, one run each:
+- [x] T7.28 `switch` and `draw`. Live in Background mode with two Notepad windows opened for the trial, one run each:
   after a yes the right time was read from the other window in about 4 s, after a no and without an answer it was not
-  read. MCP callers cannot switch. Curves pass offline geometry tests. To check: in Paint, Drive mode, ask for "a big
-  circle and a wavy line below it" and look at the picture.
-- [m] T7.29 Early step. Rules, gate path and repeated previews pass offline tests. The only live run was on a loaded PC
-  where listening opened 3.6 s late, so no preview came in time and nothing started early. To check: turn on **Start
-  while I speak**, hold the key and say "Hesap makinesini aç, ve sonra …"; the app must open before the key is released.
-- Formatting, Clippy and the locked offline suite passed for T7.27–29 (778 passed, 0 failed, 18 ignored; doc tests
+  read. MCP callers cannot switch. In Paint, Drive mode, one request drew a closed, slightly wide circle and a
+  smooth wave below it (one run, 40 s, checked in the picture).
+- [x] T7.29 Early step. Live with synthetic speech, a held talk key and Background mode: "Not defterini aç, ve sonra …"
+  started Notepad's step about 1 s before the key was released. The first valid run then failed, because Windows kept
+  the new window behind and the task read the old one. The task now gets the one newly opened window; the repeated run
+  finished with the right window name 4 s after release. One run each.
+- Formatting, Clippy and the locked offline suite passed for T7.27–29 (779 passed, 0 failed, 18 ignored; doc tests
   passed). Nothing of this is in a published release. No real microphone was used.
 - Not done on purpose: planners through a CLI subscription start a second process in the hot path (hard rule), and
   dragging files between windows is not offered because copy and paste does the same. Local Turkish speech recognition

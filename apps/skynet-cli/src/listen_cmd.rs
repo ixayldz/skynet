@@ -339,6 +339,8 @@ impl Spoken<'_> {
 struct Early<'a> {
     action: skynet_core::ir::Action,
     task: TaskFuture<'a>,
+    /// Windows that were open before it.
+    before: Vec<isize>,
     /// How it ended, once it did.
     done: Option<anyhow::Result<TaskOutcome>>,
 }
@@ -350,6 +352,17 @@ impl Early<'_> {
             None => self.task.await,
         }
     }
+}
+
+/// The one window that was not open before. Windows may keep a new window behind while a
+/// key is held, so the window in front can still be the old one.
+fn new_window(before: &[isize], now: &[isize]) -> Option<isize> {
+    let mut new = now.iter().filter(|hwnd| !before.contains(hwnd));
+    new.next().copied().filter(|_| new.next().is_none())
+}
+
+fn window_handles() -> Vec<isize> {
+    skynet_uia::open_windows().iter().map(|w| w.hwnd).collect()
 }
 
 const MAX_PAUSED: usize = 3;
@@ -808,6 +821,7 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                                     let step = Reflex::Actions(vec![action.clone()]);
                                     early = Some(Early {
                                         action,
+                                        before: window_handles(),
                                         done: None,
                                         task: Box::pin(async move {
                                             ctx.run_task(&words, mode, hwnd, token, Some(start), Some((step, None))).await
@@ -1029,6 +1043,7 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                             if let Some(begun) = begun {
                                 let line = skynet_ir::serialize_line(&begun.action);
                                 let opened = matches!(begun.action, skynet_core::ir::Action::Open { .. });
+                                let before = begun.before.clone();
                                 let ran = matches!(begun.finish().await, Ok(TaskOutcome::Done { .. }));
                                 if let Some(start) = &mut voice {
                                     // What was read before the step is out of date.
@@ -1037,7 +1052,9 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                                     start.already = ran.then_some(line);
                                 }
                                 if ran && opened {
-                                    hwnd = None;
+                                    hwnd = tokio::task::spawn_blocking(move || new_window(&before, &window_handles()))
+                                        .await
+                                        .unwrap_or(None);
                                 }
                             }
                             ctx.run_task(&text, mode, hwnd, token, voice, reflex).await
@@ -1054,6 +1071,17 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_task_goes_on_in_the_one_window_its_early_step_opened() {
+        assert_eq!(super::new_window(&[1, 2], &[1, 3, 2]), Some(3));
+        assert_eq!(super::new_window(&[1, 2], &[2, 1]), None);
+        assert_eq!(
+            super::new_window(&[1], &[1, 3, 4]),
+            None,
+            "not certain which"
+        );
+    }
 
     #[test]
     fn a_reply_never_claims_more_than_happened() {
