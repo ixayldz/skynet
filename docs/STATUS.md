@@ -7,6 +7,20 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
 
 ## Windows voice and control checks
 
+- [x] T7.27 Free steering. Synthetic Turkish speech, `deepseek:asr` and `deepseek:deepseek-flash`, dry run in the
+  fixture, one run: "hayır, Ayşe değil, Mehmet yaz" during a task changed it and the result used Mehmet.
+- [m] T7.28 `switch` and `draw`. Live in Background mode with two Notepad windows opened for the trial, one run each:
+  after a yes the right time was read from the other window in about 4 s, after a no and without an answer it was not
+  read. MCP callers cannot switch. Curves pass offline geometry tests. To check: in Paint, Drive mode, ask for "a big
+  circle and a wavy line below it" and look at the picture.
+- [m] T7.29 Early step. Rules, gate path and repeated previews pass offline tests. The only live run was on a loaded PC
+  where listening opened 3.6 s late, so no preview came in time and nothing started early. To check: turn on **Start
+  while I speak**, hold the key and say "Hesap makinesini aç, ve sonra …"; the app must open before the key is released.
+- Formatting, Clippy and the locked offline suite passed for T7.27–29 (778 passed, 0 failed, 18 ignored; doc tests
+  passed). Nothing of this is in a published release. No real microphone was used.
+- Not done on purpose: planners through a CLI subscription start a second process in the hot path (hard rule), and
+  dragging files between windows is not offered because copy and paste does the same. Local Turkish speech recognition
+  needs a large download and waits for the user.
 - [x] T7.26 Everyday trials with `deepseek:deepseek-flash` on Windows 10, typed requests, Drive mode:
   create a folder inside D:, create a desktop text file with content, search Google, read the latest
   GitHub release. The first desktop file run failed because a file started from File Explorer opens in
