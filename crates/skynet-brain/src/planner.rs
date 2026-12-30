@@ -186,6 +186,8 @@ pub struct Planner {
     cancel: CancellationToken,
     steering: Option<crate::VoiceInterruption>,
     resume_target: Option<isize>,
+    /// Steps a saved routine had run when the user changed the task.
+    routine_steps: Vec<String>,
     frames: Option<watch::Receiver<Option<Frame>>>,
     recorder: Option<Arc<dyn RunRecorder>>,
     elevated: Option<Arc<dyn Fn(isize) -> bool + Send + Sync>>,
@@ -255,6 +257,7 @@ impl Planner {
             cancel: CancellationToken::new(),
             steering: None,
             resume_target: None,
+            routine_steps: Vec::new(),
             frames: None,
             recorder: None,
             elevated: None,
@@ -459,6 +462,36 @@ impl Planner {
     pub fn with_files(mut self, journal: Arc<dyn FileJournal>) -> Self {
         self.evidence = Some(Evidence::new(journal));
         self
+    }
+
+    /// The task with everything the user changed while it ran.
+    #[must_use]
+    pub fn goal(&self) -> &str {
+        self.machine.task()
+    }
+
+    /// Whether the user said something that the task has not taken up yet.
+    #[must_use]
+    pub fn has_said(&self) -> bool {
+        self.steering
+            .as_ref()
+            .is_some_and(crate::VoiceInterruption::has_said)
+    }
+
+    /// Takes up what the user said since the last step: the old plan is dropped and the
+    /// planner looks again. `None` when nothing was said or the task is already over.
+    fn take_said(&mut self) -> Option<Vec<Effect>> {
+        if self.machine.outcome().is_some() {
+            return None;
+        }
+        let said = self.steering.as_ref()?.take_said()?;
+        self.answered = true; // Never turn changed work into a replayable recipe.
+        self.expect_open = false;
+        if let Some(evidence) = &mut self.evidence {
+            evidence.amend(&said);
+        }
+        self.mark_user_input();
+        Some(self.machine.amend(&said))
     }
 
     /// Files the last task wrote, with full paths, as far as they carry a name it used.
@@ -761,10 +794,16 @@ impl Planner {
     async fn recipe_inner(&mut self, recipe: &Recipe, params: &[(String, String)]) -> TaskOutcome {
         let _ = self.machine.start();
         let mut first = true;
+        self.routine_steps.clear();
         let mut pending_expect: Option<(u32, crate::recipe::ElementSelector)> = None;
         for (index, step) in recipe.steps.iter().enumerate() {
             if let Some(outcome) = self.interruption().await {
                 return outcome;
+            }
+            if self.has_said() {
+                return TaskOutcome::Failed {
+                    reason: "you changed the task while a saved routine ran".to_owned(),
+                };
             }
             let line = u32::try_from(index + 1).unwrap_or(u32::MAX);
             let prefetched = if first {
@@ -908,7 +947,7 @@ impl Planner {
                 outcome: outcome.clone(),
             });
             match outcome {
-                ActionOutcome::Ok | ActionOutcome::Simulated => {}
+                ActionOutcome::Ok | ActionOutcome::Simulated => self.routine_steps.push(text),
                 ActionOutcome::Stale => {
                     return TaskOutcome::Failed {
                         reason: format!("recipe step {line}: the screen changed"),
@@ -993,6 +1032,13 @@ impl Planner {
         )
         .with_review(self.config.review_done && matches!(mode, Mode::Background | Mode::Drive))
         .with_language(self.config.language);
+        let ran = std::mem::take(&mut self.routine_steps);
+        if !ran.is_empty() {
+            self.machine.add_note(format!(
+                "a saved routine already ran these steps, do not repeat them: {}",
+                ran.join("; ")
+            ));
+        }
         self.target_hwnd = self.initial_hwnd;
         self.gate.start_task(task);
         if let Some(evidence) = &mut self.evidence {
@@ -1062,6 +1108,10 @@ impl Planner {
                     .unwrap_or_else(|| TaskOutcome::Failed {
                         reason: "the task timed out".to_owned(),
                     });
+            }
+            if let Some(effects) = self.take_said() {
+                queue = effects.into();
+                continue;
             }
             match effect {
                 Effect::Finish(outcome) => return outcome,
@@ -1185,6 +1235,10 @@ impl Planner {
                             continue;
                         }
                     };
+                    if let Some(effects) = self.take_said() {
+                        queue.extend(effects);
+                        continue;
+                    }
                     queue.extend(self.machine.on_event(TaskEvent::Verified { met, reason }));
                 }
                 other => {
@@ -1217,15 +1271,20 @@ impl Planner {
 
     fn offer_interruption(&self, cancel: &CancellationToken) -> Option<crate::steering::Waiting> {
         let tree = &self.machine.observation()?.tree;
-        if tree.hwnd == 0 || tree.pid == 0 || self.target_hwnd != Some(tree.hwnd) || self.switched {
-            return None;
-        }
-        Some(self.steering.as_ref()?.arm(cancel))
+        let park = tree.hwnd != 0
+            && tree.pid != 0
+            && self.target_hwnd == Some(tree.hwnd)
+            && !self.switched;
+        Some(self.steering.as_ref()?.arm(cancel, park))
     }
 
     fn after_interruption(&mut self, run_cancel: &CancellationToken) -> Vec<Effect> {
         if run_cancel.is_cancelled() || (self.killed)() {
             return self.machine.on_event(TaskEvent::Killed);
+        }
+        // No other task ran in between, so the window needs no second look.
+        if let Some(effects) = self.take_said() {
+            return effects;
         }
         self.resume_target = self.target_hwnd;
         self.front = None;
@@ -1289,6 +1348,10 @@ impl Planner {
                 if (self.killed)() {
                     cancel.cancel();
                     return self.machine.on_event(TaskEvent::Killed);
+                }
+                if let Some(effects) = self.take_said() {
+                    cancel.cancel();
+                    return effects;
                 }
                 let waiting = self.offer_interruption(&cancel);
                 let event = tokio::select! {
@@ -1409,6 +1472,14 @@ impl Planner {
             match effect {
                 Effect::Gate(envelope) => {
                     if let Some(gated) = self.check(envelope).await {
+                        if self.has_said() {
+                            let step = skynet_ir::serialize_line(gated.action());
+                            self.machine
+                                .add_note(format!("not run, because the user spoke: {step}"));
+                            if let Some(effects) = self.take_said() {
+                                return TurnControl::Stop(effects);
+                            }
+                        }
                         queue.extend(self.machine.on_event(TaskEvent::Gated(gated)));
                     } else {
                         queue.extend(self.machine.on_event(TaskEvent::ObserveFailed(
@@ -1818,7 +1889,19 @@ impl Planner {
         wait_settle(&mut changes, self.frames.as_mut(), params, start).await
     }
 
+    /// A `wait` line; it ends early when the user says something.
     async fn wait(&mut self, cond: WaitCond, timeout_ms: u32) -> (bool, String) {
+        let Some(steering) = self.steering.clone() else {
+            return self.wait_for(cond, timeout_ms).await;
+        };
+        tokio::select! {
+            biased;
+            () = steering.spoken() => (true, "the user spoke during the wait".to_owned()),
+            result = self.wait_for(cond, timeout_ms) => result,
+        }
+    }
+
+    async fn wait_for(&mut self, cond: WaitCond, timeout_ms: u32) -> (bool, String) {
         let timeout = Duration::from_millis(u64::from(timeout_ms.min(30_000)));
         match cond {
             WaitCond::Settle => {

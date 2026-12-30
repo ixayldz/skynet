@@ -123,6 +123,13 @@ impl Evidence {
         self.remember(task);
     }
 
+    /// The user changed the running task: what they said last decides what must be on disk.
+    pub(crate) fn amend(&mut self, text: &str) {
+        text.clone_into(&mut self.task);
+        self.missing_told = false;
+        self.remember(text);
+    }
+
     fn remember(&mut self, text: &str) {
         let text = text.to_lowercase();
         if self.names.len() + text.len() < NAMES_MAX && !self.names.contains(&text) {

@@ -780,6 +780,105 @@ async fn voice_interruption_discards_old_lines_and_observes_the_original_window(
 }
 
 #[tokio::test(start_paused = true)]
+async fn words_said_during_a_model_wait_change_the_running_task() {
+    let h = harness(
+        "!delay 500\ninvoke e3\n---\nfocus e2\ndone \"changed\"",
+        5,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let steering = skynet_brain::VoiceInterruption::default();
+    let mut planner = h.planner.with_interruption(steering.clone());
+    let result = {
+        let mut run = std::pin::pin!(planner.run("press Send", Mode::Background));
+        assert!(futures::poll!(&mut run).is_pending());
+        steering.say("yok, öbürü");
+        run.await
+    };
+    assert!(
+        matches!(result, TaskOutcome::Done { verified: true, .. }),
+        "{result:?}"
+    );
+    // The old answer never ran, and the words stand outside the untrusted screen.
+    let ops: Vec<_> = h.actuator.executed().iter().map(|(a, _)| a.op()).collect();
+    assert_eq!(ops, ["focus"]);
+    let text = request_text(&h.adapter.requests()[1]);
+    let said = text.find("The user says now: yok, öbürü").expect("said");
+    let screen = text.rfind("<screen").expect("screen");
+    assert!(said < screen, "{text}");
+    assert!(!text.contains("Resuming after an interruption"));
+    assert!(planner.goal().starts_with("press Send"));
+    assert!(planner.goal().ends_with("yok, öbürü"));
+    assert!(planner.recipe_for(&result, "today").is_none());
+    assert!(!steering.has_said());
+}
+
+/// Says something the first time a step is approved, highlighted or checked.
+struct TalkingConfirmer(skynet_brain::VoiceInterruption, AtomicU64);
+
+#[async_trait]
+impl Confirmer for TalkingConfirmer {
+    async fn confirm(&self, _gated: &GatedAction) -> bool {
+        // The first request is refused with new words, the second one is approved.
+        if self.1.fetch_add(1, Ordering::SeqCst) == 0 {
+            self.0.say("önce adı yaz");
+            return false;
+        }
+        true
+    }
+}
+
+#[tokio::test]
+async fn a_correction_at_a_confirmation_refuses_it_and_allows_asking_again() {
+    let h = harness(
+        "invoke e3\ndone \"early\"\n---\nfocus e2\ninvoke e3\ndone \"sent\"",
+        8,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let steering = skynet_brain::VoiceInterruption::default();
+    let confirmer = Arc::new(TalkingConfirmer(steering.clone(), AtomicU64::new(0)));
+    let mut planner = h
+        .planner
+        .with_confirmer(confirmer.clone())
+        .with_interruption(steering);
+    let outcome = planner.run("press Send", Mode::Background).await;
+    assert!(
+        matches!(outcome, TaskOutcome::Done { verified: true, .. }),
+        "{outcome:?}"
+    );
+    let ops: Vec<_> = h.actuator.executed().iter().map(|(a, _)| a.op()).collect();
+    assert_eq!(ops, ["focus", "invoke"], "the refused step ran only once");
+    assert_eq!(confirmer.1.load(Ordering::SeqCst), 2, "approval asked anew");
+}
+
+#[tokio::test(start_paused = true)]
+async fn speech_ends_a_long_wait_and_drops_the_rest_of_the_plan() {
+    let h = harness(
+        "wait ms 20000\ninvoke e3\ndone \"old\"\n---\nfocus e2\ndone \"new\"",
+        5,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let steering = skynet_brain::VoiceInterruption::default();
+    let mut planner = h.planner.with_interruption(steering.clone());
+    let started = tokio::time::Instant::now();
+    let (outcome, ()) = tokio::join!(planner.run("wait", Mode::Background), async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        steering.say("bekleme, bitir");
+    });
+    assert!(
+        matches!(outcome, TaskOutcome::Done { ref summary, .. } if summary == "new"),
+        "{outcome:?}"
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(h.actuator.executed().len(), 1, "only the new plan ran");
+}
+
+#[tokio::test(start_paused = true)]
 async fn changed_target_or_cancelled_parent_never_runs_the_parked_stream() {
     for case in ["window", "process", "document", "cancel"] {
         let mut next = observation();

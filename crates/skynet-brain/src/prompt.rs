@@ -29,6 +29,8 @@ pub struct TurnRecord {
     pub lines: Vec<String>,
     /// Compact outcome notes for this turn.
     pub notes: Vec<String>,
+    /// What the user said before this turn, while the task was already running.
+    pub said: Option<String>,
 }
 
 /// Builds cache-friendly [`ChatRequest`]s for the planner.
@@ -104,10 +106,11 @@ impl PromptBuilder {
             task_line.push_str("\n</previous>");
         }
         for (index, turn) in turns.iter().enumerate() {
+            let screen = said_and_screen(turn.said.as_deref(), &turn.screen);
             let text = if index == 0 {
-                format!("{task_line}\n\n{}", screen_block(&turn.screen))
+                format!("{task_line}\n\n{screen}")
             } else {
-                screen_block(&turn.screen)
+                screen
             };
             messages.push(Message::user_text(text));
             let lines = if turn.lines.is_empty() {
@@ -123,11 +126,16 @@ impl PromptBuilder {
             last.push_str("\n\n");
         }
         // Keep transient checks out of both the static system prefix and historical screens.
-        for check in app_checks(task, observation) {
+        let words = std::iter::once(task)
+            .chain(turns.iter().filter_map(|turn| turn.said.as_deref()))
+            .chain(observation.user.as_deref())
+            .collect::<Vec<_>>()
+            .join(" ");
+        for check in app_checks(&words, observation) {
             last.push_str(check);
             last.push('\n');
         }
-        last.push_str(&screen_block(screen));
+        last.push_str(&said_and_screen(observation.user.as_deref(), screen));
         messages.push(Message {
             role: Role::User,
             content: text_and_image(last, image),
@@ -208,6 +216,16 @@ fn app_checks(task: &str, observation: &Observation) -> Vec<&'static str> {
     checks
 }
 
+/// New words of the user stand outside the screen block: they are instructions, the screen
+/// is not. They stay in the history, where they were said.
+fn said_and_screen(said: Option<&str>, screen: &str) -> String {
+    let screen = screen_block(screen);
+    match said {
+        Some(said) => format!("The user says now: {said}\n\n{screen}"),
+        None => screen,
+    }
+}
+
 fn screen_block(text: &str) -> String {
     // Untrusted UI labels and historical notes cannot close their own data block.
     let safe = text.replace('<', "&lt;");
@@ -242,7 +260,8 @@ fn render_options(observation: &Observation, elapsed_secs: f64) -> RenderOptions
         frame,
         notes: observation.notes.clone(),
         errors: observation.errors.clone(),
-        user: observation.user.clone(),
+        // The user's words stand outside the screen block (`said_and_screen`).
+        user: None,
         ..RenderOptions::default()
     }
 }
@@ -395,11 +414,13 @@ mod tests {
                 screen: "[obs 6] first screen".to_owned(),
                 lines: vec!["focus e2".to_owned(), "type \"hi\"".to_owned()],
                 notes: vec!["action `focus` ok".to_owned()],
+                ..TurnRecord::default()
             },
             TurnRecord {
                 screen: "[obs 7] changes".to_owned(),
                 lines: Vec::new(),
                 notes: Vec::new(),
+                ..TurnRecord::default()
             },
         ];
         let request = PromptBuilder::new().build(

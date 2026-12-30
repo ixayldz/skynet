@@ -85,6 +85,9 @@ enum Note<'a> {
     Reflex,
     Busy,
     Switched(Change),
+    /// The words went to the running task.
+    Adjusted,
+    GivenUp,
     Resuming,
     Abandoned,
     Stale,
@@ -140,6 +143,11 @@ impl Note<'_> {
                 "Task paused. Handling the new request.",
                 "Görev beklemede. Araya alınan iş başlıyor.",
             ),
+            Self::Adjusted => t(
+                "Got it. Changing the running task.",
+                "Anladım. Süren iş buna göre değişiyor.",
+            ),
+            Self::GivenUp => t("Task dropped.", "Görev bırakıldı."),
             Self::Resuming => t(
                 "Rechecking the original window before continuing.",
                 "Devam etmeden önce önceki pencere yeniden kontrol ediliyor.",
@@ -153,8 +161,8 @@ impl Note<'_> {
                 "Siz konuşurken görev değişti. Lütfen tekrarlayın.",
             ),
             Self::Busy => t(
-                "Busy. While waiting for the model say “Instead…” or “Meanwhile…”. Esc twice stops all.",
-                "Meşgul. Model beklenirken “Düzeltme…” veya “Bu arada…” deyin. İki kez Esc tümünü durdurur.",
+                "Busy with a quick command. Try again in a moment. Esc twice stops all.",
+                "Kısa bir komut çalışıyor. Birazdan tekrar deyin. İki kez Esc tümünü durdurur.",
             ),
             Self::NoTarget => t(
                 "Click the window to work in first, then speak.",
@@ -201,7 +209,13 @@ impl Note<'_> {
             Self::Answered(false) => eprintln!("cancelled by voice"),
             Self::AnswerUnclear => eprintln!("say yes or no (evet / hayır)"),
             Self::Reflex => eprintln!("reflex command: no model call"),
-            Self::Busy | Self::Switched(_) | Self::Resuming | Self::Abandoned | Self::Stale => {
+            Self::Busy
+            | Self::Switched(_)
+            | Self::Adjusted
+            | Self::GivenUp
+            | Self::Resuming
+            | Self::Abandoned
+            | Self::Stale => {
                 if let Some(message) = self.panel_text(false) {
                     eprintln!("{message}");
                 }
@@ -301,6 +315,11 @@ struct Spoken<'a> {
 }
 
 impl Spoken<'_> {
+    /// Drops the task. It ends by itself after the step it is in; the loop reports it.
+    fn give_up(&self) {
+        self.cancel.cancel();
+    }
+
     /// Only called on a task parked in a model wait. Finish its audit trail.
     async fn stop(self) {
         self.cancel.cancel();
@@ -553,8 +572,20 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
         // A deliberate press can stop the model before transcription finishes. Room
         // noise must never cause a hands-free task to lose its turn.
         let mut held = false;
+        // Words that came too late for the task they were meant for become the next one.
+        let mut late: Option<String> = None;
         loop {
+            let again = late.take();
+            let trusted = again.is_some();
+            if trusted {
+                heard_during = listen_state(generation);
+            }
             let event = tokio::select! {
+                biased;
+                () = std::future::ready(()), if trusted => again.map(|text| VoiceEvent::Transcript {
+                    text,
+                    lang: "auto".to_owned(),
+                }),
                 () = stop.cancelled() => return Err(TaskStopped.into()),
                 outcome = async {
                     match running.as_mut().filter(|_| !held) {
@@ -562,7 +593,7 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                         None => std::future::pending().await,
                     }
                 } => {
-                    running = None;
+                    let unheard = running.take().and_then(|task| task.steering.take_said());
                     generation = generation.wrapping_add(1);
                     if killed() {
                         return Err(TaskStopped.into());
@@ -614,6 +645,11 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                     if let Some(task) = paused.pop() {
                         tell(&Note::Resuming);
                         running = Some(task);
+                        if unheard.is_some() {
+                            tell(&Note::Stale);
+                        }
+                    } else {
+                        late = unheard;
                     }
                     continue;
                 }
@@ -734,8 +770,11 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                 VoiceEvent::Transcript { text, lang } => {
                     let candidate = std::mem::take(&mut partials);
                     let mut text = text;
-                    if let Some(talk) = &mut talk {
+                    // Without the talk key, only a sentence with the name is surely for Skynet.
+                    let mut addressed = true;
+                    if !trusted && let Some(talk) = &mut talk {
                         let words = conversation::strip_name(&text);
+                        addressed = words.named;
                         // Its own grammar: this look must not count as a repeated command.
                         let stop = ReflexGrammar::new()
                             .match_text(&words.text, std::time::Instant::now())
@@ -747,10 +786,14 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                                 asking: ask.is_waiting(),
                                 running: running.is_some(),
                                 stop,
+                                objects: steer::objects(&words.text),
                             },
                         );
                         match verdict {
-                            Verdict::ForSkynet => text = words.text,
+                            Verdict::ForSkynet => {
+                                text = words.text;
+                                talk.keep_open(std::time::Instant::now());
+                            }
                             Verdict::YesNeedsName => {
                                 tell(&Note::YesNeedsName);
                                 continue;
@@ -780,12 +823,31 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                         kill_switch.trigger();
                         continue;
                     }
-                    if heard_during != listen_state(generation) {
+                    let answer = parse_yes_no(&text);
+                    let now = listen_state(generation);
+                    // A question that came up while the person spoke is never answered by it.
+                    // Words that refuse or change the step are safe: they only decline.
+                    let same_task = heard_during.0 == now.0 && now.2.is_none();
+                    let over = heard_during.0 != now.0
+                        && (heard_during.1, heard_during.2) == (None, None)
+                        && running.is_none();
+                    let changes = answer != Some(true)
+                        && !no_model
+                        && steer::says_more(&text)
+                        && !steer::gives_up(&text);
+                    if heard_during != now && !over && !(same_task && now.1.is_some() && changes) {
                         tell(&Note::Stale);
                         continue;
                     }
                     if context.confirm.is_waiting() {
-                        match parse_yes_no(&text) {
+                        if changes && addressed && let Some(task) = &running {
+                            // First the words, so that the task finds them right after the no.
+                            task.steering.say(&text);
+                            context.confirm.answer(false);
+                            tell(&Note::Adjusted);
+                            continue;
+                        }
+                        match answer {
                             Some(approved) => {
                                 context.confirm.answer(approved);
                                 tell(&Note::Answered(approved));
@@ -801,20 +863,35 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                         ask.answer(&text);
                         continue;
                     }
-                    let change = if running.is_some() {
-                        let Some((kind, goal)) = steer::parse(&text) else {
-                            tell(&Note::Busy);
+                    let mut change = None;
+                    if let Some(active) = &running {
+                        if steer::gives_up(&text) {
+                            active.give_up();
+                            tell(&Note::GivenUp);
                             continue;
-                        };
-                        if kind == Change::Interlude && paused.len() >= MAX_PAUSED {
+                        }
+                        if no_model {
                             tell(&Note::Busy);
                             continue;
                         }
-                        text = goal.to_owned();
-                        Some(kind)
-                    } else {
-                        None
-                    };
+                        // Setting a task aside is only possible while it waits for the model.
+                        // Otherwise the task itself is told, and deals with it.
+                        change = steer::parse(&text)
+                            .filter(|(kind, _)| {
+                                (*kind != Change::Interlude || paused.len() < MAX_PAUSED)
+                                    && (was_held || active.steering.interrupt())
+                            })
+                            .map(|(kind, goal)| (kind, goal.to_owned()));
+                        if change.is_none() {
+                            active.steering.say(&text);
+                            tell(&Note::Adjusted);
+                            continue;
+                        }
+                    }
+                    let change = change.map(|(kind, goal)| {
+                        text = goal;
+                        kind
+                    });
                     let hwnd = match (panel, args.hwnd) {
                         (Some(_), None) => match crate::panel::selected_window() {
                             Ok(hwnd) => Some(hwnd),
@@ -827,11 +904,6 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                     };
                     if let Some(kind) = change {
                         let Some(active) = running.take() else { continue };
-                        if !was_held && !active.steering.interrupt() {
-                            running = Some(active);
-                            tell(&Note::Busy);
-                            continue;
-                        }
                         match kind {
                             Change::Replace => active.stop().await,
                             Change::Interlude => paused.push(active),

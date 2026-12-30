@@ -671,6 +671,14 @@ impl TaskContext {
                             );
                         }
                         match outcome {
+                            // The user changed the task: the planner goes on from here and
+                            // knows which steps already ran.
+                            TaskOutcome::Failed { .. } | TaskOutcome::Done { .. }
+                                if planner.has_said() && !self.no_model =>
+                            {
+                                used_recipe = false;
+                                planner.run(task, mode).await
+                            }
                             // A live replay may have partially succeeded. Never repeat it automatically.
                             TaskOutcome::Failed { reason } if !live && !self.no_model => {
                                 eprintln!("recipe failed ({reason}); asking the planner instead");
@@ -720,7 +728,7 @@ impl TaskContext {
         }
         eprintln!("run log: {}", self.paths.run_file(&session).display());
         if self.conversation && planned && !cancel.is_cancelled() {
-            crate::memory::remember(task, mode, &outcome);
+            crate::memory::remember(planner.goal(), mode, &outcome);
         }
         Ok(outcome)
     }

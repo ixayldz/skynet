@@ -1,4 +1,80 @@
-//! Explicit changes of goal in a running spoken session. No partial transcripts.
+//! What a sentence means while a task runs. Only two things are decided by fixed words:
+//! giving the task up, and setting it aside or replacing it. Everything else goes to the
+//! running planner as it was said, because only it knows what "the other one" is.
+//! No partial transcripts.
+
+/// Lowercase words without punctuation.
+fn words(text: &str) -> Vec<String> {
+    text.replace('İ', "i")
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The whole sentence only gives the running task up ("boş ver", "never mind"). The
+/// session goes on; "dur" and "stop" still stop everything.
+pub(crate) fn gives_up(text: &str) -> bool {
+    matches!(
+        words(text).join(" ").as_str(),
+        "vazgeç"
+            | "vazgeçtim"
+            | "tamam vazgeçtim"
+            | "yok vazgeçtim"
+            | "boşver"
+            | "boş ver"
+            | "bırak"
+            | "bunu bırak"
+            | "iptal"
+            | "iptal et"
+            | "bunu iptal et"
+            | "görevi iptal et"
+            | "cancel"
+            | "cancel it"
+            | "cancel that"
+            | "cancel the task"
+            | "never mind"
+            | "nevermind"
+            | "forget it"
+    )
+}
+
+/// Sounds like an objection to what is happening. In a room with other people, only such a
+/// sentence may change a running task without Skynet's name.
+pub(crate) fn objects(text: &str) -> bool {
+    let words = words(text);
+    let starts = |phrase: &[&str]| {
+        words.len() > phrase.len() && words.iter().zip(phrase).all(|(word, want)| word == want)
+    };
+    gives_up(text)
+        || parse(text).is_some()
+        || [
+            &["yok"][..],
+            &["hayır"],
+            &["dur"],
+            &["bekle"],
+            &["öyle", "değil"],
+            &["o", "değil"],
+            &["onu", "değil"],
+            &["geri", "al"],
+            &["yanlış"],
+            &["no"],
+            &["wait"],
+            &["not", "that"],
+            &["undo"],
+            &["wrong"],
+        ]
+        .iter()
+        .any(|phrase| starts(phrase))
+        || matches!(words.join(" ").as_str(), "geri al" | "undo" | "undo that")
+}
+
+/// Enough words to be a correction, not a badly heard "yes".
+pub(crate) fn says_more(text: &str) -> bool {
+    words(text).len() > 1
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Change {
     Replace,
@@ -42,6 +118,51 @@ pub(crate) fn parse(text: &str) -> Option<(Change, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn giving_up_needs_the_whole_sentence() {
+        for text in [
+            "Vazgeçtim.",
+            "boş ver",
+            "İptal et!",
+            "Never mind.",
+            "cancel that",
+        ] {
+            assert!(gives_up(text), "{text}");
+        }
+        for text in [
+            "iptal düğmesine bas",
+            "vazgeçtim, Ada yaz",
+            "dur",
+            "cancel the meeting",
+        ] {
+            assert!(!gives_up(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn objections_are_told_apart_from_room_talk() {
+        for text in [
+            "Yok, öbürü",
+            "Dur, geri al",
+            "geri al",
+            "Öyle değil, daha büyük",
+            "No, the other one",
+            "Boş ver",
+            "Bunun yerine Word aç",
+        ] {
+            assert!(objects(text), "{text}");
+        }
+        for text in [
+            "akşama ne yiyoruz",
+            "yok",
+            "notlar nerede",
+            "normal bir gün",
+        ] {
+            assert!(!objects(text), "{text}");
+        }
+        assert!(says_more("evet ama önce konuyu yaz") && !says_more("Evit."));
+    }
 
     #[test]
     fn only_delimited_prefixes_change_a_running_task() {

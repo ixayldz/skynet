@@ -25,6 +25,14 @@ use crate::task::{Effect, TaskEvent, TaskLimits, TaskOutcome, TaskState};
 pub struct TaskMachine {
     state: TaskState,
     task: String,
+    /// The task with everything the user changed while it ran.
+    goal: String,
+    /// Said during the task, for the next observation.
+    said: Option<String>,
+    /// Said before the turn being planned.
+    current_said: Option<String>,
+    /// The turn limit counts from here: the user's new words start a new budget.
+    turn_base: u32,
     mode: Mode,
     model_id: String,
     caps: Capabilities,
@@ -87,9 +95,14 @@ impl TaskMachine {
         limits: TaskLimits,
         prompt: PromptBuilder,
     ) -> Self {
+        let task = task.into();
         Self {
             state: TaskState::Idle,
-            task: task.into(),
+            goal: task.clone(),
+            task,
+            said: None,
+            current_said: None,
+            turn_base: 0,
             mode,
             model_id: model_id.into(),
             caps,
@@ -157,10 +170,10 @@ impl TaskMachine {
         self.state
     }
 
-    /// The user's task.
+    /// The user's task, with what they changed while it ran.
     #[must_use]
     pub fn task(&self) -> &str {
-        &self.task
+        &self.goal
     }
 
     /// Execution mode.
@@ -285,6 +298,9 @@ impl TaskMachine {
     fn on_observation(&mut self, mut observation: Observation) -> Vec<Effect> {
         observation.notes.extend(self.notes.iter().cloned());
         observation.errors.extend(self.errors.iter().cloned());
+        if let Some(said) = self.said.take() {
+            observation.user = Some(said);
+        }
         self.observation = Some(observation);
         self.look_requested = false;
         self.last_action_pixel = false;
@@ -305,8 +321,13 @@ impl TaskMachine {
                 screen: std::mem::take(&mut self.current_screen),
                 lines: std::mem::take(&mut self.current_lines),
                 notes: std::mem::take(&mut self.notes),
+                said: self.current_said.take(),
             });
         }
+        self.current_said = self
+            .observation
+            .as_ref()
+            .and_then(|observation| observation.user.clone());
         if let Some(observation) = &self.observation {
             self.current_screen = crate::prompt::render_screen(
                 observation,
@@ -320,7 +341,7 @@ impl TaskMachine {
         self.parse_errors = 0;
         self.turn_actions = 0;
         self.turn += 1;
-        if self.turn > self.limits.max_turns {
+        if self.turn - self.turn_base > self.limits.max_turns {
             return self.fail("the task exceeded the maximum number of planner turns");
         }
         self.state = TaskState::Planning;
@@ -657,6 +678,38 @@ impl TaskMachine {
         self.approved_before_pause = self.approved.len();
         self.notes.push("Resuming after an interruption. Check this fresh screen and the earlier outcomes. Continue only unfinished work. Never repeat a completed step. Ask if uncertain.".into());
         self.last_sent_tree = None;
+        self.state = TaskState::Observing;
+        vec![Effect::Observe {
+            include_frame: self.include_frame(),
+        }]
+    }
+
+    /// The user said something while the task runs: it changes the goal, and the rest of the
+    /// old plan is dropped. Outcomes of finished steps stay known. Every step still passes the
+    /// gate, so what was approved before is asked again.
+    pub(crate) fn amend(&mut self, text: &str) -> Vec<Effect> {
+        if self.outcome.is_some() {
+            return Vec::new();
+        }
+        self.goal
+            .push_str("\nThe user then said (this counts more than the text before it): ");
+        self.goal.push_str(text);
+        match &mut self.said {
+            Some(said) => {
+                said.push('\n');
+                said.push_str(text);
+            }
+            None => self.said = Some(text.to_owned()),
+        }
+        self.pending_confirm = None;
+        self.pending_line = None;
+        self.declined.clear();
+        self.approved.clear();
+        self.approved_before_pause = 0;
+        self.verification_retries = 0;
+        self.empty_turns = 0;
+        self.loop_guard = LoopGuard::new();
+        self.turn_base = self.turn;
         self.state = TaskState::Observing;
         vec![Effect::Observe {
             include_frame: self.include_frame(),

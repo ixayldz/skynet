@@ -208,6 +208,7 @@ fn measure() -> BTreeMap<String, f64> {
             screen: screen.clone(),
             lines: vec![format!("invoke e{}", i + 3), "type \"hello\"".to_owned()],
             notes: vec!["action ok".to_owned()],
+            said: None,
         })
         .collect();
     let builder = PromptBuilder::new();

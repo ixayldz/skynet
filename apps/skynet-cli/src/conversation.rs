@@ -31,6 +31,8 @@ pub(crate) struct Now {
     pub running: bool,
     /// The sentence is a stop command.
     pub stop: bool,
+    /// The sentence objects to what is happening ("yok, öbürü").
+    pub objects: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -87,7 +89,7 @@ impl Conversation {
         if words.named && words.text.is_empty() {
             return Verdict::Called;
         }
-        let expected = words.named || (self.in_time && (now.asking || !now.running));
+        let expected = words.named || (self.in_time && (now.asking || !now.running || now.objects));
         if expected {
             Verdict::ForSkynet
         } else {
