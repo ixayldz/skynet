@@ -95,6 +95,20 @@ impl Prefetcher {
         *self.pointer.lock().unwrap_or_else(PoisonError::into_inner) = crate::desktop::cursor_pos();
     }
 
+    /// A start without anything prepared; what was prepared stays for the final transcript.
+    pub(crate) fn blank(&self) -> VoiceStart {
+        VoiceStart {
+            steering: Default::default(),
+            separate_goal: false,
+            early_run: false,
+            already: None,
+            speculative: None,
+            pointer: None,
+            prefetched: None,
+            clocks: VoiceClocks::default(),
+        }
+    }
+
     /// The final transcript arrived: hand over what is ready and the voice clocks.
     pub(crate) fn take(&self) -> VoiceStart {
         let final_transcript_at = now_ms();
@@ -112,6 +126,8 @@ impl Prefetcher {
         VoiceStart {
             steering: Default::default(),
             separate_goal: false,
+            early_run: false,
+            already: None,
             speculative: None,
             pointer: self
                 .pointer

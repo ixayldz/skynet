@@ -896,6 +896,22 @@ async fn an_open_window_is_read_only_when_the_user_agrees() {
 }
 
 #[tokio::test]
+async fn a_step_that_ran_during_speech_is_told_and_never_recorded() {
+    let h = harness(
+        "focus e2\ndone \"ok\"",
+        6,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner.with_already(Some("open \"notepad\"".to_owned()));
+    let outcome = planner.run("open notepad and look", Mode::Background).await;
+    let first = request_text(&h.adapter.requests()[0]);
+    assert!(first.contains("already ran while the user was still speaking"));
+    assert!(planner.recipe_for(&outcome, "today").is_none());
+}
+
+#[tokio::test]
 async fn an_unknown_window_name_is_told_without_asking_the_user() {
     let h = harness(
         "switch \"mail\"\n---\nfocus e2\ndone \"ok\"",

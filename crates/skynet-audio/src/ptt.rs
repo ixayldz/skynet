@@ -14,6 +14,8 @@ use crate::vad::{SpeechModel, VadConfig, speech_span};
 
 /// Holds shorter than this are taps, not recordings.
 pub const TAP_MS: u64 = 250;
+/// Most previews of one hold; each one is a paid recognition of everything said so far.
+pub const MAX_PREVIEWS: u32 = 3;
 /// Padding kept around the speech when trimming.
 const TRIM_PAD_MS: u32 = 200;
 
@@ -130,7 +132,8 @@ impl PushToTalk {
         }
     }
 
-    /// Enable one preview per hold. The host must authorize it after each `Listening` event.
+    /// Enable previews, at most [`MAX_PREVIEWS`] per hold. The host must authorize each one:
+    /// after `Listening`, and again after a `Preview` when it wants to hear more.
     #[must_use]
     pub fn with_preview(mut self, permission: Arc<AtomicBool>) -> Self {
         self.preview = Some(permission);
@@ -148,6 +151,7 @@ impl PushToTalk {
         let mut open: Option<(Box<dyn Recording>, u64, Instant)> = None;
         let mut previews = tokio::task::JoinSet::new();
         let mut scheduled = false;
+        let mut left = 0;
         loop {
             let signal = tokio::select! {
                 biased;
@@ -159,6 +163,7 @@ impl PushToTalk {
                     if let Some(Ok(Some(text))) = result {
                         let _ = events.try_send(VoiceEvent::Preview(text));
                     }
+                    scheduled = open.is_some() && left > 0;
                     continue;
                 }
                 () = tokio::time::sleep(Duration::from_millis(1500)), if scheduled => {
@@ -166,6 +171,7 @@ impl PushToTalk {
                     if let Some((recording, start, _)) = &open
                         && self.preview.as_ref().is_some_and(|p| p.swap(false, Ordering::AcqRel))
                     {
+                        left -= 1;
                         let (samples, dropped) = recording.read_since(*start);
                         if dropped == 0 {
                             previews.spawn(recognize_prefix(
@@ -188,6 +194,7 @@ impl PushToTalk {
                             if let Some(permission) = &self.preview {
                                 permission.store(false, Ordering::Release);
                                 scheduled = true;
+                                left = MAX_PREVIEWS;
                             }
                             let stt = Arc::clone(&self.stt);
                             tokio::spawn(async move { stt.warm().await });

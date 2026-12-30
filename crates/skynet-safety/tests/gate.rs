@@ -181,8 +181,8 @@ fn all_actions() -> Vec<Action> {
 }
 
 #[test]
-fn there_are_31_sample_actions() {
-    assert_eq!(all_actions().len(), 31);
+fn there_are_33_sample_actions() {
+    assert_eq!(all_actions().len(), 33);
 }
 
 #[test]

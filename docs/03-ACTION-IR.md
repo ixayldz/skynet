@@ -34,6 +34,7 @@ pub enum Action {
     Click  { at: Point, button: MouseButton, count: u8 },   // count 1..=3
     Move   { at: Point },
     Drag   { from: Point, to: Point, button: MouseButton },
+    Draw   { points: Vec<Point>, closed: bool, straight: bool }, // one left-button stroke, 2..=64 points; Drive only
     Scroll { at: Option<Point>, dx: i32, dy: i32 },          // wheel notches; +dy = up, +dx = right (same as ScrollEl)
     Type   { text: String },                                 // Unicode into focused element
     Keys   { chord: Vec<Key> },                              // e.g. [Ctrl, T]
@@ -42,6 +43,7 @@ pub enum Action {
 
     // ---- system ----
     Open  { target: String },                        // app name, path, folder, URL
+    Switch { window: String },                       // go on in an open window, by app name or title words; 06-SAFETY §2
     Mcp   { server: String, tool: String, args: String },  // MCP tool call (T5.7); args = JSON object text
     Wait  { cond: WaitCond, timeout_ms: u32 },       // max 30_000
 
@@ -108,6 +110,8 @@ action    = "invoke" ws el
           | "click" ws int ws int [ ws button ] [ ws "x" digit ]
           | "move" ws int ws int
           | "drag" ws int ws int ws int ws int [ ws button ]
+          | "draw" ws int ws int ws int ws int { ws int ws int } { ws ( "closed" | "straight" ) }
+          | "switch" ws string
           | "type" ws string
           | "keys" ws chord
           | "hold" ws key | "release" ws key

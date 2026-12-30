@@ -23,11 +23,14 @@ pub struct Verdict { pub kind: VerdictKind, pub reason: String, pub rule_id: Opt
 4a. **Built-in confirmations** (§3a) — sending, deleting, paying, Enter in message fields. A user rule that matched
    in step 4 wins over them.
 5. **Risk score** (decider, async, parallel with streaming): `risk >= threshold (0.7)` → Confirm.
+4b. **Open windows** (`switch`, T7.28): Confirm (`window:read`) with the title shown to the user, before anything in that
+    window is read. Protected windows and user rules are checked against the found window first. A window this task has
+    already read needs no second question. MCP callers cannot switch.
 5a. **MCP tools** (`mcp server.tool {…}`, T5.7): Confirm (`mcp:confirm`) unless the tool is in that server's `allow`
    list in `[mcp.servers.<name>]`; tool annotations from servers (e.g. `readOnlyHint`) are never trusted for this.
 6. Default: Allow.
 
-`confirmations = false` in settings turns every **Confirm** into **Allow** except those from hard rules or credential
+`confirmations = false` in settings turns every **Confirm** into **Allow** except `window:read` and those from hard rules or credential
 entry. Deny is never relaxed.
 
 ## 2. Hard deny rules (compiled in)

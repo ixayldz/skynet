@@ -59,6 +59,7 @@ This keeps the brain fully testable with fakes on any OS (`cargo test` works wit
 pub trait Perceiver: Send + Sync {            // impl: skynet-uia + skynet-capture (runtime glues them)
     async fn observe(&self, req: ObserveRequest) -> Result<Observation>;
     fn subscribe_changes(&self) -> broadcast::Receiver<UiChange>;     // for settle detection
+    async fn find_window(&self, name: &str) -> Result<(LiveFocus, usize), String>; // for `switch`; reads no content
     async fn live_focus(&self) -> Option<LiveFocus>;                  // foreground window + focused element, now
 }
 pub trait Actuator: Send + Sync {             // impl: skynet-input + skynet-uia element actions

@@ -141,6 +141,11 @@ Ribbon buttons (Paint) report no runtime id. When it is empty both times, the na
 - Click: move, down, up (count times, with 30 ms between for double-click). Wheel: `MOUSEEVENTF_WHEEL`, `mouseData`
   = notches × `WHEEL_DELTA` (120); horizontal `MOUSEEVENTF_HWHEEL`.
 - Drag: down at `from`, move in 8 steps to `to` over 120 ms, up.
+- Draw (`stroke.rs`): one press, then a position about every 6 px (3 ms apart, 2000 at most) along a Catmull-Rom curve
+  through the points, or along straight lines. Every position is checked to still be on the target window; the stroke
+  stops and the button is released when it is not, or when the kill switch fires.
+- Switch (`windows_list.rs`): lists the windows Alt+Tab offers, front-most first, without Skynet's own. The titles are
+  compared on this computer. The model learns only whether one fits and how many others do.
 
 ### Background-mode pixel input
 - Pixel actions in Background mode use `PostMessageW` to the window under the point (`WindowFromPoint` →

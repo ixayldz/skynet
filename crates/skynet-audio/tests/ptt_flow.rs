@@ -155,6 +155,12 @@ async fn authorized_preview_precedes_key_up_and_never_replaces_final_stt() {
     );
     assert_eq!(got.lock().unwrap().len(), 1);
     assert!(!permission.load(Ordering::Acquire));
+    // Without a new permission nothing more is recognized; with one, the prefix is heard again.
+    let quiet = tokio::time::timeout(Duration::from_millis(300), events.recv()).await;
+    assert!(quiet.is_err());
+    permission.store(true, Ordering::Release);
+    let more = tokio::time::timeout(Duration::from_secs(8), events.recv()).await;
+    assert!(matches!(more, Ok(Some(VoiceEvent::Preview(_)))));
     tx.send(PttSignal::Up).await.unwrap();
     drop(tx);
     task.await.unwrap();
@@ -166,7 +172,7 @@ async fn authorized_preview_precedes_key_up_and_never_replaces_final_stt() {
         events.recv().await,
         Some(VoiceEvent::Transcript { .. })
     ));
-    assert_eq!(got.lock().unwrap().len(), 2);
+    assert_eq!(got.lock().unwrap().len(), 3);
     assert_eq!(events.recv().await, None);
 }
 

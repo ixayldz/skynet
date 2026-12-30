@@ -93,13 +93,13 @@ impl Panel {
             });
             if !self.no_model {
                 ui.checkbox(&mut self.early_voice, t(
-                    "Plan while I speak",
-                    "Konuşurken planla",
+                    "Start while I speak",
+                    "Konuşurken başla",
                 ));
                 if self.early_voice {
                     ui.label(t(
-                        "May send one extra audio clip to speech recognition and early text and screen context to the decision and planning models. Extra charges may apply. Actions wait for release and final transcription.",
-                        "Ses tanıma servisine bir ek kayıt, karar ve planlama modellerine geçici metin ve ekran bilgisi gönderilebilir. Ek ücret olabilir. İşlem tuşu bıraktıktan ve metin kesinleştikten sonra başlar.",
+                        "May send up to three extra audio clips to speech recognition and early text and screen context to the decision and planning models. Extra charges may apply. Opening a known app and scrolling can start while you speak. Everything else waits for release and the final text.",
+                        "Ses tanıma servisine en çok üç ek kayıt, karar ve planlama modellerine geçici metin ve ekran bilgisi gönderilebilir. Ek ücret olabilir. Bilinen bir programı açma ve kaydırma siz konuşurken başlayabilir. Diğer her şey tuşu bırakmanızı ve metnin kesinleşmesini bekler.",
                     ));
                 }
             }
@@ -112,8 +112,8 @@ impl Panel {
         if !self.no_model {
             ui.collapsing(t("Change a running task", "Çalışan görevi değiştir"), |ui| {
                 ui.label(t(
-                    "While waiting for the model, say “Skynet, instead, open Word” to replace the task or “Skynet, meanwhile, tell me the time” to come back after the answer. Give a complete request. Previous actions stay in effect.",
-                    "Modeli beklerken görevi değiştirmek için “Skynet, düzeltme, Word’ü aç” deyin. Araya iş almak için “Skynet, bu arada saati söyle” deyin. İsteği tam söyleyin. Önceki adımlar geri alınmaz.",
+                    "Just say what should change: “no, make it blue”, “also add the date”, “never mind”. Without a talk key, add the name Skynet. For a side request say “Skynet, meanwhile, tell me the time”. Previous actions stay in effect.",
+                    "Neyin değişeceğini söylemeniz yeter: “hayır, mavi olsun”, “bir de tarihi ekle”, “vazgeç”. Tuşsuz sohbette Skynet adını da söyleyin. Araya iş almak için “Skynet, bu arada saati söyle” deyin. Önceki adımlar geri alınmaz.",
                 ));
             });
         }

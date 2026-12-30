@@ -36,7 +36,7 @@ The coding agent updates this file after **every** task. Legend: `[ ]` todo · `
   setup, confirm, start Skynet from Start, exit from the tray, rerun and choose Yes to replace.
   Reopen and exit, then choose No and confirm removal. Check that the shortcut is gone and the
   profile survives. No signing identity was found in either Windows personal certificate store.
-- [m] T7.20 Opt in to **Plan while I speak** for one push-to-talk session. In dry run hold the key
+- [m] T7.20 Opt in to **Start while I speak** for one push-to-talk session. In dry run hold the key
   for over three seconds and revise the command mid-sentence. Release and check that only the final
   request is used. Repeat without the option and check the provider request count. No microphone
   or billed provider trial has been run here.

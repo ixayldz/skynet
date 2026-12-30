@@ -30,11 +30,16 @@ Fixes from live trials with DeepSeek in real programs ([results and limits](docs
 The [offline Windows setup](docs/RELEASE.md) adds a Start menu shortcut for the current user.
 In Settings, **Connect your AI client** registers Skynet tools with an external MCP host.
 Your host controls account and model access, and can see screen data even in dry run.
-[Connection guide](docs/10-CONFIG.md#client-connections). In push-to-talk, **Plan while I speak**
-can send an extra audio clip and model requests. Actions wait for the final transcript.
+[Connection guide](docs/10-CONFIG.md#client-connections). In push-to-talk, **Start while I speak**
+can send up to three extra audio clips and model requests. Opening a known app and scrolling can start
+before you finish. Every other action waits for the final transcript.
 Select a run in History to inspect its timeline or copy Markdown, HTML or JSON without task text or arguments.
 
-While waiting for a planner reply, say “Skynet, instead, open Word” to replace the task or “Skynet,
+While a task runs, just say what should change: “no, make it blue”, “also add the date”, “never mind”.
+In a hands-free session add the name. To go on in a window that is already open, name it. Skynet shows its
+title and asks before reading it. In Drive mode it draws circles and curves in one stroke.
+
+For a separate request while waiting for a planner reply, say “Skynet, instead, open Word” to replace the task or “Skynet,
 meanwhile, summarize this window” to pause and return after success. Give a complete request. Earlier
 actions stay in effect. Up to three tasks can wait. Esc twice stops the session. See [voice limits](docs/08-AUDIO.md).
 Choose **What is this?** on the Task page, keep the panel focused, point at a control and press F8

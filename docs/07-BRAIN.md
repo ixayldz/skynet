@@ -172,15 +172,27 @@ clicking. Use separate cell edits and check the result.
 - The final transcript and current request must match before any draft output is read.
 
 The CLI prefetches on press. For opt-in early planning set `SKYNET_SPECULATIVE_START=1` with a model
-decider and `listen --run`, or check **Plan while I speak** for one panel session. With the panel
+decider and `listen --run`, or check **Start while I speak** for one panel session. With the panel
 opt-in and no model decider configured, the planner model scores completeness for this preview only.
 Both paths require `brain.speculative_start`, push-to-talk, private mode off and no MCP tools.
-One speech preview can start the completeness check before release. Without a preview, streaming
+The first speech preview can start the completeness check before release. Without a preview, streaming
 transcription can still trigger it after release following 300 ms without another delta. Each
 utterance permits at most one speculative completeness check (800 ms) and one speculative planner turn.
 Skynet holds the unopened response stream. Only a matching final transcript and identical first-turn request
-can reuse it. Parsing, safety checks, confirmation and execution all happen after the final transcript.
+can reuse it. Parsing, safety checks, confirmation and execution of a plan all happen after the final transcript.
 A mismatch, timeout or changed context falls back to ordinary planning.
+
+**Early step (T7.29).** With the same opt-in, up to three previews per hold are looked at by `reflex::early_step`, without
+a model. It accepts one step only: open a known app, or scroll, and only when a joining word or mark after it shows that
+the step was said completely ("Not defterini aç ve …"). It goes through the gate with a confirmer that refuses, so a step
+that needs a yes does not run early. The final transcript then runs with a note that this step is done. A changed mind
+does not undo it: the app stays open. Typing, clicking, sending, deleting, files and web pages never start early.
+
+### Words said while a task runs (T7.27)
+`VoiceInterruption::say` hands a sentence to the running planner. The model request in flight is cancelled, the rest of
+the old plan is dropped, and the next prompt has the words as "The user says now: …", outside the untrusted `<screen>`
+block. Earlier approvals and refusals no longer count and the turn budget starts again. The session time limit stays.
+Words are also taken before every action, after a confirmation, and end a `wait`. A changed task is not saved as a recipe.
 
 ## 9. Recipes (Tier 0 replay, Phase 4, FR-43)
 - **Record:** after a task ends in `Done` + verified, store `Recipe { id, utterance_examples: [text], params,

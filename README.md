@@ -50,9 +50,11 @@ Sesle araya girme ve konuşurken planlama gerçek mikrofonla henüz denenmedi.
 
 - **Windows kurulumu.** [alpha.9 kurucusu](https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.9/Skynet-0.1.0-alpha.9-windows-x64-setup.exe) yönetici izni istemeden Skynet’i Başlat menüsüne ekler. Güncellemek veya kaldırmak için önce tepsiden çıkın ve kurucuyu yeniden açın. Kurucu imzasızdır. [Kurulum ve doğrulama](docs/RELEASE.md)
 - **İstemciden görev verin.** Ayarlar → **Yapay zekâ istemcini bağla** bölümünde Codex, Claude Code, Cursor, Antigravity, OpenCode veya Kiro’yu seçin. Kaydı inceleyip onaylayın. İstemciyi yeniden başlatın ve orada “Skynet araçlarını listele, ekranı okuma” diye deneyin. İstemci hesabını ve modelini kullanır. Skynet’e abonelik anahtarı aktarılmaz. Ekran verilerine denemede bile erişilebilir. [İzinler ve kaldırma](docs/10-CONFIG.md#client-connections)
-- **Konuşurken planla.** Bas-konuş oturumunda isteğe bağlıdır. Ek ses tanıma ve model ücreti doğabilir. Cümlenizi düzeltirseniz taslak iptal edilir. Eylemler tuşu bıraktıktan sonra kesinleşen metni bekler.
+- **Konuşurken başla.** Bas-konuş oturumunda isteğe bağlıdır. Ek ses tanıma ve model ücreti doğabilir. “Not defterini aç ve …” derken program siz cümleyi bitirmeden açılabilir. Yalnızca bilinen bir programı açma ve kaydırma böyle başlar, diğer eylemler tuşu bıraktıktan sonra kesinleşen metni bekler.
 - **Geçmişi inceleyin.** Bir çalışmayı seçip zaman çizelgesine bakın. Adımları ve sonucu görev metni, parametreler ve pencere kimlikleri olmadan Markdown, HTML veya JSON olarak kopyalayın.
-- **Görevi değiştirin.** Model yanıtı beklenirken “Skynet, düzeltme, Word’ü aç” deyin. İsteğinizi tam söyleyin. Önceden yapılan değişiklikler geri alınmaz.
+- **Çalışırken yönlendirin.** Kalıp gerekmez: “hayır, mavi olsun” veya “bir de tarihi ekle” deyin. “Vazgeç” görevi bırakır. Tuşsuz sohbette adını da söyleyin. Önceden yapılan değişiklikler geri alınmaz.
+- **Açık pencereye geçin.** “Açık olan Not Defteri'nde devam et” deyin. Skynet pencerenin başlığını gösterip sorar, onayınızdan önce içini okumaz.
+- **Eğri çizin.** Drive modunda daire, eğri ve kapalı şekiller tek kalem darbesiyle çizilir.
 - **Araya iş alın.** “Skynet, bu arada, bu pencereyi özetle” deyin. Başarılı olursa Skynet önceki pencereyi yeniden denetler ve kaldığı yerden devam eder. Üç görev bekleyebilir. İki kez Esc tümünü durdurur. [Sesli komutların sınırları](docs/08-AUDIO.md)
 - **Bu ne?** Görev ekranındaki bu düğmeyi seçin. Skynet odaktayken imleci bir düğmeye veya seçeneğe götürüp F8’e basın. Açıklama bilgisayarda hazırlanır. Parola ve metin girişleri, desteklenmeyen denetimler ve gizli mod kapsam dışıdır.
 

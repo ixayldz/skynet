@@ -34,7 +34,8 @@ impl Partials {
         ctx: &TaskContext,
         stop: &CancellationToken,
     ) {
-        if text.trim().is_empty() || text.len() > 4096 {
+        // One candidate per hold: a later preview must not throw the first one away.
+        if self.previewed || text.trim().is_empty() || text.len() > 4096 {
             return;
         }
         self.text = text.to_owned();

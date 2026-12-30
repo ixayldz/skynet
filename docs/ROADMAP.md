@@ -288,4 +288,7 @@ The [Turkish competition plan](REKABET-PLANI.md) defines the benchmark, release 
 | T7.23 Client connections | 10-CONFIG, 06-SAFETY | Preview and register six host formats and run MCP without nested models or live access by default |
 | T7.25 Live drawing trial | 05-WINDOWS-PLATFORM, 07-BRAIN | Draw a house in Paint with the pencil from one spoken-style request and report repeat runs |
 | T7.26 Everyday trials | 07-BRAIN, 03-ACTION-IR | Repeat folder, desktop file, web search and GitHub requests, fix what fails and publish alpha.9 |
+| T7.27 Free steering | 08-AUDIO, 07-BRAIN | Anything said during a task changes it without a fixed phrase, gives it up or becomes the next task |
+| T7.28 Open windows and curves | 03-ACTION-IR, 05-WINDOWS-PLATFORM, 06-SAFETY | Go on in an open window only after a yes that shows its title, draw curves and closed shapes in one stroke |
+| T7.29 Early step | 07-BRAIN, 08-AUDIO | With the opt-in, a known app opens or a page scrolls while the user still speaks, nothing else does |
 | T7.3 Matched Windows trials | 08-AUDIO, 11-TESTING-EVAL, RELEASE | Report voice interruption, safety, time and costs with comparable coverage and repeat trials on Windows 10 and 11 |

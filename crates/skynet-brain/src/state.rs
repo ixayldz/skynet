@@ -24,9 +24,9 @@ use crate::task::{Effect, TaskEvent, TaskLimits, TaskOutcome, TaskState};
 #[derive(Debug)]
 pub struct TaskMachine {
     state: TaskState,
+    request: String,
+    /// `request` with everything the user changed while it ran.
     task: String,
-    /// The task with everything the user changed while it ran.
-    goal: String,
     /// Said during the task, for the next observation.
     said: Option<String>,
     /// Said before the turn being planned.
@@ -98,7 +98,7 @@ impl TaskMachine {
         let task = task.into();
         Self {
             state: TaskState::Idle,
-            goal: task.clone(),
+            request: task.clone(),
             task,
             said: None,
             current_said: None,
@@ -173,7 +173,7 @@ impl TaskMachine {
     /// The user's task, with what they changed while it ran.
     #[must_use]
     pub fn task(&self) -> &str {
-        &self.goal
+        &self.task
     }
 
     /// Execution mode.
@@ -240,11 +240,11 @@ impl TaskMachine {
                     self.current_screen.clone()
                 };
                 self.prompt
-                    .build(&self.task, &screen, observation, &self.turns, &self.caps)
+                    .build(&self.request, &screen, observation, &self.turns, &self.caps)
             }
             None => skynet_core::model::ChatRequest::simple(
                 crate::prompt::PLANNER_PROMPT,
-                format!("Task: {}", self.task),
+                format!("Task: {}", self.request),
             ),
         }
     }
@@ -702,9 +702,9 @@ impl TaskMachine {
         if self.outcome.is_some() {
             return Vec::new();
         }
-        self.goal
+        self.task
             .push_str("\nThe user then said (this counts more than the text before it): ");
-        self.goal.push_str(text);
+        self.task.push_str(text);
         match &mut self.said {
             Some(said) => {
                 said.push('\n');

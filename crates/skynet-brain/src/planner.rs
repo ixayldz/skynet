@@ -171,6 +171,7 @@ impl Default for PlannerConfig {
 }
 
 /// Runs planner tasks end to end.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Planner {
     perceiver: Arc<dyn Perceiver>,
     adapter: Arc<dyn ModelAdapter>,
@@ -188,6 +189,10 @@ pub struct Planner {
     resume_target: Option<isize>,
     /// The window the current `switch` found.
     found: Option<LiveFocus>,
+    /// A step that ran while the user was still speaking, for the first request.
+    already: Option<String>,
+    /// A reflex waits until its window is open, because a task follows in it.
+    settle_reflex: bool,
     /// Steps a saved routine had run when the user changed the task.
     routine_steps: Vec<String>,
     frames: Option<watch::Receiver<Option<Frame>>>,
@@ -259,6 +264,8 @@ impl Planner {
             cancel: CancellationToken::new(),
             steering: None,
             resume_target: None,
+            already: None,
+            settle_reflex: false,
             found: None,
             routine_steps: Vec::new(),
             frames: None,
@@ -464,6 +471,20 @@ impl Planner {
     #[must_use]
     pub fn with_files(mut self, journal: Arc<dyn FileJournal>) -> Self {
         self.evidence = Some(Evidence::new(journal));
+        self
+    }
+
+    /// The task began while the user was speaking: `line` already ran.
+    #[must_use]
+    pub fn with_already(mut self, line: Option<String>) -> Self {
+        self.already = line;
+        self
+    }
+
+    /// [`Planner::run_reflex`] returns only when the window it opened is ready.
+    #[must_use]
+    pub fn with_settled_reflex(mut self, on: bool) -> Self {
+        self.settle_reflex = on;
         self
     }
 
@@ -710,6 +731,14 @@ impl Planner {
             });
             match outcome {
                 ActionOutcome::Ok | ActionOutcome::Simulated => {
+                    if self.settle_reflex && outcome == ActionOutcome::Ok {
+                        let opened = matches!(action, Action::Open { .. });
+                        let cancel = self.cancel.clone();
+                        tokio::select! {
+                            () = cancel.cancelled() => return TaskOutcome::Stopped,
+                            _ = self.settle(opened, None) => {}
+                        }
+                    }
                     done.push(skynet_ir::serialize_line(&action));
                 }
                 ActionOutcome::Stale => {
@@ -1035,6 +1064,12 @@ impl Planner {
         )
         .with_review(self.config.review_done && matches!(mode, Mode::Background | Mode::Drive))
         .with_language(self.config.language);
+        let began_early = self.already.is_some();
+        if let Some(line) = self.already.take() {
+            self.machine.add_note(format!(
+                "this already ran while the user was still speaking, do not repeat it: {line}. If the finished request does not need it, leave it"
+            ));
+        }
         let ran = std::mem::take(&mut self.routine_steps);
         if !ran.is_empty() {
             self.machine.add_note(format!(
@@ -1056,7 +1091,7 @@ impl Planner {
         self.front = None;
         self.switched = false;
         self.executed.clear();
-        self.answered = false;
+        self.answered = began_early;
         self.resume_target = None;
         self.expect_open = false;
         self.executed_app = None;

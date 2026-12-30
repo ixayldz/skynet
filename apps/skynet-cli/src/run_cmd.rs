@@ -325,6 +325,11 @@ pub(crate) fn is_user_input(event: &skynet_guard::GuardEvent) -> bool {
 pub(crate) struct VoiceStart {
     pub steering: skynet_brain::VoiceInterruption,
     pub separate_goal: bool,
+    /// This is only the first step of a request the user is still speaking. Nobody is
+    /// asked: a step that needs a yes does not run early.
+    pub early_run: bool,
+    /// The line that ran that way before this task.
+    pub already: Option<String>,
     pub speculative: Option<Arc<dyn ModelAdapter>>,
     pub prefetched: Option<skynet_core::obs::Observation>,
     pub clocks: crate::runs::VoiceClocks,
@@ -516,6 +521,9 @@ impl TaskContext {
         let planned = reflex.is_none() && !self.no_model;
         let separate_goal = voice.as_ref().is_some_and(|v| v.separate_goal);
         let steering = voice.as_ref().map(|v| v.steering.clone());
+        let early_run = voice.as_ref().is_some_and(|v| v.early_run);
+        let already = voice.as_ref().and_then(|v| v.already.clone());
+        let whole = already.is_none();
         let previous = (self.conversation && planned && !separate_goal)
             .then(crate::memory::recall)
             .flatten();
@@ -581,45 +589,51 @@ impl TaskContext {
             planner_config,
         )
         .with_frames(frames)
-        .with_confirmer(Arc::new(HubConfirmer::new(
-            Arc::clone(&self.confirm),
-            Arc::clone(&self.terminal),
-            self.speaker.clone(),
-            crate::desktop::text_language(self.config.language),
-            self.voice_answers,
-            confirm_timeout,
-        )))
-        .with_responder(if let Some(hub) = &self.ask {
-            Arc::new(crate::asking::SpokenResponder {
-                hub: Arc::clone(hub),
-                terminal: self.terminal_answers.then(|| Arc::clone(&self.terminal)),
-                overlay: self.overlay(),
-                speaker: self.speaker.clone(),
-                updates: self.updates.clone(),
-                turkish: crate::desktop::is_turkish(self.config.language),
-                hands_free: self.voice_answers == crate::confirm::VoiceAnswers::Named,
-                wait: crate::asking::ANSWER_WAIT,
-            }) as Arc<dyn skynet_runtime::UserResponder>
-        } else if self.terminal_answers {
-            Arc::new(TerminalResponder::new(
+        .with_already(already)
+        .with_settled_reflex(early_run);
+        // The planner's own confirmer refuses everything.
+        if !early_run {
+            planner = planner.with_confirmer(Arc::new(HubConfirmer::new(
+                Arc::clone(&self.confirm),
                 Arc::clone(&self.terminal),
-                Duration::ZERO,
-            )) as Arc<dyn skynet_runtime::UserResponder>
-        } else {
-            Arc::new(NoAnswers)
-        })
-        .with_overlay(self.overlay())
-        .with_target_lead(target_lead)
-        .with_recorder(recorder.clone())
-        .with_decider(
-            self.decider
-                .clone()
-                .unwrap_or_else(|| Arc::new(HeuristicDecider)),
-        )
-        .with_target_elevated(Arc::new(skynet_input::window_is_elevated))
-        .with_initial_target(hwnd)
-        .with_prefetched_observation(prefetched)
-        .with_cancel(cancel.clone());
+                self.speaker.clone(),
+                crate::desktop::text_language(self.config.language),
+                self.voice_answers,
+                confirm_timeout,
+            )));
+        }
+        planner = planner
+            .with_responder(if let Some(hub) = &self.ask {
+                Arc::new(crate::asking::SpokenResponder {
+                    hub: Arc::clone(hub),
+                    terminal: self.terminal_answers.then(|| Arc::clone(&self.terminal)),
+                    overlay: self.overlay(),
+                    speaker: self.speaker.clone(),
+                    updates: self.updates.clone(),
+                    turkish: crate::desktop::is_turkish(self.config.language),
+                    hands_free: self.voice_answers == crate::confirm::VoiceAnswers::Named,
+                    wait: crate::asking::ANSWER_WAIT,
+                }) as Arc<dyn skynet_runtime::UserResponder>
+            } else if self.terminal_answers {
+                Arc::new(TerminalResponder::new(
+                    Arc::clone(&self.terminal),
+                    Duration::ZERO,
+                )) as Arc<dyn skynet_runtime::UserResponder>
+            } else {
+                Arc::new(NoAnswers)
+            })
+            .with_overlay(self.overlay())
+            .with_target_lead(target_lead)
+            .with_recorder(recorder.clone())
+            .with_decider(
+                self.decider
+                    .clone()
+                    .unwrap_or_else(|| Arc::new(HeuristicDecider)),
+            )
+            .with_target_elevated(Arc::new(skynet_input::window_is_elevated))
+            .with_initial_target(hwnd)
+            .with_prefetched_observation(prefetched)
+            .with_cancel(cancel.clone());
         if let Some(steering) = steering {
             planner = planner.with_interruption(steering);
         }
@@ -649,7 +663,7 @@ impl TaskContext {
         let outcome = match reflex {
             Some((reflex, pointer)) => planner.run_reflex(task, reflex, mode, pointer).await,
             None => {
-                let routine = if self.use_recipes {
+                let routine = if self.use_recipes && whole {
                     self.pick_recipe(task, &cancel).await?
                 } else {
                     None

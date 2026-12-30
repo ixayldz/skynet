@@ -85,6 +85,8 @@ enum Note<'a> {
     Reflex,
     Busy,
     Switched(Change),
+    /// The first step runs while the person still speaks.
+    Early(&'a str),
     /// The words went to the running task.
     Adjusted,
     GivenUp,
@@ -143,6 +145,11 @@ impl Note<'_> {
                 "Task paused. Handling the new request.",
                 "Görev beklemede. Araya alınan iş başlıyor.",
             ),
+            Self::Early(step) => Some(if tr {
+                format!("Siz konuşurken başladı: {step}")
+            } else {
+                format!("Started while you speak: {step}")
+            }),
             Self::Adjusted => t(
                 "Got it. Changing the running task.",
                 "Anladım. Süren iş buna göre değişiyor.",
@@ -211,6 +218,7 @@ impl Note<'_> {
             Self::Reflex => eprintln!("reflex command: no model call"),
             Self::Busy
             | Self::Switched(_)
+            | Self::Early(_)
             | Self::Adjusted
             | Self::GivenUp
             | Self::Resuming
@@ -327,6 +335,23 @@ impl Spoken<'_> {
     }
 }
 
+/// The first, harmless step of a request that is still being spoken.
+struct Early<'a> {
+    action: skynet_core::ir::Action,
+    task: TaskFuture<'a>,
+    /// How it ended, once it did.
+    done: Option<anyhow::Result<TaskOutcome>>,
+}
+
+impl Early<'_> {
+    async fn finish(self) -> anyhow::Result<TaskOutcome> {
+        match self.done {
+            Some(outcome) => outcome,
+            None => self.task.await,
+        }
+    }
+}
+
 const MAX_PAUSED: usize = 3;
 
 pub fn listen(args: &ListenArgs<'_>) -> anyhow::Result<()> {
@@ -378,6 +403,14 @@ impl Recording for Playing {
             .map(|i| sample(i).copied().unwrap_or(0.0))
             .collect();
         (samples, 0)
+    }
+}
+
+/// The window a spoken task works in; an error when Skynet's own window is in front.
+fn target(panel: Option<&PanelVoice>, chosen: Option<isize>) -> anyhow::Result<Option<isize>> {
+    match (panel, chosen) {
+        (Some(_), None) => crate::panel::selected_window().map(Some),
+        (_, hwnd) => Ok(hwnd),
     }
 }
 
@@ -564,6 +597,7 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                 |p| p.early_voice,
             );
         let mut partials = Partials::default();
+        let mut early: Option<Early<'_>> = None;
         let mut talk = args
             .hands_free
             .then(|| Conversation::new(std::time::Instant::now()));
@@ -653,6 +687,17 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                     }
                     continue;
                 }
+                outcome = async {
+                    match early.as_mut().filter(|early| early.done.is_none()) {
+                        Some(early) => early.task.as_mut().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if let Some(early) = &mut early {
+                        early.done = Some(outcome);
+                    }
+                    continue;
+                }
                 pressed = async {
                     match key.as_mut() {
                         Some(key) => key.recv().await,
@@ -688,6 +733,7 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                         std::sync::atomic::Ordering::Release,
                     );
                     partials = Partials::default();
+                    early = None;
                     if let Some(talk) = &mut talk {
                         let asked = ask.waiting_since();
                         let expected = talk.speech_began(std::time::Instant::now(), asked);
@@ -739,7 +785,7 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                     }
                 }
                 VoiceEvent::Preview(ref text) | VoiceEvent::Partial(ref text) => {
-                    let early = matches!(event, VoiceEvent::Preview(_));
+                    let previewed = matches!(event, VoiceEvent::Preview(_));
                     if speculate
                         && running.is_none()
                         && !context.confirm.is_waiting()
@@ -748,13 +794,34 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                         && heard_during == listen_state(generation)
                         && let Some(prefetch) = &prefetch
                     {
-                        if early {
+                        if previewed {
                             partials.preview(text, prefetch, &context, &stop);
+                            if live && early.is_none() {
+                                if let Some((words, action)) = skynet_brain::early_step(text) {
+                                    tell(&Note::Early(&words));
+                                    let ctx = &context;
+                                    let mode = args.mode;
+                                    let hwnd = target(panel, args.hwnd).ok().flatten();
+                                    let token = stop.child_token();
+                                    let mut start = prefetch.blank();
+                                    start.early_run = true;
+                                    let step = Reflex::Actions(vec![action.clone()]);
+                                    early = Some(Early {
+                                        action,
+                                        done: None,
+                                        task: Box::pin(async move {
+                                            ctx.run_task(&words, mode, hwnd, token, Some(start), Some((step, None))).await
+                                        }),
+                                    });
+                                } else {
+                                    preview.store(true, std::sync::atomic::Ordering::Release);
+                                }
+                            }
                         } else {
                             partials.push(text, prefetch, &context, &stop);
                         }
                     }
-                    if shown && !early && !speculate {
+                    if shown && !previewed && !speculate {
                         tell(&Note::Partial(text));
                     }
                 }
@@ -892,15 +959,9 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                         text = goal;
                         kind
                     });
-                    let hwnd = match (panel, args.hwnd) {
-                        (Some(_), None) => match crate::panel::selected_window() {
-                            Ok(hwnd) => Some(hwnd),
-                            Err(_) => {
-                                tell(&Note::NoTarget);
-                                continue;
-                            }
-                        },
-                        (_, hwnd) => hwnd,
+                    let Ok(hwnd) = target(panel, args.hwnd) else {
+                        tell(&Note::NoTarget);
+                        continue;
                     };
                     if let Some(kind) = change {
                         let Some(active) = running.take() else { continue };
@@ -914,6 +975,21 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                     let reflex = grammar.match_text(&text, std::time::Instant::now());
                     if reflex == Some(Reflex::Kill) {
                         kill_switch.trigger();
+                        continue;
+                    }
+                    let begun = early.take();
+                    let whole = begun.as_ref().is_some_and(|begun| {
+                        matches!(&reflex, Some(Reflex::Actions(actions))
+                            if actions.as_slice() == std::slice::from_ref(&begun.action))
+                    });
+                    if whole && let Some(begun) = begun {
+                        // The early step was the whole request.
+                        generation = generation.wrapping_add(1);
+                        running = Some(Spoken {
+                            steering: skynet_brain::VoiceInterruption::default(),
+                            cancel: stop.child_token(),
+                            task: Box::pin(begun.finish()),
+                        });
                         continue;
                     }
                     let ctx = &context;
@@ -930,6 +1006,7 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                     }
                     if let Some(start) = &mut voice
                         && reflex.is_none()
+                        && begun.is_none()
                         && start.prefetched.is_some()
                     {
                         start.speculative = candidate.finish(&text, &context.adapter);
@@ -948,6 +1025,21 @@ fn session(args: &ListenArgs<'_>, panel: Option<&PanelVoice>) -> anyhow::Result<
                         steering,
                         cancel: token.clone(),
                         task: Box::pin(async move {
+                            let mut hwnd = hwnd;
+                            if let Some(begun) = begun {
+                                let line = skynet_ir::serialize_line(&begun.action);
+                                let opened = matches!(begun.action, skynet_core::ir::Action::Open { .. });
+                                let ran = matches!(begun.finish().await, Ok(TaskOutcome::Done { .. }));
+                                if let Some(start) = &mut voice {
+                                    // What was read before the step is out of date.
+                                    start.prefetched = None;
+                                    start.clocks.observation_ready_at = None;
+                                    start.already = ran.then_some(line);
+                                }
+                                if ran && opened {
+                                    hwnd = None;
+                                }
+                            }
                             ctx.run_task(&text, mode, hwnd, token, voice, reflex).await
                         }),
                     });

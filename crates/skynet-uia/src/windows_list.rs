@@ -30,7 +30,7 @@ pub fn open_windows() -> Vec<LiveFocus> {
                 && info.pid != std::process::id()
                 && !info.title.trim().is_empty()
                 && !matches!(info.class_name.as_str(), "Progman" | "WorkerW");
-            usable.then(|| LiveFocus {
+            usable.then_some(LiveFocus {
                 hwnd: raw,
                 pid: info.pid,
                 process_name: info.process_name,

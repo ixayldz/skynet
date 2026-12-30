@@ -36,6 +36,38 @@ pub enum Reflex {
     Kill,
 }
 
+/// The first step of a request that is still being spoken, when it can start at once: opening
+/// a known program or scrolling, and only when the words after it show that this step was
+/// said completely ("not defterini aç ve …"; "açma" would not match). Anything that types,
+/// presses, sends, deletes or opens a file or page waits for the final words.
+/// Returns the words of the step and its action.
+#[must_use]
+pub fn early_step(partial: &str) -> Option<(String, Action)> {
+    let words: Vec<&str> = partial.split_whitespace().collect();
+    let end = words.iter().enumerate().find_map(|(i, word)| {
+        let joins = ["ve", "sonra", "ardından", "and", "then"];
+        if joins.contains(&normalize(word).as_str()) {
+            return Some(i);
+        }
+        // A mark at the very end only says that the recording ended there.
+        (word.ends_with([',', '.', ';']) && i + 1 < words.len()).then_some(i + 1)
+    })?;
+    let clause = words[..end].join(" ");
+    let Some(Reflex::Actions(actions)) = ReflexGrammar::new().match_text(&clause, Instant::now())
+    else {
+        return None;
+    };
+    let [action] = actions.as_slice() else {
+        return None;
+    };
+    let harmless = match action {
+        Action::Open { target } => !looks_like_location(target),
+        Action::Scroll { .. } => true,
+        _ => false,
+    };
+    harmless.then(|| (clause, action.clone()))
+}
+
 /// Matches reflex commands and remembers the last scroll for "again".
 #[derive(Debug, Default, Clone)]
 pub struct ReflexGrammar {
@@ -327,6 +359,38 @@ mod tests {
         match actions(grammar, text).as_slice() {
             [Action::Keys { chord }] => chord.clone(),
             other => panic!("{text}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn only_complete_harmless_steps_start_while_the_user_speaks() {
+        let step = |text: &str| early_step(text).map(|(words, action)| (words, action.op()));
+        assert_eq!(
+            step("Not defterini aç ve merhaba"),
+            Some(("Not defterini aç".to_owned(), "open"))
+        );
+        assert_eq!(
+            step("Open Chrome, then go"),
+            Some(("Open Chrome,".to_owned(), "open"))
+        );
+        assert_eq!(
+            step("Aşağı kaydır sonra"),
+            Some(("Aşağı kaydır".to_owned(), "scroll"))
+        );
+        for wait in [
+            "Not defterini aç",
+            "Not defterini aç.",
+            "Not defterini açma ve bekle",
+            "https://example.com aç ve oku",
+            "C:\\a.exe aç ve bekle",
+            "tıkla ve bekle",
+            "yaz merhaba, sonra gönder",
+            "kaydet ve kapat",
+            "raporu sil ve kapat",
+            "ve",
+            "",
+        ] {
+            assert_eq!(step(wait), None, "{wait}");
         }
     }
 

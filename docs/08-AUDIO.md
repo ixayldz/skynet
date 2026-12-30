@@ -100,7 +100,14 @@ open question of the planner, and only then a new task.
 - Recognition writes the name in several ways ("SkyNet,not", "Sky Net", "Merhabas Kaynet"); the known ones are a list.
 - Debug builds play the file in `SKYNET_MIC_WAV` instead of the microphone, to try a whole session without a person.
 
-### Changing a running task (T7.13)
+### Changing a running task (T7.27)
+
+No fixed phrase is needed. What is said while a task runs goes to that task ("hayır, mavi olsun", "bir de tarihi ekle").
+"Vazgeç", "boş ver" or "never mind" gives the task up. At a confirmation, a sentence of two or more words that is not a
+plain yes refuses that step and changes the task. In a hands-free session the name is needed, except for a sentence that
+clearly objects ("hayır, …", "dur, …") within the 30 s window. What the task ended too early to hear becomes the next task.
+
+### Fixed phrases for a separate request (T7.13)
 
 During a planner model wait, start a **complete** new spoken request with one of these phrases.
 Hands-free users must include the wake name while a task is running. Open questions and confirmations
