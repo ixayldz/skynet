@@ -32,10 +32,10 @@
         <h1>Bilgisayarına söyle. O yapsın.</h1>
         <p class="lead">Türkçe ya da İngilizce konuş. Skynet penceredeki düğmeleri ve alanları bulur, işi yapar ve sonucu sana söyler. Önceki isteğini hatırlar: “Aynısını Mehmet için yap.”</p>
         <div class="cta">
-          <a class="button" href="https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.9/Skynet-0.1.0-alpha.9-windows-x64.zip">Windows için indir</a>
+          <a class="button" href="https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.10/Skynet-0.1.0-alpha.10-windows-x64.zip">Windows için indir</a>
           <a class="button ghost" href="#demo">Örnekleri gör</a>
         </div>
-        <p class="small">alpha.9 · Windows 10/11 x64 · 39 MB ZIP · ücretsiz ve açık kaynak (MIT)</p>
+        <p class="small">alpha.10 · Windows 10/11 x64 · 39 MB ZIP · ücretsiz ve açık kaynak (MIT)</p>
       </div>
       <div class="stage">
         <canvas id="core" width="500" height="500" role="img" aria-label="Skynet’in durumuna göre renk ve hareket değiştiren küresi"></canvas>
@@ -80,6 +80,8 @@
           <h2>İki konuşma yolu</h2>
           <p><strong>Tuşla:</strong> <kbd>Ctrl</kbd> + <kbd>Boşluk</kbd> tuşlarını basılı tut, konuş, bırak.</p>
           <p><strong>Tuşsuz sohbet:</strong> “Skynet” diye başla. Cevabından sonra 30 saniye adını söylemen gerekmez. Bu mod sen açana kadar kapalıdır. Açıkken odadaki bütün konuşmalar ses tanıma hizmetine gider.</p>
+          <p><strong>İş sürerken yönlendir:</strong> “Hayır, mavi olsun” ya da “bir de tarihi ekle” de. Özel bir kalıp gerekmez. Tuşsuz sohbette adını da söyle.</p>
+          <p><strong>Konuşurken başlar:</strong> İstersen açarsın. “Not defterini aç, ve…” derken program cümlen bitmeden açılabilir. Bunun için ses tanımaya ek kayıt gider.</p>
           <p>Ses tanıma DeepSeek ya da OpenAI anahtarıyla çalışır.</p>
         </div>
         <pre aria-label="Örnek sohbet"><span class="dim">Sen</span>     Skynet, not alanına Ayşe yaz.
@@ -123,6 +125,7 @@
         <p>Bu, her modda geçerlidir. Acil durdurma kurulamazsa Skynet canlı çalışmaya hiç başlamaz.</p>
         <ul class="rows">
           <li><h3>Riskli adımda sorar</h3><p>Gönderme, silme ve ödeme gibi adımlarda onayını bekler. Onayı yalnızca sen verebilirsin, model ya da başka bir program veremez. Tuşsuz sohbette sesli onay “Skynet evet” demektir.</p></li>
+          <li><h3>Açık penceren sana sorulur</h3><p>“Açık olan Not Defteri’nde devam et” dersen Skynet pencerenin başlığını gösterip sorar. Onayından önce içini okumaz.</p></li>
           <li><h3>Ekrandaki yazıya uymaz</h3><p>Bir web sayfasına ya da e-postaya gizlenmiş komutlar görevi ve kuralları değiştiremez.</p></li>
           <li><h3>Parolaları okumaz</h3><p>Parola alanlarının içeriği okunmaz ve gönderilmez. API anahtarların Windows Kimlik Bilgileri Yöneticisi’nde durur.</p></li>
           <li><h3>Verin nereye gider?</h3><p>Bulut modeli seçersen görev metni, pencere içeriği ve gerekirse ekran görüntüsü o sağlayıcıya gider. Bu, deneme modunda da böyledir. Ollama ya da LM Studio ile modeli kendi bilgisayarında çalıştırabilirsin.</p></li>
@@ -191,7 +194,7 @@ invoke e12</pre>
         <h2>Ölçtüğümüz değerler</h2>
         <p>Tek bir geliştirme bilgisayarında alındı, genel başarı oranı değildir. Yöntem ve bütün sonuçlar <a href="https://github.com/ixayldz/skynet/blob/main/docs/BENCHMARKS.md">ölçüm belgesinde</a>.</p>
         <dl class="figures">
-          <div><dt>Gerçek uygulamalarda başarılı deneme (alpha.5, DeepSeek)</dt><dd>47 / 52</dd></div>
+          <div><dt>Gerçek uygulamalarda başarılı deneme (22 Aralık 2026, DeepSeek)</dt><dd>47 / 52</dd></div>
           <div><dt>Kayıtlı bir arama görevini modelsiz tekrarlama</dt><dd>~0,7 sn</dd></div>
           <div><dt>1080p pencereyi yakalama, küçültme ve sıkıştırma</dt><dd>8,8–11,5 ms</dd></div>
           <div><dt>İlk turdan sonra önbellekten gelen istem payı</dt><dd>%81–90</dd></div>
@@ -204,16 +207,16 @@ invoke e12</pre>
         <h2>Üç adımda başla</h2>
         <p>Doğal dille görev vermek için bir sağlayıcı anahtarı ya da bilgisayarında çalışan bir model gerekir.</p>
         <ol class="start">
-          <li><h3>İndir ve çıkar</h3><p>ZIP’in tamamını yeni bir klasöre çıkar, <code>skynet-desktop.exe</code> dosyasını aç. Başlat menüsünde dursun istersen <a href="https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.9/Skynet-0.1.0-alpha.9-windows-x64-setup.exe">kurulum dosyasını</a> kullan (106 MB, yönetici izni gerekmez).</p></li>
+          <li><h3>İndir ve çıkar</h3><p>ZIP’in tamamını yeni bir klasöre çıkar, <code>skynet-desktop.exe</code> dosyasını aç. Başlat menüsünde dursun istersen <a href="https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.10/Skynet-0.1.0-alpha.10-windows-x64-setup.exe">kurulum dosyasını</a> kullan (106 MB, yönetici izni gerekmez).</p></li>
           <li><h3>Modelini seç</h3><p>Ayarlar’da DeepSeek, Claude, OpenAI, Gemini, GLM, Qwen, MiniMax, OpenRouter ya da yerel bir model seç ve anahtarını ekle.</p></li>
           <li><h3>Söyle</h3><p>Deneme modunda <strong>Sesle söyle</strong> düğmesine bas ya da isteğini yaz. Planı beğenirsen modu değiştir.</p></li>
         </ol>
         <div class="cta">
-          <a class="button" href="https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.9/Skynet-0.1.0-alpha.9-windows-x64.zip">Windows için indir</a>
+          <a class="button" href="https://github.com/ixayldz/skynet/releases/download/v0.1.0-alpha.10/Skynet-0.1.0-alpha.10-windows-x64.zip">Windows için indir</a>
           <a class="button ghost" href="https://github.com/ixayldz/skynet#readme">Türkçe kılavuz</a>
           <a class="button ghost" href="https://github.com/ixayldz/skynet/blob/main/docs/MODELS.md">Model karşılaştırması</a>
         </div>
-        <div class="note"><p><strong>Bu bir ön sürümdür.</strong> Dosyalar imzasız olduğu için Windows uyarı gösterebilir. İndirdiğin dosyayı <a href="https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.9">sürüm sayfasındaki</a> SHA-256 değeriyle karşılaştır. Tuşsuz sohbet yapay sesle denendi, gerçek mikrofon ve hoparlörle henüz denenmedi. Bulut sağlayıcıları kullanım ücreti alabilir.</p></div>
+        <div class="note"><p><strong>Bu bir ön sürümdür.</strong> Dosyalar imzasız olduğu için Windows uyarı gösterebilir. İndirdiğin dosyayı <a href="https://github.com/ixayldz/skynet/releases/tag/v0.1.0-alpha.10">sürüm sayfasındaki</a> SHA-256 değeriyle karşılaştır. Sesli özellikler yapay sesle denendi, gerçek mikrofon ve hoparlörle henüz denenmedi. Bulut sağlayıcıları kullanım ücreti alabilir.</p></div>
         <details class="more">
           <summary>Komut satırı ve diğer ajanlar</summary>
           <p>Aynı klasörde PowerShell aç:</p>
