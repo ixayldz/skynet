@@ -17,6 +17,8 @@ use skynet_brain::{KillCheck, switches_window};
 /// Why keyboard input was not sent, or not sent completely.
 const NOT_IN_FRONT: &str = "another window is in front, so the keys were not sent to it (text may be \
                             incomplete); use `focus eN` in the target window and check it first";
+const LEFT_WINDOW: &str = "the stroke was stopped where it would leave the window or another window covers it; \
+                           look at the picture before drawing again";
 const COVERED: &str = "another window covers that point; nothing was clicked";
 
 /// Drives Windows for the executor.
@@ -261,6 +263,43 @@ impl Actuator for WindowsActuator {
                 let (from, to) = (to_screen(from, frame), to_screen(to, frame));
                 self.inject(move |inj| inj.drag(from, to, button)).await
             }
+            Action::Draw {
+                points,
+                closed,
+                straight,
+            } => {
+                let points: Vec<Point> = points.iter().map(|p| to_screen(*p, frame)).collect();
+                let path = skynet_input::stroke_path(&points, closed, straight);
+                let hwnd = ctx.hwnd;
+                let outcome = self
+                    .inject(move |inj| {
+                        inj.stroke(&path, &|p| {
+                            hwnd.is_none_or(|hwnd| skynet_input::click_reaches(hwnd, p))
+                        })
+                    })
+                    .await;
+                if outcome == ActionOutcome::Refused(NOT_IN_FRONT.to_owned()) {
+                    ActionOutcome::Refused(LEFT_WINDOW.to_owned())
+                } else {
+                    outcome
+                }
+            }
+            // The planner put the approved window into the context.
+            Action::Switch { .. } => match ctx.hwnd {
+                Some(hwnd) if drive => {
+                    let raised =
+                        tokio::task::spawn_blocking(move || skynet_input::bring_to_front(hwnd))
+                            .await
+                            .unwrap_or(false);
+                    if raised {
+                        ActionOutcome::Ok
+                    } else {
+                        ActionOutcome::Refused("Windows did not bring that window forward".into())
+                    }
+                }
+                Some(_) => ActionOutcome::Ok,
+                None => ActionOutcome::Refused("that window is gone".to_owned()),
+            },
             Action::Keys { chord } if !drive => match ctx.hwnd {
                 Some(hwnd) => match skynet_input::post_caret(hwnd, &chord) {
                     Ok(()) => ActionOutcome::Ok,

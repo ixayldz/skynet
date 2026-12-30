@@ -22,6 +22,7 @@ mod events;
 mod snapshot;
 mod tree;
 mod win;
+mod windows_list;
 mod worker;
 
 pub use action::{ActOutcome, ElementAction, StaleReason, is_spreadsheet_cell};
@@ -244,3 +245,4 @@ impl Uia {
     }
 }
 pub use win::private_target;
+pub use windows_list::{open_windows, pick_window};

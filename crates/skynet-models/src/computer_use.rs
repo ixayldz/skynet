@@ -273,11 +273,19 @@ pub fn translate_openai(action: &Value) -> Result<Vec<Action>, String> {
             if path.len() < 2 {
                 return Err("`drag` needs a path of at least two points".to_owned());
             }
-            vec![Action::Drag {
-                from: *from,
-                to: *to,
-                button: MouseButton::Left,
-            }]
+            if path.len() == 2 {
+                vec![Action::Drag {
+                    from: *from,
+                    to: *to,
+                    button: MouseButton::Left,
+                }]
+            } else {
+                vec![Action::Draw {
+                    points: thin(&path),
+                    closed: false,
+                    straight: true,
+                }]
+            }
         }
         "scroll" => {
             let dx = notches(action["scroll_x"].as_i64().unwrap_or(0));
@@ -492,6 +500,15 @@ pub fn translate_gemini_lines(name: &str, args: &Value, frame: (u32, u32)) -> Ve
     }
 }
 
+/// At most [`Action::MAX_STROKE`] points of a path, evenly picked, with both ends.
+fn thin(path: &[Point]) -> Vec<Point> {
+    let last = path.len().saturating_sub(1);
+    let kept = path.len().min(Action::MAX_STROKE);
+    (0..kept)
+        .map(|i| path[i * last / kept.saturating_sub(1).max(1)])
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -699,5 +716,14 @@ mod tests {
         ) {
             assert!(skynet_ir::parse_line(1, &line).is_ok(), "{line}");
         }
+    }
+
+    #[test]
+    fn a_long_drag_path_keeps_its_shape() {
+        let path: Vec<_> = (0..200).map(|i| Point::new(i, i * 2)).collect();
+        let kept = thin(&path);
+        assert_eq!(kept.len(), Action::MAX_STROKE);
+        assert_eq!((kept[0], kept[63]), (path[0], path[199]));
+        assert_eq!(thin(&path[..3]), path[..3]);
     }
 }

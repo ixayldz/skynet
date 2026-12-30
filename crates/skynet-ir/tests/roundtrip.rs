@@ -115,6 +115,17 @@ fn action() -> impl Strategy<Value = Action> {
         button().prop_map(|button| Action::HoldMouse { button }),
         button().prop_map(|button| Action::ReleaseMouse { button }),
         text().prop_map(|target| Action::Open { target }),
+        text().prop_map(|window| Action::Switch { window }),
+        (
+            prop::collection::vec(point(), 2..=Action::MAX_STROKE),
+            any::<bool>(),
+            any::<bool>()
+        )
+            .prop_map(|(points, closed, straight)| Action::Draw {
+                points,
+                closed,
+                straight
+            }),
         wait,
         prop::option::of(rect()).prop_map(|region| Action::Look { region }),
         text().prop_map(|text| Action::Say { text }),

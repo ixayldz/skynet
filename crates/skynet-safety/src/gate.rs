@@ -59,7 +59,8 @@ struct Surface<'a> {
     focus: Option<&'a UiNode>,
 }
 
-/// Key presses go to the live foreground window; everything else to the observed one.
+/// Key presses go to the live foreground window, `switch` to the window it found, and
+/// everything else to the observed one.
 fn surface<'a>(action: &Action, ctx: &GateContext<'a>) -> Surface<'a> {
     let keyboard = matches!(
         action,
@@ -68,6 +69,11 @@ fn surface<'a>(action: &Action, ctx: &GateContext<'a>) -> Surface<'a> {
     // Only Drive sends real keys, to the window in front. Background posts them to the
     // observed window, whatever is in front.
     match ctx.live {
+        Some(live) if matches!(action, Action::Switch { .. }) => Surface {
+            process: &live.process_name,
+            title: &live.window_title,
+            focus: None,
+        },
         Some(live) if keyboard && ctx.mode == Mode::Drive => Surface {
             process: &live.process_name,
             title: &live.window_title,
@@ -117,6 +123,8 @@ pub struct SafetyGate {
     typed: String,
     /// Keys held down by `hold` actions.
     held: Vec<Key>,
+    /// Windows this task has read, as `(hwnd, pid)`.
+    windows: Vec<(isize, u32)>,
     /// MCP tools that run without a confirmation (`server.tool`, `server.*`).
     mcp_allow: Vec<String>,
 }
@@ -152,6 +160,7 @@ impl SafetyGate {
             screen_secrets: Vec::new(),
             typed: String::new(),
             held: Vec::new(),
+            windows: Vec::new(),
             mcp_allow: Vec::new(),
         }
     }
@@ -195,11 +204,16 @@ impl SafetyGate {
         self.run_dialog.reset();
         self.typed.clear();
         self.held.clear();
+        self.windows.clear();
     }
 
     /// Remembers secret-looking strings visible in an observation (names and values) so
     /// they cannot be typed into another field. Password values are never present.
     pub fn note_observation(&mut self, tree: &UiTree) {
+        let window = (tree.hwnd, tree.pid);
+        if tree.hwnd != 0 && tree.pid != 0 && !self.windows.contains(&window) {
+            self.windows.push(window);
+        }
         self.note_secrets(screen_secrets(tree));
     }
 
@@ -365,6 +379,22 @@ impl SafetyGate {
         self.track_held(action);
         if let Some(verdict) = builtin {
             return verdict;
+        }
+        // 4b. Another program's window is only read after the user agreed, once per task.
+        if matches!(action, Action::Switch { .. }) {
+            return match ctx.live {
+                None => Verdict::deny("the window to switch to is not known", "window:unknown"),
+                Some(live) if self.windows.contains(&(live.hwnd, live.pid)) => {
+                    Verdict::allow("this task already works in that window")
+                }
+                Some(live) => Verdict::confirm(
+                    format!(
+                        "lets Skynet read and use the open window \"{}\"",
+                        live.window_title
+                    ),
+                    crate::WINDOW_RULE,
+                ),
+            };
         }
         // 5a. MCP tools act outside the screen: confirm unless the user allowed the tool.
         if let Action::Mcp { server, tool, .. } = action {
@@ -561,6 +591,7 @@ fn match_input<'a>(action: &'a Action, ctx: &GateContext<'a>) -> MatchInput<'a> 
         window_title: place.title,
         text: typed_text(action).or(match action {
             Action::Open { target } => Some(target.as_str()),
+            Action::Switch { window } => Some(window.as_str()),
             _ => None,
         }),
         chord: match action {
@@ -620,6 +651,7 @@ fn target_node<'a>(action: &Action, ctx: &GateContext<'a>) -> Option<&'a UiNode>
         }
         Action::Move { at } => Some(*at),
         Action::Drag { from, .. } => Some(*from),
+        Action::Draw { points, .. } => points.first().copied(),
         Action::Scroll { at, .. } => *at,
         Action::Keys { chord } if activates_focus(chord) => return surface(action, ctx).focus,
         Action::Hold { key } if activates_focus(&[*key]) => return surface(action, ctx).focus,

@@ -38,6 +38,9 @@ const DRAG_STEPS: u32 = 8;
 /// Delay between drag steps (8 × 15 ms = 120 ms total).
 const DRAG_STEP_DELAY: Duration = Duration::from_millis(15);
 
+/// Delay between the pointer positions of a stroke; programs must see each one.
+const STROKE_STEP_DELAY: Duration = Duration::from_millis(3);
+
 /// Returns `true` when injection must stop (the kill switch fired).
 ///
 /// Checked before every `SendInput` call (`docs/02-ARCHITECTURE.md` §4: the kill flag is
@@ -335,6 +338,41 @@ impl Injector {
         }
         // The release is never blocked by the abort check.
         send_inputs(&[mouse_input(up, 0, 0, 0)])
+    }
+
+    /// Moves along `path` with the left button held: one stroke of a pencil.
+    ///
+    /// # Errors
+    /// Returns [`InputError::Aborted`], [`InputError::TargetLost`] when `on_target` turns
+    /// false on the way, or [`InputError::SendInput`]. The button is released first.
+    pub fn stroke(
+        &mut self,
+        path: &[Point],
+        on_target: &dyn Fn(Point) -> bool,
+    ) -> Result<(), InputError> {
+        let Some((first, rest)) = path.split_first() else {
+            return Ok(());
+        };
+        if !on_target(*first) {
+            return Err(InputError::TargetLost);
+        }
+        self.move_to(*first)?;
+        self.hold_mouse(MouseButton::Left)?;
+        let mut result = Ok(());
+        for point in rest {
+            result = if on_target(*point) {
+                self.move_to(*point)
+            } else {
+                Err(InputError::TargetLost)
+            };
+            if result.is_err() {
+                break;
+            }
+            sleep(STROKE_STEP_DELAY);
+        }
+        // The release is never blocked by the abort check.
+        self.release_mouse(MouseButton::Left)?;
+        result
     }
 
     /// Releases every held key and mouse button.

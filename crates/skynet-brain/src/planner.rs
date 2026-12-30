@@ -186,6 +186,8 @@ pub struct Planner {
     cancel: CancellationToken,
     steering: Option<crate::VoiceInterruption>,
     resume_target: Option<isize>,
+    /// The window the current `switch` found.
+    found: Option<LiveFocus>,
     /// Steps a saved routine had run when the user changed the task.
     routine_steps: Vec<String>,
     frames: Option<watch::Receiver<Option<Frame>>>,
@@ -257,6 +259,7 @@ impl Planner {
             cancel: CancellationToken::new(),
             steering: None,
             resume_target: None,
+            found: None,
             routine_steps: Vec::new(),
             frames: None,
             recorder: None,
@@ -1471,6 +1474,25 @@ impl Planner {
         while let Some(effect) = queue.pop_front() {
             match effect {
                 Effect::Gate(envelope) => {
+                    if let Action::Switch { window } = &envelope.action {
+                        match self.perceiver.find_window(window).await {
+                            Ok((found, others)) => {
+                                if others > 0 {
+                                    self.machine.add_note(format!(
+                                        "{others} more open windows fit that name; the front one was taken. If it is the wrong one, use words of the title"
+                                    ));
+                                }
+                                self.found = Some(found);
+                            }
+                            Err(reason) => {
+                                queue.extend(self.machine.on_event(TaskEvent::Outcome {
+                                    action: envelope.action,
+                                    outcome: ActionOutcome::Refused(reason),
+                                }));
+                                continue;
+                            }
+                        }
+                    }
                     if let Some(gated) = self.check(envelope).await {
                         if self.has_said() {
                             let step = skynet_ir::serialize_line(gated.action());
@@ -1509,7 +1531,14 @@ impl Planner {
                             line: ctx.line,
                         });
                     }
-                    let context = self.exec_context();
+                    let mut context = self.exec_context();
+                    let found = self
+                        .found
+                        .take()
+                        .filter(|_| matches!(action, Action::Switch { .. }));
+                    if let Some(found) = &found {
+                        context.hwnd = Some(found.hwnd);
+                    }
                     let step_target = self.machine.observation().and_then(|observation| {
                         crate::actions::element_of(&action)
                             .and_then(|el| selector_for(&observation.tree, el))
@@ -1544,6 +1573,14 @@ impl Planner {
                         && crate::executor::switches_window(chord)
                     {
                         self.switched = true;
+                    }
+                    // Only a switch that really happened lets the next observation read there.
+                    if let Some(found) = found
+                        && outcome == ActionOutcome::Ok
+                    {
+                        self.target_hwnd = Some(found.hwnd);
+                        self.front = Some(found.hwnd);
+                        self.switched = false;
                     }
                     if matches!(action, Action::Open { .. })
                         && matches!(outcome, ActionOutcome::Ok | ActionOutcome::Simulated)
@@ -1648,13 +1685,21 @@ impl Planner {
     async fn check(&mut self, envelope: skynet_core::ir::ActionEnvelope) -> Option<GatedAction> {
         let killed = (self.killed)();
         let elevated = self.elevated.clone();
-        let live = self.live_focus(&envelope.action).await;
+        let live = if matches!(envelope.action, Action::Switch { .. }) {
+            self.found.clone()
+        } else {
+            self.live_focus(&envelope.action).await
+        };
         let Self { machine, gate, .. } = self;
         let observation = machine.observation()?;
         gate.note_observation(&observation.tree);
-        let target_elevated = elevated.as_ref().is_some_and(|is_elevated| {
-            observation.tree.hwnd != 0 && is_elevated(observation.tree.hwnd)
-        });
+        let target = match (&envelope.action, &live) {
+            (Action::Switch { .. }, Some(found)) => found.hwnd,
+            _ => observation.tree.hwnd,
+        };
+        let target_elevated = elevated
+            .as_ref()
+            .is_some_and(|is_elevated| target != 0 && is_elevated(target));
         let url_host = skynet_safety::url_host(&observation.tree);
         let context = GateContext {
             mode: machine.mode(),
@@ -1719,7 +1764,7 @@ impl Planner {
             self.target_hwnd = Some(live.hwnd);
         } else {
             self.machine.add_note(
-                "another program's window is in front and stays hidden from you; to work in it, use open with the app name or the full file path; keys do not reach this window until you use `focus eN`"
+                "another program's window is in front and stays hidden from you; to work in it, use switch with its app name, or open with the full file path; keys do not reach this window until you use `focus eN`"
                     .to_owned(),
             );
         }
@@ -1779,7 +1824,17 @@ impl Planner {
             .or_else(|| observation.tree.nodes.first().and_then(|node| node.bounds))?;
         overlay.show(OverlayCmd::Confirm {
             rect,
-            text: confirm_text(action, &observation.tree, self.config.language),
+            text: match (&self.found, action) {
+                (Some(found), Action::Switch { .. }) => {
+                    let title: String = found.window_title.chars().take(60).collect();
+                    if self.config.language == Language::Tr {
+                        format!("{title}: bu pencere okunup kullanılsın mı?")
+                    } else {
+                        format!("Read and use the window {title}?")
+                    }
+                }
+                _ => confirm_text(action, &observation.tree, self.config.language),
+            },
             seconds: self.config.confirm_seconds.max(1),
         });
         Some(rect)

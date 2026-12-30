@@ -27,6 +27,7 @@ pub struct FakePerceiver {
     observations: Mutex<VecDeque<Observation>>,
     requests: Mutex<Vec<ObserveRequest>>,
     focus: Mutex<Option<LiveFocus>>,
+    open: Mutex<Option<LiveFocus>>,
     changes: broadcast::Sender<UiChange>,
 }
 
@@ -39,6 +40,7 @@ impl FakePerceiver {
             observations: Mutex::new(VecDeque::new()),
             requests: Mutex::new(Vec::new()),
             focus: Mutex::new(None),
+            open: Mutex::new(None),
             changes,
         }
     }
@@ -51,6 +53,11 @@ impl FakePerceiver {
     /// Sets the live keyboard focus reported from now on (default: unknown to the perceiver).
     pub fn set_live_focus(&self, focus: Option<LiveFocus>) {
         *lock(&self.focus) = focus;
+    }
+
+    /// Lets `find_window` find this window by any name.
+    pub fn set_open_window(&self, window: LiveFocus) {
+        *lock(&self.open) = Some(window);
     }
 
     /// Publishes a UI change event to all current subscribers.
@@ -83,6 +90,13 @@ impl Perceiver for FakePerceiver {
 
     fn subscribe_changes(&self) -> broadcast::Receiver<UiChange> {
         self.changes.subscribe()
+    }
+
+    async fn find_window(&self, _name: &str) -> Result<(LiveFocus, usize), String> {
+        lock(&self.open)
+            .clone()
+            .map(|window| (window, 0))
+            .ok_or_else(|| "no open window has that name".to_owned())
     }
 
     async fn live_focus(&self) -> Option<LiveFocus> {

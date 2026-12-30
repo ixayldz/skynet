@@ -44,9 +44,13 @@ Action language (one per line; strings use double quotes with \" \\ \n \t escape
 - scroll down|up|left|right [n] [at x y]
 - click x y [left|right|middle] [x2|x3]
 - move x y | drag x1 y1 x2 y2 [button]
+- draw x1 y1 x2 y2 [x3 y3 ...] [closed] [straight]     one pencil stroke through the points: a smooth curve, or
+                                 straight lines; closed returns to the first point (mode=drive only)
 - type "text" | keys ctrl+shift+t | hold key | release key
 - hold mouse [button] | release mouse [button]
 - open "app, path, folder or URL"
+- switch "window"                go on in a window that is already open, by app name or words of its title. The user is
+                                 asked first. Use it when the user means something they already have open. End your turn
 - wait settle [ms] | wait ms N | wait gone eN [ms] | wait exists "text" [ms] | wait title "text" [ms]
 - look [x y w h]                 ask for an image of the screen next turn
 - say "text" | ask "question" | note "private planner note"

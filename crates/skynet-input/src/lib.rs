@@ -13,6 +13,7 @@ mod integrity;
 mod keymap;
 mod mapping;
 mod open;
+mod stroke;
 
 pub use background::{
     is_classic_class, make_lparam, post_caret, post_click, post_text, text_units,
@@ -24,3 +25,4 @@ pub use integrity::window_is_elevated;
 pub use mapping::{VirtualScreen, frame_to_screen};
 pub use open::open;
 pub use skynet_core::SKYNET_SIGNATURE;
+pub use stroke::stroke_path;

@@ -75,7 +75,7 @@ pub fn click_reaches(hwnd: isize, point: Point) -> bool {
 }
 
 /// Brings `hwnd` to the front and waits until it is there; `false` when Windows refuses.
-/// Meant for the start of a Drive task on a chosen window, never in the middle of one.
+/// Meant for a window the person chose: at the start of a Drive task, or an approved `switch`.
 #[must_use]
 pub fn bring_to_front(hwnd: isize) -> bool {
     if keys_reach(hwnd) {

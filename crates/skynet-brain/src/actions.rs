@@ -9,7 +9,11 @@ use skynet_core::obs::{Pattern, UiTree};
 pub(crate) fn is_pixel(action: &Action) -> bool {
     matches!(
         action,
-        Action::Click { .. } | Action::Move { .. } | Action::Drag { .. } | Action::Scroll { .. }
+        Action::Click { .. }
+            | Action::Move { .. }
+            | Action::Drag { .. }
+            | Action::Draw { .. }
+            | Action::Scroll { .. }
     )
 }
 
@@ -56,6 +60,11 @@ pub(crate) fn target_key(action: &Action) -> String {
             format!("{},{}", at.x, at.y)
         }
         Action::Drag { from, .. } => format!("{},{}", from.x, from.y),
+        Action::Draw { points, .. } => points
+            .first()
+            .map(|p| format!("{},{}", p.x, p.y))
+            .unwrap_or_default(),
+        Action::Switch { window } => window.clone(),
         Action::Open { target } => target.clone(),
         Action::Point { target, .. }
         | Action::Circle { target, .. }

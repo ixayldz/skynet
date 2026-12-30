@@ -224,6 +224,32 @@ fn click_forms_parse() {
 }
 
 #[test]
+fn strokes_and_window_switches_parse() {
+    assert_eq!(
+        parse("draw 10 20 30 40 50 20 closed"),
+        Action::Draw {
+            points: vec![Point::new(10, 20), Point::new(30, 40), Point::new(50, 20)],
+            closed: true,
+            straight: false
+        }
+    );
+    for bad in [
+        "draw 1 2",
+        "draw 1 2 3",
+        "draw 1 2 3 4 round",
+        &format!("draw{}", " 1 2".repeat(Action::MAX_STROKE + 1)),
+    ] {
+        assert!(skynet_ir::parse_line(1, bad).is_err(), "{bad}");
+    }
+    assert_eq!(
+        parse("switch \"Not Defteri\""),
+        Action::Switch {
+            window: "Not Defteri".to_owned()
+        }
+    );
+}
+
+#[test]
 fn mouse_and_keyboard_actions_parse() {
     assert_eq!(
         parse("move 30 40"),

@@ -854,6 +854,62 @@ async fn a_correction_at_a_confirmation_refuses_it_and_allows_asking_again() {
     assert_eq!(confirmer.1.load(Ordering::SeqCst), 2, "approval asked anew");
 }
 
+#[tokio::test]
+async fn an_open_window_is_read_only_when_the_user_agrees() {
+    use skynet_core::traits::LiveFocus;
+    for agreed in [true, false] {
+        let mut other = observation();
+        other.tree.hwnd = 2;
+        other.tree.pid = 2;
+        let after = if agreed { other } else { observation() };
+        let h = harness_with(
+            "switch \"mail\"\ninvoke e2\n---\nfocus e2\ndone \"there\"",
+            vec![observation(), after.clone(), after.clone(), after],
+            TaskLimits::default(),
+            ScriptedConfirmer::with_answers([agreed]),
+            ScriptedResponder::default(),
+        );
+        h.perceiver.set_open_window(LiveFocus {
+            hwnd: 2,
+            pid: 2,
+            process_name: "mail.exe".to_owned(),
+            window_title: "Private title".to_owned(),
+            node: None,
+        });
+        let mut planner = h.planner;
+        let _ = planner.run("look at my mail", Mode::Background).await;
+        assert_eq!(h.confirmer.asked(), ["switch"]);
+        let executed = h.actuator.executed();
+        let ops: Vec<_> = executed.iter().map(|(a, _)| a.op()).collect();
+        let read = h.perceiver.requests().iter().any(|r| r.hwnd == Some(2));
+        if agreed {
+            // The line after the switch was planned for the old window and never ran.
+            assert_eq!(ops, ["switch", "focus"]);
+            assert_eq!(executed[0].1.hwnd, Some(2));
+        } else {
+            assert_eq!(ops, ["focus"]);
+        }
+        assert_eq!(read, agreed);
+        // The model never learns the title from the search itself.
+        assert!(!request_text(&h.adapter.requests()[1]).contains("Private title"));
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_window_name_is_told_without_asking_the_user() {
+    let h = harness(
+        "switch \"mail\"\n---\nfocus e2\ndone \"ok\"",
+        6,
+        TaskLimits::default(),
+        ScriptedConfirmer::default(),
+        ScriptedResponder::default(),
+    );
+    let mut planner = h.planner;
+    let _ = planner.run("mail", Mode::Background).await;
+    assert!(h.confirmer.asked().is_empty());
+    assert!(request_text(&h.adapter.requests()[1]).contains("no open window has that name"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn speech_ends_a_long_wait_and_drops_the_rest_of_the_plan() {
     let h = harness(

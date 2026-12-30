@@ -547,6 +547,42 @@ impl Parser {
                     button,
                 }
             }
+            "draw" => {
+                let mut points = Vec::new();
+                while self
+                    .peek_word()
+                    .is_some_and(|word| word.starts_with(|c: char| c.is_ascii_digit() || c == '-'))
+                {
+                    points.push(Point::new(
+                        self.next_i32("draw x coordinate")?,
+                        self.next_i32("draw y coordinate")?,
+                    ));
+                }
+                if !(2..=Action::MAX_STROKE).contains(&points.len()) {
+                    return Err(format!(
+                        "draw needs 2 to {} points, found {}",
+                        Action::MAX_STROKE,
+                        points.len()
+                    ));
+                }
+                let (mut closed, mut straight) = (false, false);
+                while !self.at_end() {
+                    match self.next_word("`closed` or `straight`")?.as_str() {
+                        "closed" => closed = true,
+                        "straight" => straight = true,
+                        other => {
+                            return Err(format!(
+                                "expected `closed` or `straight`, found `{other}`"
+                            ));
+                        }
+                    }
+                }
+                Action::Draw {
+                    points,
+                    closed,
+                    straight,
+                }
+            }
             "type" => Action::Type {
                 text: self.next_string("the text to type")?,
             },
@@ -560,6 +596,9 @@ impl Parser {
             "release" => self.parse_hold(true)?,
             "open" => Action::Open {
                 target: self.next_string("what to open")?,
+            },
+            "switch" => Action::Switch {
+                window: self.next_string("the window to switch to")?,
             },
             "wait" => self.parse_wait()?,
             "look" => {

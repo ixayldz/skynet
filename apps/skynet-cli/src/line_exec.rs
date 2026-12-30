@@ -94,6 +94,7 @@ fn uses_pixels(action: &Action) -> bool {
         Action::Click { .. }
             | Action::Move { .. }
             | Action::Drag { .. }
+            | Action::Draw { .. }
             | Action::Scroll { at: Some(_), .. }
     )
 }

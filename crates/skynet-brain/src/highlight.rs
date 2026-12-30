@@ -40,6 +40,7 @@ pub fn action_screen_rect(
     let point = match action {
         Action::Click { at, .. } | Action::Move { at } => Some(*at),
         Action::Drag { from, .. } => Some(*from),
+        Action::Draw { points, .. } => points.first().copied(),
         Action::Scroll { at, .. } => *at,
         Action::Type { .. } => return focused_bounds(tree),
         Action::Keys { chord } if matches!(chord.as_slice(), [Key::Enter | Key::Space]) => {

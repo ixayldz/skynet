@@ -30,6 +30,7 @@ pub fn drive_only(action: &Action) -> bool {
         action,
         Action::Move { .. }
             | Action::Drag { .. }
+            | Action::Draw { .. }
             | Action::Hold { .. }
             | Action::Release { .. }
             | Action::HoldMouse { .. }

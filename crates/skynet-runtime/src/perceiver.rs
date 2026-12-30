@@ -347,6 +347,18 @@ impl Perceiver for WindowsPerceiver {
         self.uia.subscribe_changes()
     }
 
+    async fn find_window(&self, name: &str) -> Result<(LiveFocus, usize), String> {
+        if self.private_app.is_some() {
+            return Err("private mode stays in the chosen app".to_owned());
+        }
+        let windows = tokio::task::spawn_blocking(skynet_uia::open_windows)
+            .await
+            .map_err(|err| format!("the open windows could not be listed: {err}"))?;
+        skynet_uia::pick_window(name, windows).ok_or_else(|| {
+            "no open window has that name; ask the user, or use open to start the app".to_owned()
+        })
+    }
+
     async fn live_focus(&self) -> Option<LiveFocus> {
         // Private mode reads nothing outside the chosen app, and refuses raw key input anyway.
         if self.private_app.is_some() {

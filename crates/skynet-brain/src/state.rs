@@ -608,11 +608,22 @@ impl TaskMachine {
                     self.state = TaskState::Acting;
                     return Vec::new();
                 }
-                self.state = TaskState::Acting;
-                vec![Effect::Settle {
+                let settle = Effect::Settle {
                     after_open: matches!(action, Action::Open { .. }),
                     max_ms: None,
-                }]
+                };
+                // The rest of the plan was made for the window that was left.
+                if matches!(action, Action::Switch { .. }) {
+                    self.state = TaskState::Observing;
+                    return vec![
+                        settle,
+                        Effect::Observe {
+                            include_frame: self.include_frame(),
+                        },
+                    ];
+                }
+                self.state = TaskState::Acting;
+                vec![settle]
             }
             ActionOutcome::Simulated => {
                 self.state = TaskState::Acting;

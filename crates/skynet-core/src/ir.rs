@@ -494,6 +494,16 @@ pub enum Action {
         /// Button held during the drag.
         button: MouseButton,
     },
+    /// Draw one stroke through frame-pixel points with the left button held
+    /// (2..=[`Action::MAX_STROKE`] points).
+    Draw {
+        /// Points the stroke passes through, in order.
+        points: Vec<Point>,
+        /// The stroke returns to its first point (a circle, a closed shape).
+        closed: bool,
+        /// Straight lines with corners instead of a smooth curve.
+        straight: bool,
+    },
     /// Mouse-wheel scroll, at a point or at the current pointer.
     Scroll {
         /// Optional frame-pixel position; `None` = current pointer.
@@ -537,6 +547,11 @@ pub enum Action {
     Open {
         /// What to open.
         target: String,
+    },
+    /// Continue in a window that is already open. The user is asked before it is read.
+    Switch {
+        /// Its app name or words of its title.
+        window: String,
     },
     /// Call a tool of a configured MCP server instead of using the GUI (FR-64).
     Mcp {
@@ -615,6 +630,9 @@ pub enum Action {
 }
 
 impl Action {
+    /// Most points of one `draw` stroke.
+    pub const MAX_STROKE: usize = 64;
+
     /// The `snake_case` operation name (matches the serde `op` tag and policy `ops` lists).
     #[must_use]
     pub const fn op(&self) -> &'static str {
@@ -630,6 +648,7 @@ impl Action {
             Self::Click { .. } => "click",
             Self::Move { .. } => "move",
             Self::Drag { .. } => "drag",
+            Self::Draw { .. } => "draw",
             Self::Scroll { .. } => "scroll",
             Self::Type { .. } => "type",
             Self::Keys { .. } => "keys",
@@ -638,6 +657,7 @@ impl Action {
             Self::HoldMouse { .. } => "hold_mouse",
             Self::ReleaseMouse { .. } => "release_mouse",
             Self::Open { .. } => "open",
+            Self::Switch { .. } => "switch",
             Self::Mcp { .. } => "mcp",
             Self::Wait { .. } => "wait",
             Self::Look { .. } => "look",

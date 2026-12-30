@@ -81,7 +81,7 @@ fn kind_and_rule(gated: &GatedAction) -> (VerdictKind, Option<&str>) {
     (gated.verdict().kind, gated.verdict().rule_id.as_deref())
 }
 
-/// One instance of every `Action` variant (31).
+/// One instance of every `Action` variant (33).
 fn all_actions() -> Vec<Action> {
     let p = Point::new(20, 230);
     vec![
@@ -106,6 +106,14 @@ fn all_actions() -> Vec<Action> {
             count: 1,
         },
         Action::Move { at: p },
+        Action::Draw {
+            points: vec![p, p],
+            closed: false,
+            straight: false,
+        },
+        Action::Switch {
+            window: "App".to_owned(),
+        },
         Action::Drag {
             from: p,
             to: Point::new(30, 30),
@@ -798,4 +806,60 @@ fn mcp_tools_need_confirmation_unless_allowed() {
         VerdictKind::Deny,
         "guide mode never calls tools"
     );
+}
+
+#[test]
+fn another_open_window_is_read_only_after_a_yes_and_asked_once_per_task() {
+    use skynet_core::traits::LiveFocus;
+    let tree = UiTree {
+        hwnd: 1,
+        pid: 1,
+        process_name: "notepad.exe".to_owned(),
+        ..UiTree::default()
+    };
+    let window = |process: &str, title: &str| LiveFocus {
+        hwnd: 2,
+        pid: 2,
+        process_name: process.to_owned(),
+        window_title: title.to_owned(),
+        node: None,
+    };
+    let switch = || Action::Switch {
+        window: "mail".to_owned(),
+    };
+    let mail = window("outlook.exe", "Inbox");
+    // Turning confirmations off does not open other windows.
+    let config = SafetyConfig {
+        confirmations: false,
+        ..SafetyConfig::default()
+    };
+    let mut gate = SafetyGate::new(Policy::default_policy(), &config);
+    gate.start_task("t1");
+    let ctx = |live| GateContext {
+        live,
+        ..context(Mode::Background, &tree)
+    };
+    let unknown = check(&mut gate, switch(), &ctx(None));
+    assert_eq!(unknown.verdict().kind, VerdictKind::Deny);
+    let asked = check(&mut gate, switch(), &ctx(Some(&mail)));
+    assert_eq!(
+        kind_and_rule(&asked),
+        (VerdictKind::Confirm, Some("window:read"))
+    );
+    assert!(asked.verdict().reason.contains("Inbox"));
+    // The window was read after the yes: going back to it needs no second one.
+    gate.note_observation(&UiTree {
+        hwnd: 2,
+        pid: 2,
+        ..UiTree::default()
+    });
+    let again = check(&mut gate, switch(), &ctx(Some(&mail)));
+    assert_eq!(again.verdict().kind, VerdictKind::Allow);
+    gate.start_task("t2");
+    let next = check(&mut gate, switch(), &ctx(Some(&mail)));
+    assert_eq!(next.verdict().kind, VerdictKind::Confirm);
+    // Sign-in and security windows are never offered, whatever the user says.
+    let uac = window("consent.exe", "User Account Control");
+    let denied = check(&mut gate, switch(), &ctx(Some(&uac)));
+    assert_eq!(denied.verdict().kind, VerdictKind::Deny);
 }

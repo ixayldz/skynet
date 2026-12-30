@@ -101,6 +101,15 @@ pub trait Perceiver: Send + Sync {
     /// Subscribes to UI change notifications for settle detection.
     fn subscribe_changes(&self) -> broadcast::Receiver<UiChange>;
 
+    /// Finds an open window by app name or words of its title, without reading its content.
+    /// The front-most match wins; `.1` counts the others.
+    ///
+    /// # Errors
+    /// Returns why no window can be offered; the text never contains a window title.
+    async fn find_window(&self, _name: &str) -> Result<(LiveFocus, usize), String> {
+        Err("switching between open windows is not possible here".to_owned())
+    }
+
     /// Reads the live keyboard focus. `None` means this perceiver cannot tell, and the
     /// observation's focus is used instead.
     async fn live_focus(&self) -> Option<LiveFocus> {

@@ -45,6 +45,26 @@ pub fn serialize_line(action: &Action) -> String {
                 push_button(&mut out, *button);
             }
         }
+        Action::Draw {
+            points,
+            closed,
+            straight,
+        } => {
+            out.push_str("draw");
+            for point in points {
+                let _ = write!(out, " {} {}", point.x, point.y);
+            }
+            if *closed {
+                out.push_str(" closed");
+            }
+            if *straight {
+                out.push_str(" straight");
+            }
+        }
+        Action::Switch { window } => {
+            out.push_str("switch ");
+            push_string(&mut out, window);
+        }
         Action::Scroll { at, dx, dy } => {
             let _ = write!(out, "scroll {dx} {dy}");
             if let Some(at) = at {

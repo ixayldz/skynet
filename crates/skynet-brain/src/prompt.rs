@@ -173,7 +173,7 @@ impl Default for PromptBuilder {
 /// Never use a window title, page label or document value to identify a web app.
 fn app_checks(task: &str, observation: &Observation) -> Vec<&'static str> {
     const CANVAS: &str = "Canvas edits: verify the active tool and canvas bounds in a fresh image before dragging. Prefer native shapes. Check placement and size in a new image before repeating or reporting success. If no image is available, ask for help.";
-    const PAINT: &str = "Paint: the canvas pane's name tells the active tool. If no tool buttons are listed, the ribbon is collapsed: press keys ctrl+f1 once, then observe again. When the user asks for a pencil or freehand drawing, select the pencil and do not use shapes. With the pencil each drag x1 y1 x2 y2 draws one straight line. The canvas size in the status bar is not in image pixels, because the image is scaled down. Read the four edges of the white canvas from the image. Once the pencil is active, plan the whole picture in image pixels, large and centred, with every point inside those edges, and write all its drags in one turn with connecting end points. Then check the new image. As soon as it shows what was asked, write done. Add no extras. Never draw a second version over the first: clear it with keys ctrl+a and keys delete, then select the pencil again.";
+    const PAINT: &str = "Paint: the canvas pane's name tells the active tool. If no tool buttons are listed, the ribbon is collapsed: press keys ctrl+f1 once, then observe again. When the user asks for a pencil or freehand drawing, select the pencil and do not use shapes. With the pencil, draw x1 y1 x2 y2 x3 y3 ... draws one smooth curve through the points; add closed for a circle or another round outline (8 points around it are enough) and straight for walls, roofs and other sharp corners. The canvas size in the status bar is not in image pixels, because the image is scaled down. Read the four edges of the white canvas from the image. Once the pencil is active, plan the whole picture in image pixels, large and centred, with every point inside those edges, and write all its strokes in one turn with connecting end points. Then check the new image. As soon as it shows what was asked, write done. Add no extras. Never draw a second version over the first: clear it with keys ctrl+a and keys delete, then select the pencil again.";
     const SAVE: &str = "Office saves: check the intended document, destination and saved status. Resolve any pending dialog before done. A cloud save alone cannot verify a requested local copy.";
     if observation.mode == skynet_core::mode::Mode::Guide {
         return Vec::new();
@@ -345,7 +345,7 @@ mod tests {
             ("winword.exe", "saved status"),
             ("powerpnt.exe", "section or slide"),
             ("mspaint.exe", "canvas bounds"),
-            ("mspaint.exe", "one straight line"),
+            ("mspaint.exe", "one smooth curve"),
             ("explorer.exe", "open \"full path\""),
         ] {
             obs.tree.process_name = process.into();

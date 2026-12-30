@@ -32,6 +32,8 @@ pub const HARD_RULE_PREFIX: &str = "hard:";
 
 /// Rule id of the credential-entry check (a Confirm that `confirmations = false` never relaxes).
 pub const CREDENTIAL_RULE: &str = "context:credential-entry";
+/// Rule id of the question before another program's open window is read.
+pub(crate) const WINDOW_RULE: &str = "window:read";
 
 /// What the gate decided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -92,13 +94,13 @@ impl Verdict {
         Self::new(VerdictKind::Deny, reason, Some(rule_id))
     }
 
-    /// True when this verdict comes from a compiled-in hard rule or the credential check,
-    /// which `confirmations = false` must never relax.
+    /// True when this verdict comes from a compiled-in hard rule, the credential check or the
+    /// question before another program's window is read, which `confirmations = false` must never relax.
     #[must_use]
     pub fn is_unrelaxable(&self) -> bool {
-        self.rule_id
-            .as_deref()
-            .is_some_and(|id| id.starts_with(HARD_RULE_PREFIX) || id == CREDENTIAL_RULE)
+        self.rule_id.as_deref().is_some_and(|id| {
+            id.starts_with(HARD_RULE_PREFIX) || id == CREDENTIAL_RULE || id == WINDOW_RULE
+        })
     }
 }
 
